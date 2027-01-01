@@ -77,7 +77,7 @@ Calibrate, bind and run as above, with `build/gcd8-power` in place of `build/gcd
 python benchmarks/recovery.py --manifest build/gcd8-scored/campaign.json --worker-config build/gcd8-scored/worker.json --calibration build/gcd8-noise/calibration.json --dir build/gcd8-recovery
 ```
 
-The script starts a campaign, kills the controller with `SIGKILL` while the baseline job is routing, checks that the job is still running, and resumes. It then kills the runner of the next job during clock tree synthesis and lets the resumed controller deal with it. It exits 0 only if the baseline ran exactly once and was adopted, the lost job was recorded as an infrastructure failure and run again under a new lease, and the campaign reached a nomination.
+The script starts a campaign, kills the controller with `SIGKILL` while the baseline job is routing, checks that the job is still running, and resumes. It then kills the runner of the next job during clock tree synthesis and lets the resumed controller deal with it. It exits 0 only if the baseline ran exactly once and was adopted, the lost job was recorded as an infrastructure failure, the same candidate was then run again in a fresh run under another lease and that run reached a result naming the lost attempt as the one it replaces, and the campaign reached a nomination. The script checks the retry itself: a campaign whose budget leaves no room for it (`max_trials` of 2, say) loses the job, recovers nothing, and the script exits 1 with `"demonstration": "incomplete"`.
 
 ## Tests against SiPath
 

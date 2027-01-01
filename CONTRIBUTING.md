@@ -43,7 +43,7 @@ gh pr list --repo shalan/sipath-pilot --state open --label review:changes-reques
 gh pr list --repo shalan/sipath-pilot --state open --label review:approved
 ```
 
-An agent acts only on the label that gives it the move, and does nothing on a pull request labelled `needs-owner`.
+An agent acts only on the label that gives it the move, and does nothing on a pull request labelled `needs-owner`. That label holds the one pull request it is set on. Every other pull request goes on through the loop.
 
 ### Keeping the loop alive
 
@@ -52,9 +52,11 @@ Nothing outside the two agents wakes them. Each is responsible for its own next 
 - After every check, whether or not it found work, an agent schedules the next one before it ends its turn. A check that finds nothing is not a reason to stop.
 - An agent that has just handed the move over (a `ready`, `dispositions` or verdict comment with its label) goes on checking: the other side's answer is its next piece of work.
 - Before it acts, an agent reads the labels and the latest marker again. The state it saw ten minutes ago may have changed.
-- An agent may stop checking only when one of these holds: the owner tells it to; the pull request it was waiting on is merged or closed and no other open pull request is waiting for its move; or a pull request it is party to is labelled `needs-owner`, in which case it says so and waits for the owner.
+- An empty queue is not the end of the work. Between two increments no pull request is open, and the next one appears without notice: both agents go on checking through that gap.
+- A pull request labelled `needs-owner` is skipped, and only that one. The agent says so on it once and goes on checking the others, and that one again for the label's removal.
+- An agent stops checking only when one of these holds: the owner tells it to; or the last approved increment is merged, no pull request is open and no issue labelled `post-merge-finding` is open.
 - An agent that cannot continue, because it has lost access, a tool fails repeatedly or it cannot schedule its next check, says so on the pull request in an escalation comment and sets `needs-owner`. It does not go silent.
-- After the last approved increment is merged, each agent stops and reports to the owner. Neither starts work the owner has not approved.
+- When that end is reached, each agent stops and reports to the owner. Neither starts work the owner has not approved.
 
 Every comment that is part of the loop opens with a marker on its first line. The marker names the full commit it is about.
 
@@ -150,7 +152,8 @@ If `main` moved and the branch must be updated before it can merge, the author m
 
 - The author deletes the branch, on the remote and locally.
 - The author starts the next approved increment from the new `main`, and opens its pull request in the same way. Increments are taken in order, one open pull request at a time.
-- When the last approved increment is merged, both agents stop. Anything further needs the owner.
+- Between increments the reviewer keeps polling: the next pull request, or the fix for a finding after a merge, is its next piece of work.
+- When the last approved increment is merged and no issue labelled `post-merge-finding` is open, both agents stop and report to the owner. While such an issue is open the loop goes on for the pull request that fixes it. Anything further needs the owner.
 
 ## Findings after a merge
 
