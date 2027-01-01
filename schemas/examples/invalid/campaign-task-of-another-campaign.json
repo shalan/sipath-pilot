@@ -198,7 +198,14 @@
     },
     "verification_scope": [
       "development"
-    ]
+    ],
+    "objective": {
+      "costs": [
+        "effective_period",
+        "cell_area"
+      ],
+      "tolerance": 0.002
+    }
   },
   "policy": {
     "name": "grid-density",
@@ -206,6 +213,9 @@
     "build": "0.1.0a1",
     "protocols": [
       "pilot.policy/v1"
+    ],
+    "roles": [
+      "placement"
     ]
   },
   "permissions": {

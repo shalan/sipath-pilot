@@ -52,6 +52,33 @@
       }
     },
     "deadline": { "$ref": "urn:sipath-pilot:v1:common#/$defs/timestamp" },
-    "remaining": { "$ref": "urn:sipath-pilot:v1:common#/$defs/resources" }
+    "remaining": { "$ref": "urn:sipath-pilot:v1:common#/$defs/resources" },
+    "last": {
+      "description": "What became of the previous request of this session. Absent on the first observation.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request", "outcome"],
+      "properties": {
+        "request": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+        "attempt": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+        "outcome": { "$ref": "urn:sipath-pilot:v1:common#/$defs/outcome" },
+        "rejection_code": { "$ref": "urn:sipath-pilot:v1:common#/$defs/rejection_code" },
+        "metrics": {
+          "type": "array",
+          "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/metric" }
+        }
+      }
+    },
+    "read": {
+      "description": "Content of the report the previous request asked to read, after filtering.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target", "content", "truncated"],
+      "properties": {
+        "target": { "$ref": "urn:sipath-pilot:v1:common#/$defs/ref" },
+        "content": { "type": "string", "maxLength": 65536 },
+        "truncated": { "type": "boolean" }
+      }
+    }
   }
 }

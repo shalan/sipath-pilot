@@ -1,0 +1,28 @@
+{
+  "schema": "pilot.result/v1",
+  "campaign": "demo-01",
+  "attempt": "place.0",
+  "outcome": "baseline",
+  "artifacts": [],
+  "measurements": [
+    {
+      "name": "setup_slack",
+      "value": 0.0,
+      "unit": "ns",
+      "corner": "tt_025C_1v80",
+      "mode": "func"
+    }
+  ],
+  "revisions": {
+    "policy": "0.1.0a1",
+    "harness": "0.1.0a1"
+  },
+  "costs": {
+    "trials": 1,
+    "cpu_seconds": 800.0,
+    "wall_seconds": 236.5
+  },
+  "retry_of": null,
+  "started": "2027-01-04T09:02:00Z",
+  "finished": "2027-01-04T09:06:00Z"
+}

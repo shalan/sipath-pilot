@@ -1,0 +1,305 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Commands that run, resume, inspect and cancel a campaign, and qualify a policy."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from pilot.canonical import FormatError, strict_loads
+from pilot.conformance import run_conformance
+from pilot.contracts import check_record
+from pilot.controller.engine import Engine, EngineError, PreflightFailed, freeze
+from pilot.controller.state import LedgerError, State, replay
+from pilot.controller.store import CampaignStore, StoreError
+from pilot.workers.sim import SimWorker
+
+EXIT_OK = 0
+EXIT_INVALID = 1
+EXIT_USAGE = 2
+EXIT_PREFLIGHT = 3
+EXIT_STOPPED = 4
+
+BINDING = "run.json"
+CANCEL = "cancel.request"
+
+
+def _fail(message: str, status: int) -> int:
+    print(message, file=sys.stderr)
+    return status
+
+
+def _policy_argv(words: list[str]) -> list[str]:
+    """The policy command, with program and file arguments made absolute.
+
+    A policy runs in its own empty directory, so a path relative to where
+    ``pilot`` was invoked would not resolve there.
+    """
+    out = []
+    for index, word in enumerate(words):
+        path = Path(word)
+        if path.exists():
+            out.append(str(path.resolve()))
+        elif index == 0 and (found := shutil.which(word)):
+            out.append(found)
+        else:
+            out.append(word)
+    return out
+
+
+def _worker(root: Path, store: CampaignStore, binding: dict[str, Any]) -> SimWorker:
+    return SimWorker(root / "worker", store.manifest, binding["worker"]["config"])
+
+
+def _execute(root: Path, store: CampaignStore, binding: dict[str, Any]) -> int:
+    engine = Engine(
+        store,
+        _worker(root, store, binding),
+        binding["policy"],
+        cancelled=(root / CANCEL).exists,
+        poll_interval=binding.get("poll_interval", 0.5),
+    )
+    try:
+        state = engine.run()
+        _summary(state, store, sys.stdout)
+    except PreflightFailed as exc:
+        return _fail(f"refused: {exc}", EXIT_PREFLIGHT)
+    except (EngineError, StoreError, LedgerError) as exc:
+        return _fail(f"stopped: {exc}\nthe ledger is intact; run 'pilot resume'", EXIT_STOPPED)
+    except KeyboardInterrupt:
+        return _fail("interrupted; run 'pilot resume' to continue", 130)
+    finally:
+        store.close()
+    return EXIT_OK
+
+
+def _run(args: argparse.Namespace) -> int:
+    policy = _policy_argv(args.policy)
+    if not policy:
+        return _fail("give the policy command after '--'", EXIT_USAGE)
+    try:
+        manifest = strict_loads(Path(args.manifest).read_bytes())
+    except OSError as exc:
+        return _fail(f"{args.manifest}: cannot read: {exc.strerror}", EXIT_USAGE)
+    except FormatError as exc:
+        return _fail(f"{args.manifest}: {exc}", EXIT_INVALID)
+    issues = check_record(manifest, "pilot.campaign/v1")
+    if issues:
+        for issue in issues:
+            print(
+                f"{args.manifest}: {issue.code} at {issue.pointer or '/'}: {issue.message}",
+                file=sys.stderr,
+            )
+        return EXIT_INVALID
+    config: dict[str, Any] = {}
+    if args.worker_config:
+        try:
+            config = strict_loads(Path(args.worker_config).read_bytes())
+        except (OSError, FormatError) as exc:
+            return _fail(f"{args.worker_config}: {exc}", EXIT_USAGE)
+    root = Path(args.dir)
+    seed = args.seed if args.seed is not None else manifest["measurement"]["seeds"][0]
+    binding = {
+        "policy": policy,
+        "worker": {"kind": "sim", "config": config},
+        "poll_interval": args.poll_interval,
+    }
+    try:
+        store = CampaignStore.create(root, manifest)
+        (root / BINDING).write_text(json.dumps(binding, indent=2) + "\n", encoding="utf-8")
+        freeze(store, seed)
+    except (StoreError, EngineError, ValueError) as exc:
+        return _fail(f"cannot start the campaign: {exc}", EXIT_USAGE)
+    return _execute(root, store, binding)
+
+
+def _open(directory: str) -> tuple[Path, CampaignStore, dict[str, Any]]:
+    root = Path(directory)
+    store = CampaignStore.open(root)
+    try:
+        binding = json.loads((root / BINDING).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        binding = {}
+    return root, store, binding
+
+
+def _resume(args: argparse.Namespace) -> int:
+    try:
+        root, store, binding = _open(args.dir)
+    except StoreError as exc:
+        return _fail(f"{args.dir}: {exc}", EXIT_INVALID)
+    if "policy" not in binding:
+        store.close()
+        return _fail(f"{args.dir}: no {BINDING}; the campaign was not started here", EXIT_USAGE)
+    return _execute(root, store, binding)
+
+
+def _cancel(args: argparse.Namespace) -> int:
+    root = Path(args.dir)
+    if not (root / "ledger.sqlite").is_file():
+        return _fail(f"{args.dir}: not a campaign directory", EXIT_USAGE)
+    (root / CANCEL).write_text("cancel requested by the operator\n", encoding="utf-8")
+    print("cancellation requested; a running campaign stops at its next step")
+    return EXIT_OK
+
+
+def describe(state: State, store: CampaignStore) -> dict[str, Any]:
+    """A summary of a campaign, from its ledger alone. It holds no measured value."""
+    budget = state.budget(store.manifest["task"]["budgets"])
+    events = store.events()
+    rejections = Counter(e["payload"]["class"] for e in events if e["kind"] == "rejection")
+    outcomes = Counter(a.outcome or a.status for a in state.attempts.values())
+    if state.closed:
+        phase = "nominated"
+    elif state.baseline is None:
+        phase = "baseline"
+    else:
+        phase = "search"
+    return {
+        "campaign": store.campaign,
+        "manifest": store.manifest_digest,
+        "seed": state.seed,
+        "events": state.count,
+        "head": state.head,
+        "phase": phase,
+        "baseline": state.baseline,
+        "incumbent": state.incumbent,
+        "nomination": state.nomination,
+        "requests": state.requests,
+        "attempts": dict(sorted(outcomes.items())),
+        "rejections": dict(sorted(rejections.items())),
+        "charged": dict(state.charged),
+        "reserved": dict(state.reserved),
+        "remaining": budget.remaining(),
+        "in_flight": [a.attempt for a in state.attempts.values() if a.in_flight],
+        "open_request": state.request.request if state.request else None,
+    }
+
+
+def _summary(state: State, store: CampaignStore, out: Any) -> None:
+    info = describe(state, store)
+    for key in ("campaign", "manifest", "seed", "events", "head", "phase"):
+        print(f"{key:<12} {info[key]}", file=out)
+    print(f"{'baseline':<12} {info['baseline'] or '-'}", file=out)
+    print(f"{'incumbent':<12} {info['incumbent'] or '-'}", file=out)
+    if info["nomination"]:
+        nomination = info["nomination"]
+        chosen = nomination["attempt"] or "no candidate"
+        better = "improves on" if nomination["improved"] else "does not improve on"
+        reason = nomination["reason"]
+        print(f"{'nomination':<12} {chosen} ({reason}; {better} the baseline)", file=out)
+    for key in ("attempts", "rejections", "charged", "remaining"):
+        text = ", ".join(f"{name}={value}" for name, value in info[key].items()) or "-"
+        print(f"{key:<12} {text}", file=out)
+    if info["in_flight"]:
+        print(f"{'in flight':<12} {', '.join(info['in_flight'])}", file=out)
+    if info["open_request"]:
+        print(f"{'open request':<12} {info['open_request']}", file=out)
+
+
+def _inspect(args: argparse.Namespace) -> int:
+    try:
+        _root, store, _binding = _open(args.dir)
+    except StoreError as exc:
+        return _fail(f"{args.dir}: {exc}", EXIT_INVALID)
+    try:
+        events = store.events()
+        state = replay(events)
+    except LedgerError as exc:
+        store.close()
+        return _fail(f"{args.dir}: the chain verifies but cannot be replayed: {exc}", EXIT_INVALID)
+    if args.format == "json":
+        info = describe(state, store)
+        if args.events:
+            info["ledger"] = events
+        json.dump(info, sys.stdout, indent=2)
+        sys.stdout.write("\n")
+    else:
+        _summary(state, store, sys.stdout)
+        if args.events:
+            for event in events:
+                subject = event.get("attempt") or event.get("request") or ""
+                print(f"{event['sequence']:>5}  {event['kind']:<15} {subject}")
+    store.close()
+    return EXIT_OK
+
+
+def _conformance(args: argparse.Namespace) -> int:
+    policy = _policy_argv(args.policy)
+    if not policy:
+        return _fail("give the policy command after '--'", EXIT_USAGE)
+    checks = run_conformance(policy, deadline=args.deadline)
+    if args.format == "json":
+        json.dump([check.__dict__ for check in checks], sys.stdout, indent=2)
+        sys.stdout.write("\n")
+    else:
+        for check in checks:
+            mark = "pass" if check.passed else "FAIL"
+            print(f"{mark}  {check.name}" + (f": {check.detail}" if check.detail else ""))
+    return EXIT_OK if all(check.passed for check in checks) else EXIT_INVALID
+
+
+def add_commands(commands: Any) -> None:
+    run = commands.add_parser(
+        "run",
+        help="start a campaign against the simulated worker and run it to its nomination",
+        usage="pilot run [-h] --dir DIR [--seed SEED] [--worker-config FILE] "
+        "[--poll-interval SECONDS] MANIFEST -- POLICY ...",
+        description="Freeze MANIFEST into a new campaign directory and run it. The policy "
+        "command follows '--'. The only worker in this build is a simulation that runs no "
+        "tool. Exit status: 0 nominated, 1 invalid manifest, 2 usage, 3 refused at "
+        "preflight, 4 stopped and resumable.",
+    )
+    run.add_argument("manifest", metavar="MANIFEST")
+    run.add_argument("--dir", required=True, help="campaign directory to create")
+    run.add_argument("--seed", type=int, help="one of the manifest's seeds (default: the first)")
+    run.add_argument("--worker-config", metavar="FILE", help="JSON settings of the simulation")
+    run.add_argument(
+        "--poll-interval", type=float, default=0.5, metavar="SECONDS", help="between job polls"
+    )
+    run.set_defaults(run=_run, takes_policy=True)
+
+    resume = commands.add_parser(
+        "resume",
+        help="continue a campaign from its ledger",
+        description="Replay the ledger, reconcile anything left in flight and continue. "
+        "Refused if the execution environment no longer matches the manifest.",
+    )
+    resume.add_argument("dir", metavar="DIR")
+    resume.set_defaults(run=_resume)
+
+    inspect = commands.add_parser(
+        "inspect",
+        help="verify a campaign's ledger and summarize its state",
+        description="Verify the hash chain, replay the ledger and print where the campaign "
+        "stands. Exit status: 0 consistent, 1 the ledger does not verify or replay.",
+    )
+    inspect.add_argument("dir", metavar="DIR")
+    inspect.add_argument("--events", action="store_true", help="also list every event")
+    inspect.add_argument("--format", choices=("text", "json"), default="text")
+    inspect.set_defaults(run=_inspect)
+
+    cancel = commands.add_parser(
+        "cancel",
+        help="ask a campaign to stop and nominate its incumbent",
+        description="Leave a cancellation request in the campaign directory. A running "
+        "campaign cancels its job and nominates; a stopped one does so when resumed.",
+    )
+    cancel.add_argument("dir", metavar="DIR")
+    cancel.set_defaults(run=_cancel)
+
+    conformance = commands.add_parser(
+        "conformance",
+        help="check that a policy command speaks the protocol",
+        usage="pilot conformance [-h] [--deadline SECONDS] [--format {text,json}] -- POLICY ...",
+        description="Start the policy command several times and probe its side of "
+        "pilot.policy/v1. Exit status: 0 every probe passed, 1 at least one failed.",
+    )
+    conformance.add_argument("--deadline", type=float, default=5.0, help="seconds per reply")
+    conformance.add_argument("--format", choices=("text", "json"), default="text")
+    conformance.set_defaults(run=_conformance, takes_policy=True)

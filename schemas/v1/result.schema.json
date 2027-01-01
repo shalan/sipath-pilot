@@ -8,7 +8,6 @@
   "required": [
     "schema",
     "campaign",
-    "request",
     "attempt",
     "outcome",
     "artifacts",
@@ -22,29 +21,16 @@
   "properties": {
     "schema": { "const": "pilot.result/v1" },
     "campaign": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
-    "request": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "request": {
+      "description": "The request this attempt answers. Absent for the baseline, which answers none.",
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+    },
     "idempotency_key": {
       "description": "Absent when the reply could not be parsed far enough to read a key.",
       "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
     },
     "attempt": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
-    "outcome": {
-      "enum": [
-        "improved",
-        "neutral",
-        "regressed",
-        "check_failed",
-        "pruned",
-        "read",
-        "stopped",
-        "abstained",
-        "rejected_format",
-        "rejected_policy",
-        "infrastructure_error",
-        "timed_out",
-        "cancelled"
-      ]
-    },
+    "outcome": { "$ref": "urn:sipath-pilot:v1:common#/$defs/outcome" },
     "rejection_class": { "$ref": "urn:sipath-pilot:v1:common#/$defs/rejection_class" },
     "rejection_code": { "$ref": "urn:sipath-pilot:v1:common#/$defs/rejection_code" },
     "artifacts": {
@@ -126,7 +112,18 @@
     {
       "if": {
         "properties": {
-          "outcome": { "enum": ["improved", "neutral", "pruned", "read", "stopped", "abstained", "cancelled"] }
+          "outcome": {
+            "enum": [
+              "baseline",
+              "improved",
+              "neutral",
+              "pruned",
+              "read",
+              "stopped",
+              "abstained",
+              "cancelled"
+            ]
+          }
         }
       },
       "then": {

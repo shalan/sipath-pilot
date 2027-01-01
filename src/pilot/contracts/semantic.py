@@ -81,10 +81,36 @@ def check_task(task: Mapping[str, Any], base: tuple[Any, ...] = ()) -> list[Issu
     return out
 
 
+PROTECTED_PREFIXES = (
+    "sdc.",
+    "constraints.",
+    "checks.",
+    "grader.",
+    "workload.",
+    "budgets.",
+    "limits.",
+)
+"""Knob namespaces no platform may define and no policy may set (plan section 5)."""
+
+
+def is_protected(knob: str) -> bool:
+    """True for a name that would change a constraint, a check, a workload or a quota."""
+    return knob.startswith(PROTECTED_PREFIXES)
+
+
 def check_platform(platform: Mapping[str, Any], base: tuple[Any, ...] = ()) -> list[Issue]:
     out = _duplicates(platform["corners"], "name", (*base, "corners"))
     out += _duplicates(platform["libraries"], "name", (*base, "libraries"))
     out += _knobs(platform["knobs"], (*base, "knobs"))
+    for index, knob in enumerate(platform["knobs"]):
+        if is_protected(knob["name"]):
+            out.append(
+                _issue(
+                    "protected_knob",
+                    (*base, "knobs", index, "name"),
+                    "constraints, checks, workloads and quotas are not knobs",
+                )
+            )
     return out
 
 

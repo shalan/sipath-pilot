@@ -141,12 +141,14 @@ MANIFEST: Record = {
         "resolution": {"setup_slack": 0.001, "cell_area": 0.01, "energy_per_op": 0.001},
         "timeouts": {"step_seconds": 1800, "episode_seconds": 14400},
         "verification_scope": ["development"],
+        "objective": {"costs": ["effective_period", "cell_area"], "tolerance": 0.002},
     },
     "policy": {
         "name": "grid-density",
         "kind": "grid",
         "build": "0.1.0a1",
         "protocols": ["pilot.policy/v1"],
+        "roles": ["placement"],
     },
     "permissions": {"network": "none"},
 }
@@ -402,7 +404,7 @@ def _event(sequence: int, kind: str, prev: str, **rest: Any) -> Record:
     )
 
 
-EVENT_0 = _event(0, "campaign_frozen", GENESIS, payload={"manifest": MANIFEST_DIGEST})
+EVENT_0 = _event(0, "campaign_frozen", GENESIS, payload={"seed": 1})
 EVENT_1 = _event(
     1,
     "reservation",
@@ -410,16 +412,23 @@ EVENT_1 = _event(
     attempt="place.1",
     parent_attempt="place.0",
     idempotency_key="req-07-a",
-    reservation={"promotions": 1, "trials": 1},
-    payload={"proposal": digest(PROPOSAL)},
+    reservation={"proposals": 1, "promotions": 1, "trials": 1},
+    payload={
+        "purpose": "variant",
+        "lease": "lease-place.1",
+        "spec": label("job specification of place.1"),
+        "config": {"place.density": 0.55},
+        "seed": 1,
+        "proposal": digest(PROPOSAL),
+    },
 )
 EVENT_2 = _event(
     2,
     "completion",
     EVENT_1["digest"],
     attempt="place.1",
-    charge=RESULT_IMPROVED["costs"],
-    payload={"result": digest(RESULT_IMPROVED)},
+    charge={"promotions": 1, "trials": 1, "cpu_seconds": 812.5, "wall_seconds": 240.25},
+    payload={"status": "succeeded", "job": "job-0001", "report": label("job report of place.1")},
 )
 
 
@@ -487,7 +496,37 @@ REDACTION: Record = {
     ],
 }
 
+OBSERVATION_AFTER_READ: Record = {
+    **OBSERVATION,
+    "request": "req-08",
+    "last": {"request": "req-07", "attempt": "req-07.reply.0", "outcome": "read"},
+    "read": {
+        "target": "obs-07/rudy/peak",
+        "content": "peak 0.92 at (14, 9); 3 bins above 0.85",
+        "truncated": False,
+    },
+    "remaining": {"turns": 19, "proposals": 4, "promotions": 2},
+}
+
+RESULT_BASELINE: Record = {
+    "schema": "pilot.result/v1",
+    "campaign": CAMPAIGN,
+    "attempt": "place.0",
+    "outcome": "baseline",
+    "artifacts": [],
+    "measurements": [
+        {"name": "setup_slack", "value": 0.0, "unit": "ns", "corner": CORNER, "mode": "func"}
+    ],
+    "revisions": {"policy": "0.1.0a1", "harness": "0.1.0a1"},
+    "costs": {"trials": 1, "cpu_seconds": 800.0, "wall_seconds": 236.5},
+    "retry_of": None,
+    "started": "2027-01-04T09:02:00Z",
+    "finished": "2027-01-04T09:06:00Z",
+}
+
 VALID: dict[str, Record] = {
+    "observation-after-read": OBSERVATION_AFTER_READ,
+    "result-baseline": RESULT_BASELINE,
     "platform": PLATFORM,
     "execution-declared": EXECUTION,
     "execution-effective": {**EXECUTION, "recorded": "effective"},
@@ -801,10 +840,59 @@ INVALID: dict[str, Case] = {
     ),
     "ledger-event-altered-payload": (
         "ledger-event-1",
-        put("payload", {"proposal": label("another proposal")}),
+        put("payload/proposal", label("another proposal")),
         "semantic",
         "semantic.digest_mismatch",
         "/digest",
+    ),
+    "ledger-event-reservation-without-lease": (
+        "ledger-event-1",
+        resealed(drop("payload/lease")),
+        "schema",
+        "required",
+        "/payload",
+    ),
+    "ledger-event-completion-without-charge": (
+        "ledger-event-2",
+        resealed(drop("charge")),
+        "schema",
+        "required",
+        "",
+    ),
+    "ledger-event-unknown-payload-member": (
+        "ledger-event-0",
+        resealed(put("payload/note", "free text")),
+        "schema",
+        "additionalProperties",
+        "/payload",
+    ),
+    "platform-protected-knob": (
+        "platform",
+        put("knobs/0/name", "sdc.clock_period"),
+        "semantic",
+        "semantic.protected_knob",
+        "/knobs/0/name",
+    ),
+    "observation-read-without-content": (
+        "observation-after-read",
+        drop("read/content"),
+        "schema",
+        "required",
+        "/read",
+    ),
+    "result-baseline-with-rejection": (
+        "result-baseline",
+        put("rejection_class", "engineering"),
+        "schema",
+        "not",
+        "",
+    ),
+    "campaign-objective-without-tolerance": (
+        "campaign",
+        drop("measurement/objective/tolerance"),
+        "schema",
+        "required",
+        "/measurement/objective",
     ),
     "ledger-event-first-without-genesis": (
         "ledger-event-1",

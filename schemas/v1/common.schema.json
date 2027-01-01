@@ -56,6 +56,25 @@
       "description": "Independence level of a grade (plan section 5).",
       "enum": ["L0", "L1", "L2"]
     },
+    "outcome": {
+      "description": "The one outcome of an attempt (plan section 14, G4).",
+      "enum": [
+        "baseline",
+        "improved",
+        "neutral",
+        "regressed",
+        "check_failed",
+        "pruned",
+        "read",
+        "stopped",
+        "abstained",
+        "rejected_format",
+        "rejected_policy",
+        "infrastructure_error",
+        "timed_out",
+        "cancelled"
+      ]
+    },
     "rejection_class": {
       "description": "First boundary at which an attempt failed (plan section 14, G4).",
       "enum": ["format", "policy", "engineering", "infrastructure"]
@@ -89,6 +108,7 @@
         "infrastructure.provider_error",
         "infrastructure.worker_lost",
         "infrastructure.tool_error",
+        "infrastructure.step_timeout",
         "infrastructure.grader_fault"
       ]
     },

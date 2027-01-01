@@ -47,6 +47,12 @@
     "code": "semantic.knob_not_in_platform",
     "pointer": "/task/allowed_edits/knobs/1"
   },
+  "campaign-objective-without-tolerance.json": {
+    "base": "campaign",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/measurement/objective"
+  },
   "campaign-task-of-another-campaign.json": {
     "base": "campaign",
     "stage": "semantic",
@@ -77,17 +83,41 @@
     "code": "semantic.digest_mismatch",
     "pointer": "/digest"
   },
+  "ledger-event-completion-without-charge.json": {
+    "base": "ledger-event-2",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
+  },
   "ledger-event-first-without-genesis.json": {
     "base": "ledger-event-1",
     "stage": "semantic",
     "code": "semantic.genesis_prev",
     "pointer": "/prev"
   },
+  "ledger-event-reservation-without-lease.json": {
+    "base": "ledger-event-1",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/payload"
+  },
+  "ledger-event-unknown-payload-member.json": {
+    "base": "ledger-event-0",
+    "stage": "schema",
+    "code": "additionalProperties",
+    "pointer": "/payload"
+  },
   "observation-metric-without-unit.json": {
     "base": "observation",
     "stage": "schema",
     "code": "required",
     "pointer": "/metrics/0"
+  },
+  "observation-read-without-content.json": {
+    "base": "observation-after-read",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/read"
   },
   "parse-duplicate-key.json": {
     "base": "proposal-variant",
@@ -130,6 +160,12 @@
     "stage": "schema",
     "code": "required",
     "pointer": "/knobs/0"
+  },
+  "platform-protected-knob.json": {
+    "base": "platform",
+    "stage": "semantic",
+    "code": "semantic.protected_knob",
+    "pointer": "/knobs/0/name"
   },
   "proposal-action-extra-member.json": {
     "base": "proposal-variant",
@@ -178,6 +214,12 @@
     "stage": "semantic",
     "code": "semantic.redaction_unchanged",
     "pointer": "/redacted_inventory"
+  },
+  "result-baseline-with-rejection.json": {
+    "base": "result-baseline",
+    "stage": "schema",
+    "code": "not",
+    "pointer": ""
   },
   "result-code-of-another-class.json": {
     "base": "result-regressed",

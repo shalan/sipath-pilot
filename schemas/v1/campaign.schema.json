@@ -64,6 +64,21 @@
           "minItems": 1,
           "uniqueItems": true,
           "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" }
+        },
+        "objective": {
+          "description": "What a visible grade compares during search: the positive cost metrics whose mean log ratio is the gain (plan section 15.2), and the gating tolerance a gain must clear to replace the incumbent (plan section 4, A5). A campaign without it cannot be run.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["costs", "tolerance"],
+          "properties": {
+            "costs": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" }
+            },
+            "tolerance": { "type": "number", "minimum": 0 }
+          }
         }
       }
     },
@@ -83,6 +98,13 @@
           "minItems": 1,
           "uniqueItems": true,
           "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/protocol" }
+        },
+        "roles": {
+          "description": "Roles this policy is asked to fill, in the order they are offered. Defaults to one role named generalist.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" }
         },
         "adapter": {
           "type": "object",

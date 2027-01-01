@@ -21,7 +21,8 @@ OPEN_BY_DESIGN = {
     ("campaign", "resolution"),
     ("campaign", "sampling"),
     ("result", "settings"),
-    # Kind-specific ledger detail, defined with the ledger in PR A2.
+    ("ledger-event", "config"),
+    # Payloads of the kinds written by later components: charge, final_grade, export.
     ("ledger-event", "payload"),
 }
 

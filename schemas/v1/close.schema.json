@@ -10,7 +10,16 @@
     "schema": { "const": "pilot.close/v1" },
     "campaign": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
     "reason": {
-      "enum": ["completed", "stopped", "budget", "deadline", "cancelled", "protocol_error"]
+      "enum": [
+        "completed",
+        "stopped",
+        "budget",
+        "deadline",
+        "cancelled",
+        "protocol_error",
+        "infrastructure",
+        "unqualified_baseline"
+      ]
     }
   }
 }

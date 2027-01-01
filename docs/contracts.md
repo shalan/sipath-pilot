@@ -50,6 +50,22 @@ The digest of the frozen campaign manifest identifies the campaign. Every ledger
 - The policy wire protocol has its own version, `pilot.policy/v1`. The controller offers versions in `hello`; the policy picks one in `ready`.
 - **The v1 contracts are provisional until the Phase A acceptance report.** PRs A2 to A4 may amend them without a version change. After acceptance they are frozen.
 
+### Amendments made in PR A2
+
+Building the controller showed what the A1 contracts lacked. Each change is additive except the last two.
+
+| Contract | Change |
+| --- | --- |
+| `pilot.campaign/v1` | `measurement.objective` names the costs a visible grade compares and the gating tolerance. `policy.roles` fixes the role set. |
+| `pilot.platform/v1` | A knob may not be named in a protected namespace (`sdc.`, `constraints.`, `checks.`, `grader.`, `workload.`, `budgets.`, `limits.`). |
+| `pilot.observation/v1` | `last` reports what became of the previous request. `read` carries the content of a granted read. |
+| `pilot.result/v1` | New outcome `baseline`. `request` is optional, because the baseline answers none. |
+| `pilot.close/v1` | New reasons `infrastructure` and `unqualified_baseline`. |
+| Rejection codes | New code `infrastructure.step_timeout`. |
+| `pilot.ledger-event/v1` | New member `request`. The payload of every kind the controller writes is now defined and closed. |
+| `pilot.ledger-event/v1` | **Changed:** a `campaign_frozen` payload holds the seed, not a copy of the manifest digest. |
+| `pilot.ledger-event/v1` | **Changed:** a `completion` cites the worker's report; the attempt's result is cited by the grade that follows. |
+
 ## Campaign manifest
 
 `pilot.campaign/v1` freezes everything that can change a result.
@@ -59,8 +75,8 @@ The digest of the frozen campaign manifest identifies the campaign. Every ledger
 | `task` | The embedded `pilot.task/v1`. |
 | `platform` | The embedded `pilot.platform/v1`. |
 | `execution` | The embedded `pilot.execution/v1`, with `recorded` set to `declared`. |
-| `measurement` | Seeds, scorer revision, reporting resolution per metric, timeouts and verification scope. |
-| `policy` | Policy name, kind, build and protocols. A model-backed policy adds its provider, revision, sampling settings and whether constrained sampling is available and requested. |
+| `measurement` | Seeds, scorer revision, reporting resolution per metric, timeouts and verification scope. `objective` lists the positive cost metrics a visible grade compares and the gating tolerance a gain must clear (§4 A5, §15.2). A campaign without an objective validates but cannot be run. |
+| `policy` | Policy name, kind, build, protocols and roles. A model-backed policy adds its provider, revision, sampling settings and whether constrained sampling is available and requested. |
 | `permissions` | Policy network access: `none`, or `broker` with the approved endpoints. |
 
 Semantic rules:
@@ -73,6 +89,7 @@ Semantic rules:
 - A step timeout cannot exceed the episode timeout.
 - A model-backed policy needs brokered network access.
 - If the host and container architectures differ, `emulated` must be true.
+- No platform knob is named in a protected namespace. Constraints, checks, workloads and quotas are not knobs, so no proposal can reach them (§5).
 
 ### What the task withholds
 
@@ -80,7 +97,7 @@ The task carries the held-out workload as an ID only and the grader's references
 
 ### Refusing resume
 
-When a worker starts it records a `pilot.execution/v1` with `recorded` set to `effective`. `execution_mismatch(declared, effective)` returns the JSON Pointers that differ, ignoring `recorded`, and no values. Any difference means the campaign must not resume on that worker (§4 A1). Enforcing this is the controller's job in A2 and A4.
+When a worker starts it records a `pilot.execution/v1` with `recorded` set to `effective`. `execution_mismatch(declared, effective)` returns the JSON Pointers that differ, ignoring `recorded`, and no values. Any difference means the campaign must not resume on that worker (§4 A1). The controller enforces this at every start and resume, and records the refusal in the ledger as a `preflight` event.
 
 ## Policy wire protocol
 
@@ -127,7 +144,14 @@ There is no action for a shell command, a Tcl fragment or an SDC change, by cons
 | `format.unknown_schema` | The `schema` member is missing, unknown or not acceptable at this point. |
 | `format.schema_violation` | The record does not conform to its schema. |
 
-Whether a well-formed proposal is *allowed* is a separate, later decision against the observation and the manifest. Those `policy.*` codes are listed in the common schema; the checks themselves arrive with the controller in A2.
+Whether a well-formed proposal is *allowed* is a separate, later decision against the observation and the budget. [`engine.md`](engine.md#deciding-a-proposal) lists those checks and their `policy.*` codes in the order they run.
+
+### Observation
+
+Beside the evidence and the legal actions, an observation may carry two members about the request before it:
+
+- `last`: the previous request, its outcome, its rejection code if any, and the measurements of the attempt it led to. A policy learns from it what its last trial measured even when the trial did not become the incumbent.
+- `read`: the target and filtered content of the report the previous request asked to read.
 
 ### Correction
 
@@ -139,7 +163,7 @@ Each attempt has one `outcome` and, when it failed, one `rejection_class` (§14 
 
 | Outcome | Rejection class |
 | --- | --- |
-| `improved`, `neutral`, `pruned`, `read`, `stopped`, `abstained`, `cancelled` | none |
+| `baseline`, `improved`, `neutral`, `pruned`, `read`, `stopped`, `abstained`, `cancelled` | none |
 | `rejected_format` | `format` |
 | `rejected_policy` | `policy` |
 | `regressed`, `check_failed` | `engineering` |
@@ -176,6 +200,29 @@ digest = SHA-256( raw32(prev) || canonical(event without its digest member) )
 
 A clean chain shows internal consistency only. It cannot show that the tail was dropped or that the whole chain was rewritten; tests demonstrate both. That needs the review record.
 
+### Event kinds
+
+Beside `kind`, `payload` and the chain members, an event may name the `attempt`, its `parent_attempt`, the `request`, the `idempotency_key`, a `reservation` and a `charge`. The schema requires the members marked below and closes every payload.
+
+| Kind | Required members | Payload |
+| --- | --- | --- |
+| `campaign_frozen` | | `seed` |
+| `preflight` | | `ok`, `execution` (digest of the effective environment), `mismatch` (pointers, never values), `worker`, `harness`, `policy_command` (digest), `handshake` |
+| `reservation` | `attempt`, `reservation` | `purpose` (baseline, variant, retry), `lease`, `spec` (digest), `config`, `seed`; `proposal` and `retry_of` where they apply |
+| `dispatch` | `attempt` | `lease`, `job` |
+| `completion` | `attempt`, `charge` | `status` (succeeded, failed, timed_out, cancelled, quarantined); `job`, `report`, `promoted`, `result`, `code`, `transient` where they apply |
+| `baseline` | `attempt` | `result`, `eligible`, `failed_checks` |
+| `observation` | `request`, `parent_attempt` | `observation` (digest), `role` |
+| `proposal` | `request`, `idempotency_key`, `charge` | `reply` (digest of the line as received), `proposal` (digest), `correction`, `kind`; `target`, `duplicate_of` where they apply |
+| `rejection` | `request` | `class`, `code`, `result`, `correction`, `corrected`; `pointer`, `reply` where they apply |
+| `visible_grade` | `attempt` | `outcome`, `level`, `reference`, `log_gain`, `failed_checks`, `incumbent`, `result` |
+| `nomination` | | `reason`, `improved`. The `attempt` member is absent when there is no candidate. |
+| `cancellation` | `attempt` | `reason` (deadline, operator, budget), `job` |
+| `reconciliation` | `attempt` | `finding` (reattached, collected, not_dispatched, quarantined), `lease`, `job` |
+| `charge`, `final_grade`, `export` | | Open until the components that write them exist. |
+
+A chain of valid events can still describe a history no controller could have written, such as a completion for an attempt that was never reserved. `pilot.controller.state.replay` refuses such a ledger and names the event; [`engine.md`](engine.md#state-is-a-function-of-the-ledger) describes it.
+
 ## Bundle
 
 `pilot.bundle/v1` is the index of an export. It lists the manifest, the ledger interval with its bounds and head, the selected candidate and its lineage, the verdicts, and every cited artifact with its digest, length and role.
@@ -207,9 +254,10 @@ The plan leaves these open. Each is a choice to review, and each can still chang
 
 ## Known limitations
 
-- **No policy checks on a proposal.** A1 decides whether a reply is well formed. Stale parents, knob bounds, forbidden paths, key reuse and budgets are checked by the controller in A2.
 - **No bundle verifier.** `verify_chain`, `inventory_digest` and `anchor_mismatch` are the building blocks. Walking a bundle on disk and checking artifact bytes is `pilot verify` in A4.
-- **The ledger `kind` list and `payload` are provisional.** The payload is an open object until the ledger is built in A2.
+- **Three ledger payloads are still open:** `charge`, `final_grade` and `export`, which later components write.
+- **The worker's job report has no contract yet.** Its shape is checked in code and is bound to a schema with the SiPath worker in A3.
+- **The objective's tolerance is a number in the manifest.** Binding it to the calibration report it came from arrives with that report in A3.
 - **No calibration report contract.** The task cites the tolerance report by digest. Its schema arrives with the noise measurement in A3.
 - **No real platform profile.** The profile in the examples has placeholder digests. Real SKY130 and IHP profiles arrive in A3 and A4.
 - **Role names are free identifiers.** The role set is fixed per campaign, not by the contract.

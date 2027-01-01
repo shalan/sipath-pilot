@@ -1,0 +1,59 @@
+{
+  "schema": "pilot.platform/v1",
+  "id": "sky130hd-example",
+  "version": "1",
+  "pdk": {
+    "name": "sky130A",
+    "revision": "example-revision"
+  },
+  "libraries": [
+    {
+      "name": "sky130_fd_sc_hd",
+      "kind": "standard_cell",
+      "digest": "sha256:24c4444b0f25ead1c50b4a50b64ec7ba18d3fa0f04bf3d2203c27aa3e6692fd5"
+    }
+  ],
+  "corners": [
+    {
+      "name": "tt_025C_1v80",
+      "process": "tt",
+      "voltage_v": 1.8,
+      "temperature_c": 25,
+      "rc": "nom"
+    }
+  ],
+  "extraction": {
+    "rules": "sha256:d66d25b1bb9fdaff98305a723e1ed818008da1e24ec38600ae44b73eeeaeb01c"
+  },
+  "decks": {
+    "drc": "sha256:7661e3f0b5da15a5af8ec6160d130b21d974949eebafecc7bdaae1d86d69e46e",
+    "lvs": "sha256:6f205273b99e5586085659eda349e51c378bd5e272767bfc18a302b3a89ccc7d",
+    "antenna": "sha256:5c4319ada857de3304dd18bd2c725ae1ca79cf61595322ebfde1cd2b4a706b1b"
+  },
+  "units": {
+    "time": "ns",
+    "area": "um^2",
+    "power": "mW",
+    "energy": "pJ"
+  },
+  "knobs": [
+    {
+      "name": "sdc.clock_period",
+      "type": "number",
+      "min": 0.3,
+      "max": 0.9
+    },
+    {
+      "name": "synth.strategy",
+      "type": "choice",
+      "values": [
+        "area",
+        "delay"
+      ]
+    },
+    {
+      "name": "route.antenna_repair",
+      "type": "boolean"
+    }
+  ]
+}

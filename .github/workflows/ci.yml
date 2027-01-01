@@ -39,6 +39,17 @@ jobs:
         run: pytest
       - name: Validate the shipped examples
         run: pilot validate schemas/examples/valid
+      - name: Run, inspect and resume a simulated campaign
+        run: |
+          pilot run schemas/examples/valid/campaign.json --dir "$RUNNER_TEMP/demo" \
+            -- python policies/grid/policy.py --name grid-density --build 0.1.0a1
+          pilot inspect "$RUNNER_TEMP/demo" --events
+          pilot resume "$RUNNER_TEMP/demo"
+      - name: Both shipped policies conform
+        run: |
+          pilot conformance -- python policies/grid/policy.py
+          echo '[]' > "$RUNNER_TEMP/script.json"
+          pilot conformance -- python policies/scripted/policy.py --script "$RUNNER_TEMP/script.json"
 
   minimum:
     name: Lowest supported dependencies
@@ -77,3 +88,7 @@ jobs:
           test "$(venv/bin/pilot schemas | wc -l)" -eq 16
           venv/bin/python -c "from pilot.contracts.registry import schema_root; assert 'site-packages' in str(schema_root())"
           venv/bin/pilot validate "$GITHUB_WORKSPACE/schemas/examples/valid"
+          venv/bin/pilot run "$GITHUB_WORKSPACE/schemas/examples/valid/campaign.json" --dir demo \
+            -- venv/bin/python "$GITHUB_WORKSPACE/policies/grid/policy.py" \
+            --name grid-density --build 0.1.0a1
+          venv/bin/pilot inspect demo

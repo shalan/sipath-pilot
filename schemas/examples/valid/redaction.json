@@ -1,7 +1,7 @@
 {
   "schema": "pilot.redaction/v1",
   "campaign": "demo-01",
-  "original_inventory": "sha256:3b61a02808585d552d87dc5ba1794d91f1a0b26d42fc58592af7c4dd092a117b",
+  "original_inventory": "sha256:3597dc7b91e222457d079bcfc27f9b6b3c615d2fb033c34e5bb910ffe59794e7",
   "redacted_inventory": "sha256:a685976f32f3d218d348653c8a305ab6fd4538140addea05106d205523b66bdb",
   "entries": [
     {
