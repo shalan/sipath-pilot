@@ -1,7 +1,7 @@
 {
   "contracts": "v1",
   "status": "provisional",
-  "revision": 2,
+  "revision": 4,
   "history": [
     {
       "revision": 1,
@@ -12,6 +12,16 @@
       "revision": 2,
       "digest": "sha256:6251102fa77609783c9e23d366d4444ecf7e2baab50a36cb1919faadee467bf8",
       "summary": "Review of PR A1. Result: mandatory cost members, execution status, key and code consistency. Observation: mandatory remaining budgets. Correction: code matches class. Shared RFC 6901 pointer. Campaign: complete profiles, grading scopes. Bundle: contract revision, no redaction member. Review record: redaction digest."
+    },
+    {
+      "revision": 3,
+      "digest": "sha256:91e1d7c9bec8f798ffa993248bb02fe7124b5f67e83ccdca401a50b3fdd811c5",
+      "summary": "Controller (PR A2). Campaign: measurement.objective, policy.roles. Platform: protected knob namespaces. Observation: last, read. Result: baseline outcome, request optional for the baseline only. Close: two reasons. Ledger event: request member, closed payload per kind, contract revision in campaign_frozen, exit_code in completion."
+    },
+    {
+      "revision": 4,
+      "digest": "sha256:343a9d8d894195ca1b1e681f9a1cb7cbaf9bfcd42beac81fdce4f7ca17472c73",
+      "summary": "Review of PR A2. Campaign: each objective cost states its metric, unit and conditions. Common: workload on a metric. Result: mandatory origin, request required unless the origin is the baseline. Ledger event: no_retry, content and truncated in completion, fatal in rejection, reissue_of in observation, reason in a quarantine, job and reply completions held to their own shape."
     }
   ]
 }

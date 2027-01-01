@@ -1,0 +1,43 @@
+{
+  "schema": "pilot.result/v1",
+  "campaign": "demo-01",
+  "origin": "proposal",
+  "idempotency_key": "req-07-a",
+  "attempt": "place.1",
+  "outcome": "improved",
+  "artifacts": [
+    {
+      "role": "odb",
+      "digest": "sha256:b304909a162f7536396707540df3f066df82dcbe6b82bad93ce339d6cd947e09",
+      "bytes": 1843200
+    }
+  ],
+  "measurements": [
+    {
+      "name": "setup_slack",
+      "value": 0.5,
+      "unit": "ns",
+      "corner": "tt_025C_1v80",
+      "mode": "func"
+    }
+  ],
+  "revisions": {
+    "policy": "0.1.0a1",
+    "harness": "0.1.0a1"
+  },
+  "execution": {
+    "status": "succeeded",
+    "exit_code": 0
+  },
+  "costs": {
+    "turns": 1,
+    "proposals": 1,
+    "promotions": 1,
+    "trials": 1,
+    "cpu_seconds": 812.5,
+    "wall_seconds": 240.25
+  },
+  "retry_of": null,
+  "started": "2027-01-04T09:10:00Z",
+  "finished": "2027-01-04T09:14:00.250Z"
+}

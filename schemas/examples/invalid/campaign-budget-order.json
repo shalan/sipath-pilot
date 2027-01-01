@@ -189,6 +189,7 @@
     },
     "resolution": {
       "setup_slack": 0.001,
+      "effective_period": 0.001,
       "cell_area": 0.01,
       "energy_per_op": 0.001
     },
@@ -199,7 +200,22 @@
     "verification_scope": [
       "development",
       "final"
-    ]
+    ],
+    "objective": {
+      "costs": [
+        {
+          "metric": "effective_period",
+          "unit": "ns",
+          "corner": "tt_025C_1v80",
+          "mode": "func"
+        },
+        {
+          "metric": "cell_area",
+          "unit": "um^2"
+        }
+      ],
+      "tolerance": 0.002
+    }
   },
   "policy": {
     "name": "grid-density",
@@ -207,6 +223,9 @@
     "build": "0.1.0a1",
     "protocols": [
       "pilot.policy/v1"
+    ],
+    "roles": [
+      "placement"
     ]
   },
   "permissions": {

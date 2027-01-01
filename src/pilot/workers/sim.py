@@ -1,0 +1,347 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A simulated worker for offline tests and demonstrations.
+
+It runs no tool. A job's measurements come from a fixed analytic function of
+the knob settings and the seed, so a campaign against this worker is fully
+reproducible and proves nothing about any design. What it does model
+faithfully is the part the controller depends on: leases, jobs that take
+time, jobs that fail, hang or disappear, and state that outlives the
+controller process. The state is kept in a directory for that reason.
+
+Configuration (all members optional)::
+
+    duration_polls   polls before a job finishes (default 1)
+    cpu_seconds      CPU time charged per job (default 12.0)
+    wall_seconds     wall time charged per job (default 4.0)
+    optimum          {knob: value} at which the simulated costs are lowest
+    defaults         {knob: value} used when an attempt does not set a knob
+    noise            relative seed-to-seed variation (default 0.0)
+    violations       [{"knob", "above" or "below", "check"}] checks that fail
+    faults           [{"attempt", "kind", ...}] see ``FAULTS``
+    environment      members that override the declared execution environment
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import tempfile
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from pilot.canonical import canonical_bytes, digest_bytes
+from pilot.workers.base import JobSpec, JobStatus, LeaseConflict, WorkerError
+
+FAULTS = (
+    "fail",  # the job fails; "code" and "transient" describe how
+    "hang",  # the job never finishes
+    "check_fail",  # the job succeeds and the named "check" fails
+    "no_promotion",  # the job succeeds without advancing past placement
+    "submit_error",  # submit raises after the job was started: a lost reply
+    "forget",  # the worker loses the job once it was started
+    "corrupt",  # the lease ends up holding a different specification
+    "bad_report",  # the job succeeds with a malformed report
+    "bad_exit",  # the job reports success and the process exit status "exit_code"
+    "unmetered",  # the job succeeds and reports none of the times named in "times"
+    # The three cancel faults take "hang": true to keep the job from finishing by itself.
+    "cancel_error",  # cancel cannot reach the worker, "times" times (default 1; -1 always)
+    "cancel_slow",  # cancel is accepted and the job stops "polls" polls later (default 2)
+    "cancel_ignored",  # cancel is accepted and the job never stops
+    "wrong_identity",  # the answer to "where" (submit, lookup, poll or cancel; default
+    # poll) names another job and lease
+    "patch_report",  # the job succeeds and "patch" is merged over its report
+    "measure",  # the job succeeds and reports "metric" as "value" in "unit"
+    "read_error",  # reading a report of the attempt fails; "transient" says how,
+    # "times" how often (default -1, always)
+)
+
+
+class SimWorker:
+    name = "sim"
+
+    def __init__(
+        self,
+        root: Path | str,
+        manifest: Mapping[str, Any],
+        config: Mapping[str, Any] | None = None,
+    ) -> None:
+        self.root = Path(root)
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.manifest = manifest
+        self.config = dict(config or {})
+        unknown = {fault.get("kind") for fault in self.config.get("faults", [])} - set(FAULTS)
+        if unknown:
+            raise ValueError(f"unknown fault kinds: {sorted(map(str, unknown))}")
+        self.submissions: list[str] = []
+
+    # -- the Worker interface ---------------------------------------------
+
+    def environment(self) -> dict[str, Any]:
+        effective = dict(self.manifest["execution"])
+        effective.update(self.config.get("environment", {}))
+        effective["recorded"] = "effective"
+        return effective
+
+    def lookup(self, lease: str) -> JobStatus | None:
+        job = self._load(lease)
+        if job is None or self._forgotten(job):
+            return None
+        return self._status(job, "lookup")
+
+    def submit(self, lease: str, spec: JobSpec) -> JobStatus:
+        wanted = spec.digest()
+        job = self._load(lease)
+        if job is not None:
+            if job["spec"] != wanted:
+                raise LeaseConflict(lease)
+            return self._status(job)
+        fault = self._fault(spec.attempt)
+        job = {
+            "job": f"job-{lease}",
+            "lease": lease,
+            "spec": wanted,
+            "record": spec.record(),
+            "polls": 0,
+            "state": "running",
+            "fault": fault,
+        }
+        if fault and fault["kind"] == "corrupt":
+            job["spec"] = digest_bytes(b"another specification")
+        self._save(job)
+        self.submissions.append(lease)
+        if fault and fault["kind"] == "submit_error":
+            raise WorkerError("the reply to submit was lost", transient=True)
+        return self._status(job, "submit")
+
+    def poll(self, job: str) -> JobStatus:
+        held = self._by_job(job)
+        if held["state"] == "running":
+            held["polls"] += 1
+            self._advance(held)
+            self._save(held)
+        return self._status(held, "poll")
+
+    def cancel(self, job: str) -> JobStatus:
+        held = self._by_job(job)
+        fault = held["fault"] or {}
+        kind = fault.get("kind")
+        if kind == "cancel_error" and self._count(held, "cancel_errors", fault.get("times", 1)):
+            raise WorkerError("the worker could not be reached to cancel", transient=True)
+        if held["state"] == "running":
+            if kind == "cancel_slow":
+                held.setdefault("stopping", fault.get("polls", 2))
+            elif kind != "cancel_ignored":
+                held["state"] = "cancelled"
+            held["cancel_requested"] = True
+            self._save(held)
+        return self._status(held, "cancel")
+
+    def read(self, attempt: str, target: str) -> str:
+        for path in sorted(self.root.glob("*.json")):
+            job = json.loads(path.read_text(encoding="utf-8"))
+            if job["record"]["attempt"] == attempt and job["state"] == "succeeded":
+                fault = job["fault"] or {}
+                if fault.get("kind") == "read_error" and self._count(
+                    job, "read_errors", fault.get("times", -1)
+                ):
+                    raise WorkerError(
+                        f"cannot read {target}", transient=bool(fault.get("transient", False))
+                    )
+                if target not in self._report(job)["reports"]:
+                    break
+                return f"simulated report {target} for {attempt}\n"
+        raise WorkerError(f"no report {target} for {attempt}", transient=False)
+
+    # -- simulation --------------------------------------------------------
+
+    @staticmethod
+    def _forgotten(job: Mapping[str, Any]) -> bool:
+        return (job["fault"] or {}).get("kind") == "forget" and job["polls"] > 0
+
+    def _fault(self, attempt: str) -> dict[str, Any] | None:
+        for fault in self.config.get("faults", []):
+            if fault.get("attempt") == attempt:
+                return dict(fault)
+        return None
+
+    def _count(self, job: dict[str, Any], counter: str, times: int) -> bool:
+        """Whether a fault limited to ``times`` occurrences happens once more."""
+        seen = job.get(counter, 0)
+        if 0 <= times <= seen:
+            return False
+        job[counter] = seen + 1
+        self._save(job)
+        return True
+
+    def _advance(self, job: dict[str, Any]) -> None:
+        fault = job["fault"] or {}
+        kind = fault.get("kind")
+        if "stopping" in job:
+            job["stopping"] -= 1
+            if job["stopping"] <= 0:
+                job["state"] = "cancelled"
+            return
+        if (
+            kind == "hang"
+            or fault.get("hang")
+            or (kind == "cancel_ignored" and job.get("cancel_requested"))
+        ):
+            return
+        if job["polls"] < self.config.get("duration_polls", 1):
+            return
+        if kind == "fail":
+            job["state"] = "failed"
+            job["code"] = fault.get("code", "infrastructure.tool_error")
+            job["transient"] = bool(fault.get("transient", False))
+            job["exit_code"] = fault.get("exit_code", 1)
+        else:
+            job["state"] = "succeeded"
+            job["exit_code"] = fault.get("exit_code", 0)
+
+    def _status(self, job: Mapping[str, Any], where: str = "") -> JobStatus:
+        fault = job["fault"] or {}
+        named = {"job": job["job"], "lease": job["lease"]}
+        if fault.get("kind") == "wrong_identity" and fault.get("where", "poll") == where:
+            named = {"job": "job-of-another-attempt", "lease": "lease-of-another-attempt"}
+        fraction = 1.0 if job["state"] != "running" else 0.0
+        costs = {
+            "cpu_seconds": self.config.get("cpu_seconds", 12.0) * max(fraction, 0.25),
+            "wall_seconds": self.config.get("wall_seconds", 4.0) * max(fraction, 0.25),
+        }
+        unreported = fault.get("times", ()) if fault.get("kind") == "unmetered" else ()
+        report = self._report(job) if job["state"] == "succeeded" else None
+        if report is not None and fault.get("kind") == "bad_report":
+            report = {"run": report["run"]}
+        return JobStatus(
+            job=named["job"],
+            lease=named["lease"],
+            spec=job["spec"],
+            state=job["state"],
+            report=report,
+            code=job.get("code"),
+            transient=job.get("transient", False),
+            costs={name: costs[name] for name in costs if name not in unreported},
+            exit_code=job.get("exit_code"),
+        )
+
+    def _report(self, job: Mapping[str, Any]) -> dict[str, Any]:
+        record = job["record"]
+        fault = job["fault"] or {}
+        config = record["config"]
+        attempt = record["attempt"]
+        netlist = canonical_bytes(
+            {"simulated": "netlist", "config": config, "seed": record["seed"]}
+        )
+        failed = {
+            rule["check"]
+            for rule in self.config.get("violations", [])
+            if self._violates(rule, config)
+        }
+        if fault.get("kind") == "check_fail":
+            failed.add(fault["check"])
+        checks = [
+            {"name": check["name"], "status": "fail" if check["name"] in failed else "pass"}
+            for check in self.manifest["task"]["checks"]
+        ]
+        measurements = self._measure(config, record["seed"])
+        if fault.get("kind") == "measure":
+            for metric in measurements:
+                if metric["name"] == fault["metric"]:
+                    metric.update(value=fault["value"], unit=fault["unit"])
+        report = {
+            "run": f"run-{record['seed']}",
+            "graph": f"g-{attempt}",
+            "promoted": fault.get("kind") != "no_promotion",
+            "checks": checks,
+            "measurements": measurements,
+            "artifacts": [
+                {"role": "netlist", "digest": digest_bytes(netlist), "bytes": len(netlist)}
+            ],
+            "reports": [f"{attempt}/sta/setup", f"{attempt}/place/density"],
+        }
+        if fault.get("kind") == "patch_report":
+            report.update(fault["patch"])
+        return report
+
+    @staticmethod
+    def _violates(rule: Mapping[str, Any], config: Mapping[str, Any]) -> bool:
+        value = config.get(rule["knob"])
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            return False
+        return ("above" in rule and value > rule["above"]) or (
+            "below" in rule and value < rule["below"]
+        )
+
+    def _measure(self, config: Mapping[str, Any], seed: int) -> list[dict[str, Any]]:
+        """A smooth bowl around ``optimum`` per numeric knob, plus seeded noise."""
+        knobs = {knob["name"]: knob for knob in self.manifest["platform"]["knobs"]}
+        optimum = self.config.get("optimum", {})
+        defaults = self.config.get("defaults", {})
+        distance = 0.0
+        for name, knob in sorted(knobs.items()):
+            if knob["type"] not in ("number", "integer"):
+                continue
+            value = config.get(name, defaults.get(name, knob["min"]))
+            span = (knob["max"] - knob["min"]) or 1.0
+            best = optimum.get(name, (knob["min"] + knob["max"]) / 2)
+            distance += ((value - best) / span) ** 2
+        noise = self.config.get("noise", 0.0)
+        period = self.manifest["task"]["constraints"]["clocks"][0]["period_ns"]
+
+        def jitter(label: str) -> float:
+            if not noise:
+                return 1.0
+            seedling = canonical_bytes({"seed": seed, "label": label, "config": dict(config)})
+            unit = int.from_bytes(hashlib.sha256(seedling).digest()[:8], "big") / 2**64
+            return 1.0 + noise * (2 * unit - 1)
+
+        slack = period * (0.08 - 0.6 * distance) * jitter("slack")
+        area = 1000.0 * (1.0 + 0.3 * distance) * jitter("area")
+        energy = 2.5 * (1.0 + 0.4 * distance) * jitter("energy")
+        corner = self.manifest["platform"]["corners"][0]["name"]
+        mode = self.manifest["task"]["constraints"]["modes"][0]
+        at = {"corner": corner, "mode": mode}
+        return [
+            {"name": "setup_slack", "value": _round(slack), "unit": "ns", **at},
+            {"name": "effective_period", "value": _round(period - slack), "unit": "ns", **at},
+            {"name": "cell_area", "value": _round(area), "unit": "um^2"},
+            {"name": "energy_per_op", "value": _round(energy), "unit": "pJ", **at},
+        ]
+
+    # -- persistence -------------------------------------------------------
+
+    def _path(self, lease: str) -> Path:
+        safe = hashlib.sha256(lease.encode("utf-8")).hexdigest()[:24]
+        return self.root / f"{safe}.json"
+
+    def _load(self, lease: str) -> dict[str, Any] | None:
+        try:
+            return json.loads(self._path(lease).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+
+    def _by_job(self, job: str) -> dict[str, Any]:
+        lease = job.removeprefix("job-")
+        held = self._load(lease)
+        if held is None or held["job"] != job:
+            raise WorkerError(f"unknown job {job}", transient=False)
+        fault = held["fault"] or {}
+        if fault.get("kind") == "forget":
+            held["polls"] += 1
+            self._save(held)
+            raise WorkerError("the worker no longer knows this job", transient=False)
+        return held
+
+    def _save(self, job: Mapping[str, Any]) -> None:
+        path = self._path(job["lease"])
+        handle, temporary = tempfile.mkstemp(dir=self.root, prefix=".tmp-")
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            json.dump(job, out)
+        os.replace(temporary, path)
+
+
+def _round(value: float) -> float:
+    return float(f"{value:.6g}") if math.isfinite(value) else value

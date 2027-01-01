@@ -1,0 +1,233 @@
+# SPDX-License-Identifier: Apache-2.0
+"""What the controller needs from anything that runs a job.
+
+The controller never runs an EDA tool. It hands a job specification to a
+worker under a lease and later collects a report. Two properties make that
+safe to interrupt (plan section 4, A2 and A4):
+
+* A worker runs at most one job per lease. Submitting the same lease and
+  specification again returns the job that already exists.
+* A worker can be asked what it holds for a lease, so a controller that lost
+  a reply finds out whether its job was ever started before it acts.
+
+The SiPath MCP worker of PR A3 implements this interface; the simulated
+worker in ``pilot.workers.sim`` implements it for offline tests.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from pilot.canonical import digest
+
+JOB_STATES = ("running", "succeeded", "failed", "cancelled")
+
+_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+class WorkerError(Exception):
+    """The worker could not be reached or refused a call.
+
+    ``transient`` says whether the same call may succeed later.
+    """
+
+    def __init__(self, message: str, transient: bool = True) -> None:
+        super().__init__(message)
+        self.transient = transient
+
+
+class LeaseConflict(WorkerError):
+    """The lease already holds a job with a different specification."""
+
+    def __init__(self, lease: str) -> None:
+        super().__init__(f"lease {lease} holds a different job", transient=False)
+
+
+@dataclass(frozen=True)
+class JobSpec:
+    """Everything that determines a job's result."""
+
+    campaign: str
+    manifest: str
+    attempt: str
+    purpose: str
+    parent: str | None
+    config: Mapping[str, Any]
+    seed: int
+
+    def record(self) -> dict[str, Any]:
+        return {
+            "campaign": self.campaign,
+            "manifest": self.manifest,
+            "attempt": self.attempt,
+            "purpose": self.purpose,
+            "parent": self.parent,
+            "config": dict(self.config),
+            "seed": self.seed,
+        }
+
+    def digest(self) -> str:
+        return digest(self.record())
+
+
+@dataclass(frozen=True)
+class JobStatus:
+    """What a worker holds for a lease.
+
+    ``report`` is set once the job has succeeded. ``code`` and ``transient``
+    describe a failure. ``costs`` is what the job has used so far; a time the
+    worker cannot report is left out, never given as zero. ``exit_code`` is
+    the exit status of the flow process, or None if the worker has none to give.
+    """
+
+    job: str
+    lease: str
+    spec: str
+    state: str
+    report: Mapping[str, Any] | None = None
+    code: str | None = None
+    transient: bool = False
+    costs: Mapping[str, Any] = field(default_factory=dict)
+    exit_code: int | None = None
+
+    @property
+    def finished(self) -> bool:
+        return self.state != "running"
+
+
+def is_id(value: Any) -> bool:
+    """Whether ``value`` can be written where a record holds an identifier."""
+    return isinstance(value, str) and _ID.fullmatch(value) is not None
+
+
+def identity_problem(status: Any, lease: str, spec: str, job: str | None) -> str | None:
+    """Why a worker's answer cannot be taken as news of one particular job.
+
+    The controller asked about a lease, a specification and, once a job was
+    dispatched, a job. An answer that names another of any of them, or that
+    is not a well-formed status at all, says nothing about the attempt. It
+    must never be graded. The return value is a quarantine reason.
+    """
+    if not isinstance(status, JobStatus):
+        return "malformed_status"
+    members = (status.job, status.lease, status.spec, status.state)
+    if not all(isinstance(member, str) for member in members):
+        return "malformed_status"
+    if not _ID.fullmatch(status.job) or not _DIGEST.fullmatch(status.spec):
+        return "malformed_status"
+    if not isinstance(status.costs, Mapping) or not isinstance(status.transient, bool):
+        return "malformed_status"
+    if status.state not in JOB_STATES:
+        return "unknown_state"
+    if status.lease != lease:
+        return "lease_mismatch"
+    if status.spec != spec:
+        return "spec_mismatch"
+    if job is not None and status.job != job:
+        return "job_mismatch"
+    return None
+
+
+REPORT_MEMBERS = ("run", "graph", "promoted", "checks", "measurements", "artifacts", "reports")
+CONDITIONS = ("corner", "mode", "workload")
+
+
+def report_problem(report: Any) -> str | None:
+    """Name what is wrong with a job report, or return None.
+
+    A report is what a successful job hands back::
+
+        run, graph     identifiers of the design state the job produced
+        promoted       whether the candidate advanced past placement
+        checks         [{"name", "status"}], status pass, fail or inconclusive;
+                       optionally "corner" and "mode"
+        measurements   metrics, as in pilot.result/v1
+        artifacts      [{"role", "digest", "bytes"}]
+        reports        references a policy may cite or ask to read
+
+    A check is identified by its name and, where given, its corner and
+    mode. A measurement is identified by its name, corner, mode and workload.
+    A report that states one identity twice is ambiguous, whether or not the
+    two statements agree, and is refused whole: which one is read must never
+    depend on their order.
+
+    This shape is provisional until the SiPath worker of PR A3 binds it.
+    """
+    if not isinstance(report, Mapping):
+        return "is not an object"
+    for member in REPORT_MEMBERS:
+        if member not in report:
+            return f"lacks '{member}'"
+    for member in ("run", "graph"):
+        if not isinstance(report[member], str) or not report[member]:
+            return f"'{member}' is not an identifier"
+    if not isinstance(report["promoted"], bool):
+        return "'promoted' is not a boolean"
+    for member in ("checks", "measurements", "artifacts", "reports"):
+        if not isinstance(report[member], list):
+            return f"'{member}' is not a list"
+    for check in report["checks"]:
+        if not isinstance(check, Mapping) or not isinstance(check.get("name"), str):
+            return "a check has no name"
+        if check.get("status") not in ("pass", "fail", "inconclusive"):
+            return "a check has an unknown status"
+        if any(not isinstance(check.get(member, ""), str) for member in ("corner", "mode")):
+            return "a check has a condition that is not an identifier"
+    identities = [
+        (check["name"], check.get("corner"), check.get("mode")) for check in report["checks"]
+    ]
+    if len(identities) != len(set(identities)):
+        return "a check is reported more than once"
+    measured = []
+    for metric in report["measurements"]:
+        if not isinstance(metric, Mapping) or not isinstance(metric.get("name"), str):
+            return "a measurement has no name"
+        conditions = tuple(metric.get(member) for member in CONDITIONS)
+        if any(not isinstance(value, str | None) for value in conditions):
+            return "a measurement has a condition that is not an identifier"
+        measured.append((metric["name"], *conditions))
+    if len(measured) != len(set(measured)):
+        return "a measurement is reported more than once"
+    return None
+
+
+class Worker(Protocol):
+    name: str
+
+    def environment(self) -> dict[str, Any]:
+        """The effective ``pilot.execution/v1`` this worker would run under."""
+        ...
+
+    def lookup(self, lease: str) -> JobStatus | None:
+        """What the worker holds for a lease, or None if it holds nothing."""
+        ...
+
+    def submit(self, lease: str, spec: JobSpec) -> JobStatus:
+        """Start a job under a lease, or return the one already started.
+
+        Raise ``LeaseConflict`` if the lease holds a different specification.
+        """
+        ...
+
+    def poll(self, job: str) -> JobStatus: ...
+
+    def cancel(self, job: str) -> JobStatus:
+        """Ask for a job to stop, and say where it stands.
+
+        The job has stopped only if the returned state is not ``running``.
+        A worker that needs time to stop returns ``running`` and is polled.
+        Cancelling a finished job returns it unchanged.
+        """
+        ...
+
+    def read(self, attempt: str, target: str) -> str:
+        """Content of one report of a finished attempt, already filtered.
+
+        Raise a transient ``WorkerError`` if the worker cannot be reached and
+        a permanent one if the report cannot be had.
+        """
+        ...

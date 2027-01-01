@@ -8,8 +8,8 @@
   "required": [
     "schema",
     "campaign",
-    "request",
     "attempt",
+    "origin",
     "outcome",
     "artifacts",
     "measurements",
@@ -23,29 +23,20 @@
   "properties": {
     "schema": { "const": "pilot.result/v1" },
     "campaign": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
-    "request": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "origin": {
+      "description": "What the attempt stands for. 'baseline' is the baseline job or its retry, which answers no request. 'proposal' is everything that answers a request: a reply, the job of an accepted variant, or its retry.",
+      "enum": ["baseline", "proposal"]
+    },
+    "request": {
+      "description": "The request this attempt answers. Required unless the origin is 'baseline'.",
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+    },
     "idempotency_key": {
       "description": "The key of the proposal this attempt carried out. Absent only when no proposal was read: the reply could not be parsed, or none arrived.",
       "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
     },
     "attempt": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
-    "outcome": {
-      "enum": [
-        "improved",
-        "neutral",
-        "regressed",
-        "check_failed",
-        "pruned",
-        "read",
-        "stopped",
-        "abstained",
-        "rejected_format",
-        "rejected_policy",
-        "infrastructure_error",
-        "timed_out",
-        "cancelled"
-      ]
-    },
+    "outcome": { "$ref": "urn:sipath-pilot:v1:common#/$defs/outcome" },
     "rejection_class": { "$ref": "urn:sipath-pilot:v1:common#/$defs/rejection_class" },
     "rejection_code": { "$ref": "urn:sipath-pilot:v1:common#/$defs/rejection_code" },
     "artifacts": {
@@ -194,9 +185,26 @@
       }
     },
     {
+      "description": "The baseline answers no request and carries out no proposal. Only a baseline job can end in the baseline outcome.",
+      "if": { "properties": { "origin": { "const": "baseline" } } },
+      "then": {
+        "not": { "anyOf": [{ "required": ["request"] }, { "required": ["idempotency_key"] }] },
+        "properties": {
+          "outcome": {
+            "enum": ["baseline", "check_failed", "infrastructure_error", "timed_out", "cancelled"]
+          }
+        }
+      },
+      "else": {
+        "required": ["request"],
+        "properties": { "outcome": { "not": { "const": "baseline" } } }
+      }
+    },
+    {
       "description": "An attempt that carried out a proposal names the proposal's key.",
       "if": {
         "properties": {
+          "origin": { "const": "proposal" },
           "outcome": {
             "enum": [
               "improved",
@@ -231,7 +239,9 @@
     },
     {
       "description": "A measured outcome comes from a job that finished.",
-      "if": { "properties": { "outcome": { "enum": ["improved", "neutral", "regressed"] } } },
+      "if": {
+        "properties": { "outcome": { "enum": ["baseline", "improved", "neutral", "regressed"] } }
+      },
       "then": {
         "properties": { "execution": { "properties": { "status": { "const": "succeeded" } } } }
       }
@@ -252,7 +262,18 @@
     {
       "if": {
         "properties": {
-          "outcome": { "enum": ["improved", "neutral", "pruned", "read", "stopped", "abstained", "cancelled"] }
+          "outcome": {
+            "enum": [
+              "baseline",
+              "improved",
+              "neutral",
+              "pruned",
+              "read",
+              "stopped",
+              "abstained",
+              "cancelled"
+            ]
+          }
         }
       },
       "then": {

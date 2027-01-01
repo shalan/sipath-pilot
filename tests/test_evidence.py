@@ -61,15 +61,16 @@ def test_event_digest_matches_a_standard_library_computation():
         "kind": "campaign_frozen",
         "at": "2027-01-04T09:00:00Z",
         "prev": GENESIS,
-        "payload": {},
+        "payload": {"seed": 1, "contracts": {"revision": 3, "digest": "sha256:" + "cd" * 32}},
     }
     body = (
         '{"at":"2027-01-04T09:00:00Z","campaign":"c1","event":"ev-0",'
-        '"kind":"campaign_frozen","manifest":"sha256:' + "ab" * 32 + '","payload":{},'
+        '"kind":"campaign_frozen","manifest":"sha256:' + "ab" * 32 + '","payload":{"contracts":'
+        '{"digest":"sha256:' + "cd" * 32 + '","revision":3},"seed":1},'
         '"prev":"sha256:' + "00" * 32 + '","schema":"pilot.ledger-event/v1","sequence":0}'
     )
     expected = "sha256:" + hashlib.sha256(bytes(32) + body.encode()).hexdigest()
-    assert expected == "sha256:46f7f89eed5c6fc2ed0f13018242749f9f96812c9392b6c26d48c0369da61211"
+    assert expected == "sha256:f63a95e2c3c1f94a9da144ad0249d90911e006b103ae27cfa073c65814e8951f"
     assert event_digest(event) == expected
     sealed = seal(event)
     assert sealed["digest"] == expected

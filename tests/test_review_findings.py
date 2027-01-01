@@ -578,6 +578,7 @@ def test_06_execution_status_is_mandatory(example):
 
 
 ALLOWED_STATUS = {
+    "baseline": {"succeeded"},
     "improved": {"succeeded"},
     "neutral": {"succeeded"},
     "regressed": {"succeeded"},
@@ -604,11 +605,11 @@ CLASS_OF = {
 
 @pytest.mark.parametrize("outcome", sorted(ALLOWED_STATUS))
 def test_06_the_outcome_and_the_execution_status_agree(example, outcome):
-    assert set(ALLOWED_STATUS) == set(
-        load_schema("pilot.result/v1")["properties"]["outcome"]["enum"]
-    )
+    common = json.loads((ROOT / "schemas/v1/common.schema.json").read_text())
+    assert set(ALLOWED_STATUS) == set(common["$defs"]["outcome"]["enum"])
     for status in STATUSES:
-        result = example("result-improved")
+        # The baseline answers no request, so it starts from its own example.
+        result = example("result-baseline" if outcome == "baseline" else "result-improved")
         result["outcome"] = outcome
         if outcome in CLASS_OF:
             result["rejection_class"] = CLASS_OF[outcome]

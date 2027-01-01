@@ -1,21 +1,29 @@
 {
   "schema": "pilot.ledger-event/v1",
   "campaign": "demo-01",
-  "manifest": "sha256:934d2941bc92f926f1f5b350630639094bcce027a09b3abcef23fc398f105e3b",
+  "manifest": "sha256:d418cc6b39a41a682cfd0cf66133262a3c394d6979a4ac650cd9252ad4fb610d",
   "sequence": 1,
   "event": "ev-0001",
   "kind": "reservation",
   "at": "2027-01-04T09:01:00Z",
-  "prev": "sha256:708e067e9724111f7ec5710c1f3c50b9f84fd47c7d2ccf33dd25e8b7717f2bef",
+  "prev": "sha256:6f878ba63ec5b53b21ea2f1e12ed0a7b2059308697a08c3721fd436e2aeed54e",
   "attempt": "place.1",
   "parent_attempt": "place.0",
   "idempotency_key": "req-07-a",
   "reservation": {
+    "proposals": 1,
     "promotions": 1,
     "trials": 1
   },
   "payload": {
+    "purpose": "variant",
+    "lease": "lease-place.1",
+    "spec": "sha256:ddb41e169ff5c7f59575269b7cc9f1f033824233970b886c02bcf889b9a14fa6",
+    "config": {
+      "place.density": 0.55
+    },
+    "seed": 1,
     "proposal": "sha256:bd71ed3fad11e40bfd2553cbc2ea2f62d403d0b1e8c0ec9590fc213a9d2fcb03"
   },
-  "digest": "sha256:53e09b50aae0e54cef7790596ae72d0705317141b3a8b174a460366dedd2a962"
+  "digest": "sha256:f41790ceb9e41fdb25ca734c701152999bf980ed3ff156cffd134d6deb0322b7"
 }

@@ -2,7 +2,7 @@
   "schema": "pilot.verdict/v1",
   "campaign": "demo-01",
   "verdict": "v-0001",
-  "manifest": "sha256:934d2941bc92f926f1f5b350630639094bcce027a09b3abcef23fc398f105e3b",
+  "manifest": "sha256:d418cc6b39a41a682cfd0cf66133262a3c394d6979a4ac650cd9252ad4fb610d",
   "candidate": {
     "run": "run-1",
     "graph": "g-43",

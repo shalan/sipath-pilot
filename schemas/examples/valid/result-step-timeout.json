@@ -1,6 +1,7 @@
 {
   "schema": "pilot.result/v1",
   "campaign": "demo-01",
+  "origin": "proposal",
   "request": "req-11",
   "idempotency_key": "req-11-a",
   "attempt": "place.3",

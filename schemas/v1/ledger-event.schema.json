@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:sipath-pilot:v1:ledger-event",
   "title": "pilot.ledger-event/v1",
-  "description": "One transition in the hash-chained ledger (plan section 18). The digest covers the previous digest and every other field of the event.",
+  "description": "One transition in the hash-chained ledger (plan section 18). The digest covers the previous digest and every other field of the event. The payloads of charge, final_grade and export are defined with the components that write them.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -18,14 +18,22 @@
     "digest"
   ],
   "properties": {
-    "schema": { "const": "pilot.ledger-event/v1" },
-    "campaign": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "schema": {
+      "const": "pilot.ledger-event/v1"
+    },
+    "campaign": {
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+    },
     "manifest": {
       "description": "Digest of the frozen campaign manifest in force for this transition.",
       "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
     },
-    "sequence": { "$ref": "urn:sipath-pilot:v1:common#/$defs/count" },
-    "event": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "sequence": {
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/count"
+    },
+    "event": {
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+    },
     "kind": {
       "enum": [
         "campaign_frozen",
@@ -46,20 +54,932 @@
         "export"
       ]
     },
-    "at": { "$ref": "urn:sipath-pilot:v1:common#/$defs/timestamp" },
+    "at": {
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/timestamp"
+    },
     "prev": {
       "description": "Digest of the previous event. The first event of a campaign uses 32 zero bytes.",
       "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
     },
-    "attempt": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
-    "parent_attempt": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
-    "idempotency_key": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
-    "reservation": { "$ref": "urn:sipath-pilot:v1:common#/$defs/resources" },
-    "charge": { "$ref": "urn:sipath-pilot:v1:common#/$defs/resources" },
+    "request": {
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+    },
+    "attempt": {
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+    },
+    "parent_attempt": {
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+    },
+    "idempotency_key": {
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+    },
+    "reservation": {
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/resources"
+    },
+    "charge": {
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/resources"
+    },
     "payload": {
-      "description": "Kind-specific detail. Usually a record digest rather than the record.",
+      "description": "Kind-specific detail, defined under $defs for every kind the controller writes. Usually a record digest rather than the record.",
       "type": "object"
     },
-    "digest": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" }
+    "digest": {
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "campaign_frozen"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/campaign_frozen"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "preflight"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/preflight"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "reservation"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload",
+          "attempt",
+          "reservation"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/reservation"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "dispatch"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload",
+          "attempt"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/dispatch"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "completion"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload",
+          "attempt",
+          "charge"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/completion"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "baseline"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload",
+          "attempt"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/baseline"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "observation"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload",
+          "request",
+          "parent_attempt"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/observation"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "proposal"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload",
+          "request",
+          "idempotency_key",
+          "charge"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/proposal"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "rejection"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload",
+          "request"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/rejection"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "visible_grade"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload",
+          "attempt"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/visible_grade"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "nomination"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/nomination"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "cancellation"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload",
+          "attempt"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/cancellation"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "reconciliation"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload",
+          "attempt"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/reconciliation"
+          }
+        }
+      }
+    },
+    {
+      "description": "A completion of an attempt's job. A success names the job and the report and leaves the result to the grade that follows; any other ending cites its result.",
+      "if": {
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "const": "completion"
+          }
+        },
+        "not": {
+          "required": [
+            "request"
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "content"
+                  ]
+                },
+                {
+                  "required": [
+                    "truncated"
+                  ]
+                }
+              ]
+            },
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "succeeded"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "job",
+                "report"
+              ],
+              "not": {
+                "required": [
+                  "result"
+                ]
+              }
+            },
+            "else": {
+              "required": [
+                "result"
+              ],
+              "not": {
+                "required": [
+                  "report"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "A completion that settles an accepted read, stop or abstention. No job stands behind it. A read that could not be delivered fails with a code.",
+      "if": {
+        "required": [
+          "kind",
+          "request"
+        ],
+        "properties": {
+          "kind": {
+            "const": "completion"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": [
+              "result"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "succeeded",
+                  "failed"
+                ]
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "job"
+                  ]
+                },
+                {
+                  "required": [
+                    "report"
+                  ]
+                },
+                {
+                  "required": [
+                    "promoted"
+                  ]
+                },
+                {
+                  "required": [
+                    "exit_code"
+                  ]
+                },
+                {
+                  "required": [
+                    "no_retry"
+                  ]
+                }
+              ]
+            },
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "failed"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "code"
+              ],
+              "not": {
+                "required": [
+                  "content"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "A quarantine states its reason.",
+      "if": {
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "const": "reconciliation"
+          },
+          "payload": {
+            "properties": {
+              "finding": {
+                "const": "quarantined"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": [
+              "reason"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "campaign_frozen": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seed",
+        "contracts"
+      ],
+      "properties": {
+        "seed": {
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/count"
+        },
+        "contracts": {
+          "description": "The schema revision this ledger is written under. A controller does not continue a ledger of another revision.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/contracts"
+        }
+      }
+    },
+    "preflight": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ok",
+        "execution",
+        "mismatch",
+        "worker",
+        "harness",
+        "policy_command",
+        "handshake"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "execution": {
+          "description": "Digest of the effective pilot.execution/v1 the worker reported.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        },
+        "mismatch": {
+          "description": "JSON Pointers at which the effective environment departs from the manifest. Never values.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^(/[^/]*)*$",
+            "maxLength": 256
+          }
+        },
+        "worker": {
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+        },
+        "harness": {
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/text"
+        },
+        "policy_command": {
+          "description": "Digest of the policy command line, which is local and not part of the manifest.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        },
+        "handshake": {
+          "description": "Outcome of version negotiation with the policy process. Skipped when the environment already failed.",
+          "enum": [
+            "ok",
+            "timeout",
+            "lost",
+            "invalid",
+            "mismatch",
+            "skipped"
+          ]
+        }
+      }
+    },
+    "reservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "purpose",
+        "lease",
+        "spec",
+        "config",
+        "seed"
+      ],
+      "properties": {
+        "purpose": {
+          "enum": [
+            "baseline",
+            "variant",
+            "retry"
+          ]
+        },
+        "lease": {
+          "description": "Workspace lease. A worker runs at most one job per lease.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+        },
+        "spec": {
+          "description": "Digest of the job specification handed to the worker.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        },
+        "config": {
+          "description": "Knob settings of the attempt: its parent's settings with one change.",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+          },
+          "additionalProperties": {
+            "type": [
+              "number",
+              "string",
+              "boolean"
+            ]
+          }
+        },
+        "seed": {
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/count"
+        },
+        "proposal": {
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        },
+        "retry_of": {
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+        }
+      }
+    },
+    "dispatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lease",
+        "job"
+      ],
+      "properties": {
+        "lease": {
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+        },
+        "job": {
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+        }
+      }
+    },
+    "completion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "succeeded",
+            "failed",
+            "timed_out",
+            "cancelled",
+            "quarantined"
+          ]
+        },
+        "job": {
+          "description": "The job the controller dispatched for this attempt. Never a job a worker named in a response that did not match.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+        },
+        "report": {
+          "description": "Digest of the worker's job report. Present when the job succeeded.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        },
+        "result": {
+          "description": "Digest of the pilot.result/v1 of an attempt that ended without a grade.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        },
+        "code": {
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/rejection_code"
+        },
+        "transient": {
+          "type": "boolean"
+        },
+        "promoted": {
+          "description": "Whether the candidate advanced past placement (plan section 16).",
+          "type": "boolean"
+        },
+        "exit_code": {
+          "description": "Exit status of the flow process, when the worker reported one.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "no_retry": {
+          "description": "Present when a transient failure earns no retry because a budget cannot cover one. Names the limit.",
+          "enum": [
+            "max_trials",
+            "max_promotions",
+            "max_cpu_seconds",
+            "max_wall_seconds",
+            "episode_seconds"
+          ]
+        },
+        "content": {
+          "description": "Digest of the report text delivered for an accepted read.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        },
+        "truncated": {
+          "description": "Whether the delivered text was cut to the size limit.",
+          "type": "boolean"
+        }
+      }
+    },
+    "baseline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "result",
+        "eligible"
+      ],
+      "properties": {
+        "result": {
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        },
+        "eligible": {
+          "type": "boolean"
+        },
+        "failed_checks": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+          }
+        }
+      }
+    },
+    "observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "observation",
+        "role"
+      ],
+      "properties": {
+        "observation": {
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        },
+        "role": {
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+        },
+        "reissue_of": {
+          "description": "The request this one replaces, when an earlier controller process was lost before a reply to it was recorded.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+        }
+      }
+    },
+    "proposal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reply",
+        "proposal",
+        "correction",
+        "kind"
+      ],
+      "properties": {
+        "reply": {
+          "description": "Digest of the reply line as received.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        },
+        "proposal": {
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        },
+        "correction": {
+          "description": "How many corrections preceded this reply.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "duplicate_of": {
+          "description": "Set when the key and payload repeat an accepted operation; nothing is dispatched.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+        },
+        "kind": {
+          "enum": [
+            "variant",
+            "read",
+            "stop",
+            "abstain"
+          ]
+        },
+        "target": {
+          "description": "The report a read asks for.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/ref"
+        }
+      }
+    },
+    "rejection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "class",
+        "code",
+        "result",
+        "correction",
+        "corrected"
+      ],
+      "properties": {
+        "class": {
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/rejection_class"
+        },
+        "code": {
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/rejection_code"
+        },
+        "pointer": {
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/pointer"
+        },
+        "reply": {
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        },
+        "result": {
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        },
+        "correction": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "corrected": {
+          "description": "Whether a correction was sent, so the request stays open.",
+          "type": "boolean"
+        },
+        "fatal": {
+          "description": "True when the loss ends the episode: the policy timed out or was lost mid-episode. False when an earlier controller process was lost and the request is asked again.",
+          "type": "boolean"
+        }
+      }
+    },
+    "visible_grade": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "level",
+        "reference",
+        "log_gain",
+        "failed_checks",
+        "incumbent",
+        "result"
+      ],
+      "properties": {
+        "outcome": {
+          "enum": [
+            "improved",
+            "neutral",
+            "regressed",
+            "check_failed"
+          ]
+        },
+        "level": {
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/level"
+        },
+        "reference": {
+          "description": "The incumbent attempt the candidate was compared with.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+        },
+        "log_gain": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "failed_checks": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+          }
+        },
+        "incumbent": {
+          "description": "Whether the candidate replaced the incumbent.",
+          "type": "boolean"
+        },
+        "result": {
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        }
+      }
+    },
+    "nomination": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reason",
+        "improved"
+      ],
+      "properties": {
+        "reason": {
+          "enum": [
+            "completed",
+            "stopped",
+            "budget",
+            "deadline",
+            "cancelled",
+            "protocol_error",
+            "infrastructure",
+            "unqualified_baseline"
+          ]
+        },
+        "improved": {
+          "description": "Whether the nominated attempt differs from the baseline.",
+          "type": "boolean"
+        }
+      }
+    },
+    "cancellation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reason"
+      ],
+      "properties": {
+        "reason": {
+          "enum": [
+            "deadline",
+            "operator",
+            "budget"
+          ]
+        },
+        "job": {
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+        }
+      }
+    },
+    "reconciliation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "finding",
+        "lease"
+      ],
+      "properties": {
+        "finding": {
+          "enum": [
+            "reattached",
+            "collected",
+            "not_dispatched",
+            "quarantined"
+          ]
+        },
+        "lease": {
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+        },
+        "job": {
+          "description": "The job the worker named for the lease. For a quarantined attempt this is what was found, which may not be the job that was dispatched.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+        },
+        "reason": {
+          "description": "Why work was quarantined.",
+          "enum": [
+            "malformed_status",
+            "unknown_state",
+            "lease_mismatch",
+            "spec_mismatch",
+            "job_mismatch",
+            "unknown_job"
+          ]
+        }
+      }
+    }
   }
 }

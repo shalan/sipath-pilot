@@ -1,23 +1,23 @@
 {
   "schema": "pilot.ledger-event/v1",
   "campaign": "demo-01",
-  "manifest": "sha256:934d2941bc92f926f1f5b350630639094bcce027a09b3abcef23fc398f105e3b",
+  "manifest": "sha256:d418cc6b39a41a682cfd0cf66133262a3c394d6979a4ac650cd9252ad4fb610d",
   "sequence": 2,
   "event": "ev-0002",
   "kind": "completion",
   "at": "2027-01-04T09:02:00Z",
-  "prev": "sha256:53e09b50aae0e54cef7790596ae72d0705317141b3a8b174a460366dedd2a962",
+  "prev": "sha256:f41790ceb9e41fdb25ca734c701152999bf980ed3ff156cffd134d6deb0322b7",
   "attempt": "place.1",
   "charge": {
-    "turns": 1,
-    "proposals": 1,
     "promotions": 1,
     "trials": 1,
     "cpu_seconds": 812.5,
     "wall_seconds": 240.25
   },
   "payload": {
-    "result": "sha256:34958750f5eb8d944c12247aedec53dcffc15a1dbfa155166bd98f16c035470e"
+    "status": "succeeded",
+    "job": "job-0001",
+    "report": "sha256:fa9728a50122db302eb75fe25645a02bde7e341856b77fafa454456d09de4f52"
   },
-  "digest": "sha256:89c09e1133cdb953ae8eac93dc57583fca6efa02f56992e088335598b1984ce3"
+  "digest": "sha256:d7b834ada69def0646c35f059a9022c850131c9e922c73301023449c05332a89"
 }

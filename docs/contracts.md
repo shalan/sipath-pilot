@@ -87,7 +87,7 @@ A contract name carries only the major version, so two records named `pilot.resu
 - [`schemas/v1/revision.json`](../schemas/v1/revision.json) records the current revision and a history. Each entry has a number, a one-line summary and the digest of the schema set at that revision.
 - The digest covers every `*.schema.json` file of the version, the shared definitions included.
 - `pilot schemas --revision` prints the revision and the digest, and exits 1 if the schemas no longer match the last history entry. A test does the same, so a schema cannot change without a new entry.
-- A persisted record states what it was written under in a `contracts` member: `{"revision": N, "digest": "sha256:..."}`. The bundle index carries it now. The ledger's first event carries it from A2.
+- A persisted record states what it was written under in a `contracts` member: `{"revision": N, "digest": "sha256:..."}`. The bundle index carries it, and so does the first event of a ledger. The controller refuses to continue a ledger that was written under another revision.
 
 To amend a schema: edit it, add a history entry, and copy the digest `pilot schemas --revision` prints into the entry.
 
@@ -95,6 +95,45 @@ To amend a schema: edit it, add a history entry, and copy the digest `pilot sche
 | --- | --- |
 | 1 | First review draft (PR A1 as first submitted). |
 | 2 | Changes from the independent review of PR A1. They are marked "revision 2" below. |
+| 3 | Amendments made in PR A2, listed below. |
+| 4 | Changes from the independent review of PR A2, listed below. |
+
+### Revision 3: amendments made in PR A2
+
+Building the controller showed what the contracts lacked. Each change is additive except the two marked as changed.
+
+| Contract | Change |
+| --- | --- |
+| `pilot.campaign/v1` | `measurement.objective` names the costs a visible grade compares and the gating tolerance. `policy.roles` fixes the role set. |
+| `pilot.platform/v1` | A knob may not be named in a protected namespace (`sdc.`, `constraints.`, `checks.`, `grader.`, `workload.`, `budgets.`, `limits.`). |
+| `pilot.observation/v1` | `last` reports what became of the previous request. `read` carries the content of a granted read. |
+| `pilot.result/v1` | New outcome `baseline`, from a job that succeeded. It names no request and no idempotency key. `request` is optional only for the baseline and for what becomes of its job; every outcome a reply produces still requires it. |
+| `pilot.close/v1` | New reasons `infrastructure` and `unqualified_baseline`. |
+| `pilot.ledger-event/v1` | New member `request`. The payload of every kind the controller writes is now defined and closed. |
+| `pilot.ledger-event/v1` | **Changed:** a `campaign_frozen` payload holds the seed, not a copy of the manifest digest. |
+| `pilot.ledger-event/v1` | **Changed:** a `completion` cites the worker's report; the attempt's result is cited by the grade that follows. |
+| `pilot.ledger-event/v1` | A `campaign_frozen` payload states the `contracts` revision the ledger is written under. A `completion` may state the `exit_code` the worker reported. A rejection's `pointer` is the shared RFC 6901 pointer. |
+| `pilot.campaign/v1` | Every cost named in `measurement.objective` must have a reporting resolution (`semantic.resolution_missing`). |
+
+### Revision 4: changes from the review of PR A2
+
+| Contract | Change |
+| --- | --- |
+| `pilot.campaign/v1` | **Changed:** each entry of `measurement.objective.costs` is an object that states the `metric`, the `unit` it is compared in and, where they apply, the `corner`, `mode` and `workload` it is taken under. It was a bare metric name. |
+| `pilot.campaign/v1` | New semantic rules: a cost's corner and mode must be ones the platform and the task define (`semantic.unknown_condition`), and one cost identity may be named once (`semantic.duplicate_cost`). `semantic.resolution_missing` now points at the cost's `metric`. |
+| common `metric` | New optional member `workload`, beside `corner` and `mode`. |
+| `pilot.result/v1` | **Changed:** new required member `origin`, `baseline` or `proposal`. A result names its `request` unless its origin is the baseline. This replaces the rule of revision 3 that left `request` optional for every outcome a baseline job can end in, which also let a proposal's result omit it. |
+| `pilot.ledger-event/v1` | `completion`: `no_retry` names the limit that ruled out a retry; `content` and `truncated` describe the text a read delivered. A completion of a job and a completion of a reply are each held to their own shape: a job that succeeded cites its dispatched job and its report, and a read cites its content exactly when it succeeded. |
+| `pilot.ledger-event/v1` | `rejection`: `fatal` says whether the loss ends the episode. `observation`: `reissue_of` names the request a reissued one replaces. `reconciliation`: a quarantine states its `reason`. |
+
+### Compatibility between revisions
+
+While v1 is provisional a revision may change or remove what an earlier one allowed, and no migration is provided. Concretely:
+
+- A record is valid or invalid under one revision. The examples in this repository are regenerated for the current one; three examples of revision 1 are not valid under revision 2 and later, and every campaign and result example of revision 3 needs the members added in revision 4.
+- A ledger states the revision it was written under in its first event. It can always be read, and its chain verified, by any build. It can be replayed and continued only by a build of the same revision; another build refuses and appends nothing.
+- A bundle states the revision of the records it carries, so a reader knows which rules to hold them to.
+- Once v1 is frozen at the Phase A acceptance report, a change that is not additive requires `v2`, and the rules under [Versioning](#versioning) apply.
 
 ## Campaign manifest
 
@@ -105,9 +144,32 @@ To amend a schema: edit it, add a history entry, and copy the digest `pilot sche
 | `task` | The embedded `pilot.task/v1`. |
 | `platform` | The embedded `pilot.platform/v1`. |
 | `execution` | The embedded `pilot.execution/v1`, with `recorded` set to `declared`. |
-| `measurement` | Seeds, scorer revision, reporting resolution per metric, timeouts and the grading scopes (`development`, `final`) a verdict of this campaign may claim. |
-| `policy` | Policy name, kind, build and protocols. A model-backed policy adds its adapter, prompt digest, provider, model revision, endpoint, sampling settings and whether constrained sampling is available and requested. |
+| `measurement` | Seeds, scorer revision, reporting resolution per metric, timeouts and the grading scopes (`development`, `final`) a verdict of this campaign may claim. `objective` lists the positive costs a visible grade compares and the gating tolerance a gain must clear (§4 A5, §15.2). A campaign without an objective validates but cannot be run. |
+| `policy` | Policy name, kind, build, protocols and roles. A model-backed policy adds its adapter, prompt digest, provider, model revision, endpoint, sampling settings and whether constrained sampling is available and requested. |
 | `permissions` | Policy network access: `none`, or `broker` with the approved endpoints. |
+
+### Objective costs (revision 4)
+
+```json
+"objective": {
+  "costs": [
+    { "metric": "effective_period", "unit": "ns", "corner": "<corner>", "mode": "func" },
+    { "metric": "cell_area", "unit": "um^2" }
+  ],
+  "tolerance": 0.002
+}
+```
+
+A cost is the one measurement whose name and conditions equal the declaration. A condition the declaration omits must be absent from the measurement too: a cost declared without a corner is not satisfied by a per-corner figure. The value is converted to the declared unit before it is compared.
+
+| Dimension | Units that convert |
+| --- | --- |
+| Time | `fs`, `ps`, `ns`, `us`, `ms`, `s` |
+| Energy | `aJ`, `fJ`, `pJ`, `nJ`, `uJ`, `mJ`, `J` |
+| Power | `pW`, `nW`, `uW`, `mW`, `W` |
+| Area | `nm^2`, `um^2`, `mm^2`, `cm^2`, `m^2` |
+
+Unit names are case-sensitive. A unit outside the table compares only with the identical unit. A measurement in a unit that cannot be converted to the declared one is not that cost.
 
 ### A complete profile (revision 2)
 
@@ -116,7 +178,7 @@ A manifest is complete when nothing that can change a result is left to a defaul
 | Profile | Condition |
 | --- | --- |
 | Execution | `runtimes` records at least the `python` interpreter that runs the harness. Images are pinned by digest; thread counts are stated per trial and per tool. |
-| Measurement | `resolution` has at least one entry. Every metric the campaign gates or ranks on needs one; the check against the objective's metric names arrives with the objective in A2. |
+| Measurement | `resolution` has an entry for every cost the objective names, and at least one entry in any case. |
 | Model-backed policy | `adapter`, `prompt`, and a `model` with `provider`, `revision`, `endpoint`, `sampling` and `constrained_sampling`. `sampling` lists every setting sent to the provider; a setting left to the provider's default is recorded as `null`, not omitted. |
 | Permissions | `broker` lists at least one endpoint, and the model's endpoint is among them. `none` lists no endpoints. |
 
@@ -130,6 +192,7 @@ Semantic rules:
 - A step timeout cannot exceed the episode timeout.
 - A model-backed policy needs brokered network access, and its endpoint must be one of the approved endpoints.
 - If the host and container architectures differ, `emulated` must be true.
+- No platform knob is named in a protected namespace. Constraints, checks, workloads and quotas are not knobs, so no proposal can reach them (§5).
 
 ### What the task withholds
 
@@ -137,7 +200,7 @@ The task carries the held-out workload as an ID only and the grader's references
 
 ### Refusing resume
 
-When a worker starts it records a `pilot.execution/v1` with `recorded` set to `effective`. `execution_mismatch(declared, effective)` returns the JSON Pointers that differ, ignoring `recorded`, and no values. Any difference means the campaign must not resume on that worker (§4 A1). Enforcing this is the controller's job in A2 and A4.
+When a worker starts it records a `pilot.execution/v1` with `recorded` set to `effective`. `execution_mismatch(declared, effective)` returns the JSON Pointers that differ, ignoring `recorded`, and no values. Any difference means the campaign must not resume on that worker (§4 A1). The controller enforces this at every start and resume, and records the refusal in the ledger as a `preflight` event.
 
 ## Policy wire protocol
 
@@ -184,7 +247,14 @@ There is no action for a shell command, a Tcl fragment or an SDC change, by cons
 | `format.unknown_schema` | The `schema` member is missing, unknown or not acceptable at this point. |
 | `format.schema_violation` | The record does not conform to its schema. |
 
-Whether a well-formed proposal is *allowed* is a separate, later decision against the observation and the manifest. Those `policy.*` codes are listed in the common schema; the checks themselves arrive with the controller in A2.
+Whether a well-formed proposal is *allowed* is a separate, later decision against the observation and the budget. [`engine.md`](engine.md#deciding-a-proposal) lists those checks and their `policy.*` codes in the order they run.
+
+### Observation
+
+Beside the evidence and the legal actions, an observation may carry two members about the request before it:
+
+- `last`: the previous request, its outcome, its rejection code if any, and the measurements of the attempt it led to. A policy learns from it what its last trial measured even when the trial did not become the incumbent.
+- `read`: the target and filtered content of the report the previous request asked to read.
 
 ### Correction
 
@@ -202,11 +272,24 @@ Each attempt has one `outcome` and, when it failed, one `rejection_class` (§14 
 
 | Outcome | Rejection class |
 | --- | --- |
-| `improved`, `neutral`, `pruned`, `read`, `stopped`, `abstained`, `cancelled` | none |
+| `baseline`, `improved`, `neutral`, `pruned`, `read`, `stopped`, `abstained`, `cancelled` | none |
 | `rejected_format` | `format` |
 | `rejected_policy` | `policy` |
 | `regressed`, `check_failed` | `engineering` |
 | `infrastructure_error`, `timed_out` | `infrastructure` |
+
+### Origin (revision 4)
+
+`origin` says what the attempt answers.
+
+| `origin` | `request` | `idempotency_key` | Permitted outcomes |
+| --- | --- | --- | --- |
+| `baseline` | absent | absent | `baseline`, `check_failed`, `infrastructure_error`, `timed_out`, `cancelled` |
+| `proposal` | required | as below | every outcome except `baseline` |
+
+So a failed check, an infrastructure failure, a timeout or a cancellation can omit its request only by declaring that it is the baseline's, and a result of a policy's proposal always names the request it answered.
+
+A read that the worker could not deliver is a result of origin `proposal` with outcome `infrastructure_error`, code `infrastructure.tool_error` and execution status `not_dispatched`: the proposal was accepted, so it has its key and its turn, and nothing was run.
 
 `retry_of` links a retry to the attempt it repeats, and never names the attempt itself. `sampling.constrained` records whether provider-side constrained sampling was in effect, or null when that could not be confirmed (§14 G1).
 
@@ -225,7 +308,7 @@ Each attempt has one `outcome` and, when it failed, one `rejection_class` (§14 
 
 ### Identity of the proposal (revision 2)
 
-`idempotency_key` is required for every outcome that carried out a proposal: `improved`, `neutral`, `regressed`, `check_failed`, `pruned`, `read`, `stopped`, `abstained` and `rejected_policy`. It is absent only when no proposal was read: a reply that could not be parsed, or one that never arrived.
+`idempotency_key` is required for every outcome that carried out a proposal: `improved`, `neutral`, `regressed`, `check_failed`, `pruned`, `read`, `stopped`, `abstained` and `rejected_policy`. Since revision 4 this holds where the origin is `proposal`; a baseline result never has a key. It is otherwise absent only when no proposal was read: a reply that could not be parsed, or one that never arrived.
 
 ### Execution status (revision 2)
 
@@ -322,6 +405,29 @@ A sequence number is read as the integer it stands for. An event whose `sequence
 
 A clean chain shows internal consistency only. It cannot show that the tail was dropped or that the whole chain was rewritten; tests demonstrate both. That needs the review record.
 
+### Event kinds
+
+Beside `kind`, `payload` and the chain members, an event may name the `attempt`, its `parent_attempt`, the `request`, the `idempotency_key`, a `reservation` and a `charge`. The schema requires the members marked below and closes every payload.
+
+| Kind | Required members | Payload |
+| --- | --- | --- |
+| `campaign_frozen` | | `seed` |
+| `preflight` | | `ok`, `execution` (digest of the effective environment), `mismatch` (pointers, never values), `worker`, `harness`, `policy_command` (digest), `handshake` |
+| `reservation` | `attempt`, `reservation` | `purpose` (baseline, variant, retry), `lease`, `spec` (digest), `config`, `seed`; `proposal` and `retry_of` where they apply |
+| `dispatch` | `attempt` | `lease`, `job` |
+| `completion` | `attempt`, `charge`; `request` when it settles a reply | `status` (succeeded, failed, timed_out, cancelled, quarantined); `job`, `report`, `promoted`, `result`, `code`, `transient`, `exit_code`, `no_retry`, `content`, `truncated` where they apply. `job` is the job the controller dispatched, never one a worker's answer named. |
+| `baseline` | `attempt` | `result`, `eligible`, `failed_checks` |
+| `observation` | `request`, `parent_attempt` | `observation` (digest), `role`; `reissue_of` when it replaces a request lost with the controller |
+| `proposal` | `request`, `idempotency_key`, `charge` | `reply` (digest of the line as received), `proposal` (digest), `correction`, `kind`; `target`, `duplicate_of` where they apply |
+| `rejection` | `request` | `class`, `code`, `result`, `correction`, `corrected`; `pointer`, `reply`, `fatal` where they apply |
+| `visible_grade` | `attempt` | `outcome`, `level`, `reference`, `log_gain`, `failed_checks`, `incumbent`, `result` |
+| `nomination` | | `reason`, `improved`. The `attempt` member is absent when there is no candidate. |
+| `cancellation` | `attempt` | `reason` (deadline, operator, budget), `job` |
+| `reconciliation` | `attempt` | `finding` (reattached, collected, not_dispatched, quarantined), `lease`, `job`; `reason` for a quarantine (malformed_status, unknown_state, lease_mismatch, spec_mismatch, job_mismatch, unknown_job). `job` here is what the worker named, kept as a finding. |
+| `charge`, `final_grade`, `export` | | Open until the components that write them exist. |
+
+A chain of valid events can still describe a history no controller could have written, such as a completion for an attempt that was never reserved. `pilot.controller.state.replay` refuses such a ledger and names the event; [`engine.md`](engine.md#state-is-a-function-of-the-ledger) describes it.
+
 ## Bundle
 
 `pilot.bundle/v1` is the index of an export. It lists the manifest, the ledger interval with its bounds and head, the selected candidate and its lineage, the verdicts, and every cited artifact with its digest, length and role.
@@ -372,11 +478,11 @@ The plan leaves these open. Each is a choice to review, and each can still chang
 
 - **Standalone validation is not qualification.** See "What standalone validation cannot show". `pilot validate` accepts a verdict that omits required checks; `pilot qualify` does not.
 - **Qualification does not open evidence.** It checks that a passing check cites evidence and that the verdict covers the task. Whether the cited objects exist and say what is claimed is for the grader and `pilot verify` (A4).
-- **`remaining` is not yet checked against the task's budgets.** That an optional budget's member is present exactly when the task sets it is enforced by the controller that writes the observation (A2), not by the schema.
-- **`resolution` is checked for presence, not coverage.** The manifest does not yet name the metrics it ranks on. The objective that does is added in A2, with the rule that each has a resolution.
-- **No policy checks on a proposal.** A1 decides whether a reply is well formed. Stale parents, knob bounds, forbidden paths, key reuse and budgets are checked by the controller in A2.
+- **`remaining` is checked by the controller, not the schema.** That an optional budget's member is present exactly when the task sets it is enforced by the controller that writes the observation, and by a test of it.
 - **No bundle verifier.** `verify_chain`, `inventory_digest` and `anchor_mismatch` are the building blocks. Walking a bundle on disk and checking artifact bytes is `pilot verify` in A4.
-- **The ledger `kind` list and `payload` are provisional.** The payload is an open object until the ledger is built in A2.
+- **Three ledger payloads are still open:** `charge`, `final_grade` and `export`, which later components write.
+- **The worker's job report has no contract yet.** Its shape is checked in code and is bound to a schema with the SiPath worker in A3.
+- **The objective's tolerance is a number in the manifest.** Binding it to the calibration report it came from arrives with that report in A3.
 - **No calibration report contract.** The task cites the tolerance report by digest. Its schema arrives with the noise measurement in A3.
 - **No real platform profile.** The profile in the examples has placeholder digests. Real SKY130 and IHP profiles arrive in A3 and A4.
 - **Role names are free identifiers.** The role set is fixed per campaign, not by the contract.

@@ -47,6 +47,24 @@
     "code": "semantic.budget_order",
     "pointer": "/task/budgets"
   },
+  "campaign-cost-at-unknown-corner.json": {
+    "base": "campaign",
+    "stage": "semantic",
+    "code": "semantic.unknown_condition",
+    "pointer": "/measurement/objective/costs/0/corner"
+  },
+  "campaign-cost-named-twice.json": {
+    "base": "campaign",
+    "stage": "semantic",
+    "code": "semantic.duplicate_cost",
+    "pointer": "/measurement/objective/costs/1"
+  },
+  "campaign-cost-without-unit.json": {
+    "base": "campaign",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/measurement/objective/costs/1"
+  },
   "campaign-effective-execution.json": {
     "base": "campaign",
     "stage": "semantic",
@@ -88,6 +106,18 @@
     "stage": "schema",
     "code": "required",
     "pointer": "/policy/model"
+  },
+  "campaign-objective-without-tolerance.json": {
+    "base": "campaign",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/measurement/objective"
+  },
+  "campaign-ranked-cost-without-resolution.json": {
+    "base": "campaign",
+    "stage": "semantic",
+    "code": "semantic.resolution_missing",
+    "pointer": "/measurement/objective/costs/0/metric"
   },
   "campaign-task-of-another-campaign.json": {
     "base": "campaign",
@@ -143,11 +173,41 @@
     "code": "semantic.digest_mismatch",
     "pointer": "/digest"
   },
+  "ledger-event-completion-without-charge.json": {
+    "base": "ledger-event-2",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
+  },
   "ledger-event-first-without-genesis.json": {
     "base": "ledger-event-1",
     "stage": "semantic",
     "code": "semantic.genesis_prev",
     "pointer": "/prev"
+  },
+  "ledger-event-frozen-without-contracts.json": {
+    "base": "ledger-event-0",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/payload"
+  },
+  "ledger-event-reservation-without-lease.json": {
+    "base": "ledger-event-1",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/payload"
+  },
+  "ledger-event-success-without-report.json": {
+    "base": "ledger-event-2",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/payload"
+  },
+  "ledger-event-unknown-payload-member.json": {
+    "base": "ledger-event-0",
+    "stage": "schema",
+    "code": "additionalProperties",
+    "pointer": "/payload"
   },
   "observation-empty-remaining.json": {
     "base": "observation",
@@ -160,6 +220,12 @@
     "stage": "schema",
     "code": "required",
     "pointer": "/metrics/0"
+  },
+  "observation-read-without-content.json": {
+    "base": "observation-after-read",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/read"
   },
   "parse-duplicate-key.json": {
     "base": "proposal-variant",
@@ -208,6 +274,12 @@
     "stage": "schema",
     "code": "required",
     "pointer": "/knobs/0"
+  },
+  "platform-protected-knob.json": {
+    "base": "platform",
+    "stage": "semantic",
+    "code": "semantic.protected_knob",
+    "pointer": "/knobs/0/name"
   },
   "proposal-action-extra-member.json": {
     "base": "proposal-variant",
@@ -269,6 +341,30 @@
     "code": "minLength",
     "pointer": "/entries/1/pointer"
   },
+  "result-baseline-answering-a-request.json": {
+    "base": "result-baseline",
+    "stage": "schema",
+    "code": "not",
+    "pointer": ""
+  },
+  "result-baseline-origin-with-key.json": {
+    "base": "result-improved",
+    "stage": "schema",
+    "code": "not",
+    "pointer": ""
+  },
+  "result-baseline-with-failed-job.json": {
+    "base": "result-baseline",
+    "stage": "schema",
+    "code": "const",
+    "pointer": "/execution/status"
+  },
+  "result-baseline-with-rejection.json": {
+    "base": "result-baseline",
+    "stage": "schema",
+    "code": "not",
+    "pointer": ""
+  },
   "result-code-of-another-class.json": {
     "base": "result-regressed",
     "stage": "schema",
@@ -281,11 +377,23 @@
     "code": "required",
     "pointer": "/costs"
   },
+  "result-failed-check-without-request.json": {
+    "base": "result-regressed",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
+  },
   "result-finished-before-started.json": {
     "base": "result-improved",
     "stage": "semantic",
     "code": "semantic.time_order",
     "pointer": "/finished"
+  },
+  "result-improved-without-request.json": {
+    "base": "result-improved",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
   },
   "result-policy-timeout-with-job.json": {
     "base": "result-policy-timeout",
@@ -342,6 +450,12 @@
     "pointer": ""
   },
   "result-without-execution.json": {
+    "base": "result-improved",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
+  },
+  "result-without-origin.json": {
     "base": "result-improved",
     "stage": "schema",
     "code": "required",

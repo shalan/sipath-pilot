@@ -1,0 +1,18 @@
+{
+  "schema": "pilot.ledger-event/v1",
+  "campaign": "demo-01",
+  "manifest": "sha256:d418cc6b39a41a682cfd0cf66133262a3c394d6979a4ac650cd9252ad4fb610d",
+  "sequence": 2,
+  "event": "ev-0002",
+  "kind": "completion",
+  "at": "2027-01-04T09:02:00Z",
+  "prev": "sha256:f41790ceb9e41fdb25ca734c701152999bf980ed3ff156cffd134d6deb0322b7",
+  "attempt": "place.1",
+  "payload": {
+    "status": "succeeded",
+    "job": "job-0001",
+    "report": "sha256:fa9728a50122db302eb75fe25645a02bde7e341856b77fafa454456d09de4f52"
+  },
+  "digest": "sha256:d7b834ada69def0646c35f059a9022c850131c9e922c73301023449c05332a89",
+  "inventory": "sha256:e0f906308a151a9f21a27351f0bfcd59ef660060511f29fe8c1b3da1f3af3f67"
+}

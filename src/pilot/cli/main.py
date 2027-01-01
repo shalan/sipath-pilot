@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """The ``pilot`` command.
 
-This first increment offers the offline commands that need no EDA tool, no
-model and no network: validating records, qualifying a verdict against its
-campaign, listing the contracts a build understands and computing a canonical
-digest. ``plan``, ``run``, ``resume``,
-``inspect``, ``grade``, ``export`` and ``verify`` arrive with the components
-that implement them.
+Everything here works offline, with no EDA tool, no model and no network:
+validating records, qualifying a verdict against its campaign, listing
+contracts and their revision, computing digests, running a campaign against the
+simulated worker, resuming and inspecting it, and qualifying a policy.
+``grade``, ``export`` and ``verify`` arrive with the components that implement
+them.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from pathlib import Path
 
 from pilot import __version__
 from pilot.canonical import FormatError, digest, strict_loads
+from pilot.cli import campaign
 from pilot.contracts import Issue, check_text, qualify_verdict, record_ids
 from pilot.contracts.registry import (
     contract_digest,
@@ -165,7 +166,7 @@ def _digest(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="pilot",
-        description="SiPath Pilot: offline contract tools.",
+        description="SiPath Pilot: contract tools and the offline campaign harness.",
     )
     parser.add_argument("--version", action="version", version=f"pilot {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -221,11 +222,23 @@ def build_parser() -> argparse.ArgumentParser:
     )
     one.add_argument("path", metavar="PATH")
     one.set_defaults(run=_digest)
+    campaign.add_commands(commands)
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    words = list(sys.argv[1:] if argv is None else argv)
+    policy: list[str] | None = None
+    if "--" in words:
+        # Everything after '--' is a policy command, never an option of ours.
+        split = words.index("--")
+        words, policy = words[:split], words[split + 1 :]
+    parser = build_parser()
+    args = parser.parse_args(words)
+    if getattr(args, "takes_policy", False):
+        args.policy = policy or []
+    elif policy is not None:
+        parser.error(f"'{args.command}' takes no policy command after '--'")
     return args.run(args)
 
 

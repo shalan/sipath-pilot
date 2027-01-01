@@ -4,12 +4,12 @@
   "created": "2027-01-04T10:00:00Z",
   "scope": "candidate",
   "contracts": {
-    "revision": 2,
-    "digest": "sha256:6251102fa77609783c9e23d366d4444ecf7e2baab50a36cb1919faadee467bf8"
+    "revision": 4,
+    "digest": "sha256:343a9d8d894195ca1b1e681f9a1cb7cbaf9bfcd42beac81fdce4f7ca17472c73"
   },
   "manifest": {
     "path": "manifest.json",
-    "digest": "sha256:934d2941bc92f926f1f5b350630639094bcce027a09b3abcef23fc398f105e3b"
+    "digest": "sha256:d418cc6b39a41a682cfd0cf66133262a3c394d6979a4ac650cd9252ad4fb610d"
   },
   "ledger": {
     "path": "ledger.ndjson",
@@ -18,7 +18,7 @@
     "last_sequence": 2,
     "count": 2,
     "start_prev": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-    "head": "sha256:89c09e1133cdb953ae8eac93dc57583fca6efa02f56992e088335598b1984ce3"
+    "head": "sha256:d7b834ada69def0646c35f059a9022c850131c9e922c73301023449c05332a89"
   },
   "candidate": {
     "attempt": "place.1",
@@ -30,7 +30,7 @@
   "verdicts": [
     {
       "path": "verdicts/v-0001.json",
-      "digest": "sha256:b18e7041cd45bf783ab4d16d18fd5c4a4de03b0c8d6d0513dcc120a3847824c7"
+      "digest": "sha256:d4d5611a5ee18a89afbfea682411692534cd5d5302acdf74187b45fa29756dc7"
     }
   ],
   "artifacts": [
@@ -97,5 +97,5 @@
       }
     }
   ],
-  "inventory": "sha256:56c6554d0128614464c2b12f575dd6fd9ba202a85ce37f7f918a422583a9570f"
+  "inventory": "sha256:4b3b67fa8bc105ebda936b2b4ef323150188b8758ce96ef79719889c6fe7c4db"
 }
