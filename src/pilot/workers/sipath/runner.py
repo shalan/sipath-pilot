@@ -37,7 +37,7 @@ from pilot.mcp import McpClient, McpError, ToolError
 from pilot.workers.base import REPORT, report_problem
 from pilot.workers.sipath import flow as mapping
 from pilot.workers.sipath import jobs
-from pilot.workers.sipath.flow import PROVENANCE, flow_names, provenance_of
+from pilot.workers.sipath.flow import flow_names, provenance_of
 
 READ_LIMIT = 262144  # characters kept of one readable report
 ARTIFACTS = (  # (role, name in get_outputs "files")
@@ -130,8 +130,13 @@ class Runner:
             with open(self.directory / jobs.CALLS, "a", encoding="utf-8") as out:
                 out.write(json.dumps(entry, sort_keys=True, default=str) + "\n")
 
-    def _wait(self, sipath_job: str) -> Mapping[str, Any]:
-        """Poll one SiPath job until it ends, stopping it if a stop was requested."""
+    def _wait(self, sipath_job: str, run: str, step: str) -> Mapping[str, Any]:
+        """Poll one SiPath job until it ends, stopping it if a stop was requested.
+
+        Every answer must be about the job that was started: its identifier,
+        its run and its step. An answer about anything else is not a status
+        of this job, whatever it says, and ends the job as a tool error.
+        """
         self._sipath_job = sipath_job
         asked_at: float | None = None
         while True:
@@ -139,6 +144,14 @@ class Runner:
             if not isinstance(status, Mapping):
                 raise Stop(
                     "failed", "infrastructure.tool_error", False, "job_status answered nothing"
+                )
+            about = (status.get("id"), status.get("run_id"), status.get("kind"))
+            if about != (sipath_job, run, f"run_step {step}"):
+                raise Stop(
+                    "failed",
+                    "infrastructure.tool_error",
+                    False,
+                    f"job_status answered about another job than the one started for '{step}'",
                 )
             if status.get("status") != "running":
                 self._sipath_job = None
@@ -217,26 +230,44 @@ class Runner:
             final = {"state": "failed", "code": "infrastructure.tool_error", "transient": False}
             final["detail"] = "the runner failed; see runner.log"
         finally:
-            self._end_server()
+            ended = self._end_server(patient=True)
+        # Whether the run's tools are gone is part of how the job ended. Where
+        # that could not be confirmed, the worker confirms it before it tells
+        # anyone the job is over.
+        final["tools"] = "ended" if ended else "unknown"
         if self._terminated and final["state"] != "succeeded":
             final = {
                 "state": "failed",
                 "code": "infrastructure.worker_lost",
                 "transient": True,
                 "detail": "the runner was told to terminate",
+                "tools": final["tools"],
             }
         return final
 
     def _on_terminate(self, *_: object) -> None:
         self._terminated = True
 
-    def _end_server(self) -> None:
+    def _end_server(self, patient: bool = False) -> bool:
+        """End the server and this run's tool containers. Whether the containers are known gone.
+
+        A tool container outlives the client that started it, so this run's
+        are ended by label. ``patient`` keeps trying for as long as a stop may
+        take before the answer is "not known".
+        """
         if self.client is not None:
             with contextlib.suppress(Exception):
                 self.client.close()
             self.client = None
-        # A tool container outlives the client that started it. End this run's, by label.
-        jobs.end_containers(self.run_dir)
+        deadline = time.monotonic() + (self.plan["timeouts"]["cancel"] if patient else 0.0)
+        while True:
+            try:
+                jobs.end_containers(self.run_dir)
+                return True
+            except jobs.Unknown:
+                if time.monotonic() >= deadline:
+                    return False
+                time.sleep(min(1.0, self.plan["poll_seconds"]))
 
     def _flow(self) -> None:
         plan = self.plan
@@ -287,8 +318,15 @@ class Runner:
             started = self._call("run_step", **arguments)
             if not isinstance(started, Mapping) or not isinstance(started.get("job_id"), str):
                 raise Stop("failed", "infrastructure.tool_error", False, "run_step started no job")
-            status = self._wait(started["job_id"])
+            status = self._wait(started["job_id"], run, step)
             result = status.get("result")
+            if isinstance(result, Mapping) and result.get("step") not in (None, step):
+                raise Stop(
+                    "failed",
+                    "infrastructure.tool_error",
+                    False,
+                    f"the job started for '{step}' reported the result of another step",
+                )
             selected = result.get("selected") if isinstance(result, Mapping) else None
             done.append({"step": step, "status": status.get("status"), "selected": selected})
             if status.get("status") != "done" or not isinstance(selected, str):
@@ -323,17 +361,60 @@ class Runner:
 
         graph = jobs.load(self.run_dir / "graph.json") or {}
         found = provenance_of(graph)
-        differs = sorted(key for key in PROVENANCE if found.get(key) != plan["expect"].get(key))
-        self._save(provenance=found, steps=done, head=parent)
-        if differs:
-            raise Stop(
-                "failed",
-                "infrastructure.tool_error",
-                False,
-                "the run's environment differs from the one verified at preflight: "
-                + ", ".join(differs),
+        made_from = mapping.inputs_of(graph)
+        seed = mapping.applied_seed(chain, plan["seed_parameters"])
+        self._save(provenance=found, steps=done, head=parent, seed=seed)
+        # Everything below asks one question: is this evidence about this job,
+        # in the environment and from the inputs that were admitted at preflight?
+        # If not, nothing is measured from it.
+        problems = mapping.provenance_problems(found, plan["expect"])
+        problems += mapping.source_problems(self.plan["task"], made_from)
+        if made_from != plan["inputs"]:
+            differing = sorted(
+                key for key in made_from if made_from[key] != plan["inputs"].get(key)
             )
+            problems.append(
+                "the run was not made from the inputs verified at preflight: "
+                + ", ".join(differing)
+            )
+        broken = mapping.chain_problem(chain, done, graph)
+        if broken is not None:
+            problems.append(broken)
+        if parent and not (isinstance(outputs, Mapping) and outputs.get("attempt") == parent):
+            problems.append("get_outputs answered about another attempt than the run's head")
+        if failure is None and plan["workload"] is not None:
+            problems += self._workload_problems(chain, graph)
+        if problems:
+            raise Stop("failed", "infrastructure.tool_error", False, "; ".join(problems))
         self._report(run, parent, chain, verification, outputs, attempts, failure)
+
+    def _workload_problems(
+        self, chain: list[dict[str, Any]], graph: Mapping[str, Any]
+    ) -> list[str]:
+        """Why a power profile was not driven by the workload the task freezes. Empty if it was.
+
+        SiPath's power plugin records, beside its activity, the digest of the
+        testbench it simulated. A flow without a power profile has nothing to
+        check. One with a profile and no such record cannot be attributed to
+        the task's workload, and is refused like one with another testbench.
+        """
+        if mapping.coverage_ok(chain, 0.0) is None:
+            return []
+        records = {}
+        listed = graph.get("attempts")
+        for attempt in listed if isinstance(listed, list) else []:
+            outputs = attempt.get("outputs") if isinstance(attempt, Mapping) else None
+            named = outputs.get(mapping.ACTIVITY_RECORD) if isinstance(outputs, Mapping) else None
+            found = self._inside(named)
+            if found is not None:
+                with contextlib.suppress(OSError, ValueError):
+                    records[str(attempt.get("id"))] = jobs.load(found) or {}
+        testbench = mapping.activity_testbench(chain, records)
+        if testbench is None:
+            return ["the run does not say which testbench drove its power profile"]
+        if f"sha256:{testbench}" != self.plan["task"]["workloads"]["visible"].get("digest"):
+            return ["the testbench that drove the power profile is not the task's visible workload"]
+        return []
 
     # -- the report ----------------------------------------------------------
 

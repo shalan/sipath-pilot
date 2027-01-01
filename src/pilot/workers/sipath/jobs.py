@@ -31,6 +31,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -172,14 +173,12 @@ def same_process(pid: Any, started: Any, proc: Path = Path("/proc")) -> bool:
     return process_started(pid, proc) == started
 
 
-def end_containers(run_dir: Path) -> list[str]:
-    """Stop the tool containers SiPath started for one run directory.
+ROUNDS = 5  # listings made before containers that are still there are given up on
+SETTLE = 0.5  # seconds between two listings
 
-    SiPath labels each container with the attempt directory it works in
-    (``sipath.dir``). Only containers whose directory lies inside ``run_dir``
-    are touched, so another run on the same machine is never affected.
-    """
-    root = os.path.realpath(run_dir)
+
+def _containers(root: str) -> list[str]:
+    """The running tool containers that work inside ``root``. ``Unknown`` if that cannot be told."""
     try:
         listed = subprocess.run(
             [
@@ -195,13 +194,43 @@ def end_containers(run_dir: Path) -> list[str]:
             timeout=30,
             check=False,
         )
-    except (OSError, subprocess.SubprocessError):
-        return []
-    ended = []
+    except FileNotFoundError:
+        return []  # no Docker program on this machine: nothing here started a container with it
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Unknown(f"the running containers could not be listed: {exc}") from None
+    if listed.returncode != 0:
+        raise Unknown(f"listing the running containers ended with status {listed.returncode}")
+    found = []
     for line in listed.stdout.splitlines():
         identifier, _, where = line.partition("\t")
         inside = os.path.realpath(where) if where else ""
         if identifier and (inside == root or inside.startswith(root + os.sep)):
+            found.append(identifier)
+    return found
+
+
+def end_containers(run_dir: Path) -> list[str]:
+    """Stop the tool containers SiPath started for one run directory, and see that they are gone.
+
+    SiPath labels each container with the attempt directory it works in
+    (``sipath.dir``). Only containers whose directory lies inside ``run_dir``
+    are touched, so another run on the same machine is never affected.
+
+    Returns the containers that were stopped, once a listing shows none left.
+    Whether a stop command succeeded is not taken from the command: the next
+    listing decides. ``Unknown`` is raised when the containers cannot be
+    listed, or are still listed after ``ROUNDS`` listings. The caller must
+    then not say that the run's tools have ended, because it does not know.
+    """
+    root = os.path.realpath(run_dir)
+    ended: list[str] = []
+    for attempt in range(ROUNDS):
+        found = _containers(root)
+        if not found:
+            return ended
+        if attempt:
+            time.sleep(SETTLE)
+        for identifier in found:
             with contextlib.suppress(OSError, subprocess.SubprocessError):
                 subprocess.run(
                     ["docker", "kill", identifier],
@@ -209,5 +238,9 @@ def end_containers(run_dir: Path) -> list[str]:
                     timeout=30,
                     check=False,
                 )
+            if identifier not in ended:
                 ended.append(identifier)
+        time.sleep(SETTLE if attempt else 0.1)
+    if _containers(root):
+        raise Unknown("the run's tool containers are still running")
     return ended

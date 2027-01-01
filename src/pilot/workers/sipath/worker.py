@@ -46,6 +46,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from pilot.canonical import digest
 from pilot.mcp import McpClient, McpError
 from pilot.workers.base import JobSpec, JobStatus, LeaseConflict, WorkerError, is_id
 from pilot.workers.sipath import flow as mapping
@@ -81,6 +82,15 @@ TIMEOUTS = {"start": 60.0, "call": 120.0, "cancel": 60.0, "probe": 900.0, "hando
 INHERITED = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "DOCKER_HOST", "DOCKER_CONFIG")
 ARCHITECTURES = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x86_64", "amd64": "x86_64"}
 STALE_SECONDS = 2.0  # how long a job that was handed over may take to report at all
+# The settings a result depends on. The others say where things are and how long to wait.
+RESULT_SETTINGS = (
+    "through",
+    "seed_parameters",
+    "mode",
+    "workload",
+    "power_corner",
+    "min_activity_coverage",
+)
 
 
 class SettingsError(ValueError):
@@ -172,6 +182,10 @@ class SiPathWorker:
         self.root = Path(root).resolve()
         self.manifest = manifest
         self.settings = _settings(config or {})
+        workload = self.settings["workload"]
+        if workload is not None and workload != manifest["task"]["workloads"]["visible"]["id"]:
+            # The label goes on every power measurement. It must name what the task froze.
+            raise SettingsError("'workload' is not the task's visible workload")
         self.jobs = self.root / "jobs"
         self.jobs.mkdir(parents=True, exist_ok=True)
         self._probe: dict[str, Any] | None = None
@@ -212,6 +226,31 @@ class SiPathWorker:
                 "openroad": probe["openroad"],
                 "pdk": f"{found['pdk']['name']}@{found['pdk']['release']}",
                 "mcp": probe["protocol"],
+            },
+        }
+
+    @property
+    def seeded(self) -> bool:
+        """Whether a job's seed reaches the tool. Without a seed parameter it does not."""
+        return bool(self.settings["seed_parameters"])
+
+    def fixture(self) -> dict[str, Any]:
+        """What a result of this worker depends on beyond the manifest.
+
+        The settings that change a result, and an identity of the inputs
+        SiPath resolved the design from. No path and no environment value is
+        in it: the design is named as SiPath names it, its description by
+        SiPath's digest, and its files by a digest over their names and
+        contents. A calibration report records this, and a campaign that
+        cites the report must run on a worker that states the same.
+        """
+        found = self._probed(fresh=False)["inputs"]
+        return {
+            "settings": {name: self.settings[name] for name in RESULT_SETTINGS},
+            "inputs": {
+                "design": found["design"],
+                "description": found["description"],
+                "files": digest(found["files"]),
             },
         }
 
@@ -286,11 +325,16 @@ class SiPathWorker:
         return self._status(directory, held, state)
 
     def details(self, job: str) -> dict[str, Any]:
-        """What the run of a job recorded about itself: its run and its thread count."""
+        """What the run of a job recorded about itself: its run, its thread count and its seed."""
         _, _, state = self._held(job)
         found = state.get("provenance")
         threads = found.get("threads") if isinstance(found, Mapping) else None
-        return {"run": state.get("run"), "threads": threads if isinstance(threads, int) else None}
+        seed = state.get("seed")
+        return {
+            "run": state.get("run"),
+            "threads": threads if isinstance(threads, int) else None,
+            "seed": seed if isinstance(seed, int) and not isinstance(seed, bool) else None,
+        }
 
     def read(self, attempt: str, target: str) -> str:
         for path in sorted(self.jobs.glob(f"*/{jobs.JOB}")):
@@ -369,6 +413,8 @@ class SiPathWorker:
     def _status(self, directory: Path, job: Mapping[str, Any], state: dict[str, Any]) -> JobStatus:
         if state.get("state") == "running" and not self._alive(state):
             state = self._lost(directory, state)
+        elif state.get("state") != "running" and state.get("tools") == "unknown":
+            state = self._confirm(directory, state)
         report = None
         if state.get("state") == "succeeded":
             try:
@@ -406,6 +452,12 @@ class SiPathWorker:
         the same lock only while the state is still its own. So the state
         written here is final even if the runner turns out to be alive: at its
         next write it finds the job taken, ends its server and stops.
+
+        The job is said to be lost only once its server and its tool
+        containers are known to be gone. A lost job is retried, and a retry
+        must never start beside tools of the run it replaces. While that is
+        not known, nothing is recorded and the caller is told to ask again:
+        the job stays what it was, a running job whose runner is gone.
         """
         try:
             with jobs.locked(directory):
@@ -418,18 +470,57 @@ class SiPathWorker:
                 if isinstance(server, Mapping) and self._alive(server):
                     with contextlib.suppress(ProcessLookupError, PermissionError, TypeError):
                         os.killpg(server["pid"], 9)
-                jobs.end_containers(directory / jobs.RUN)
+                    deadline = time.monotonic() + 5.0
+                    while self._alive(server):
+                        if time.monotonic() > deadline:
+                            raise WorkerError(
+                                "the server of a lost job has not ended; ask again",
+                                transient=True,
+                            )
+                        time.sleep(0.05)
+                self._ended(directory)
                 fresh = dict(fresh)
                 fresh.update(
                     state="failed",
                     code="infrastructure.worker_lost",
                     transient=True,
                     detail="the runner of the job is gone",
+                    tools="ended",
                 )
                 jobs.replace(directory / jobs.STATE, fresh)
                 return fresh
         except OSError as exc:
             raise WorkerError(f"the lost job could not be recorded: {exc.strerror}") from None
+
+    @staticmethod
+    def _ended(directory: Path) -> None:
+        """End the tool containers of a job's run, or say that this is not known to be done."""
+        try:
+            jobs.end_containers(directory / jobs.RUN)
+        except jobs.Unknown as exc:
+            raise WorkerError(
+                f"whether the tools of the job have stopped is not known ({exc}); ask again",
+                transient=True,
+            ) from None
+
+    def _confirm(self, directory: Path, state: dict[str, Any]) -> dict[str, Any]:
+        """A job ended while its runner could not see its tool containers gone. See to it now.
+
+        Until that is known the job's end is not handed on: whoever asks is
+        told to ask again.
+        """
+        try:
+            with jobs.locked(directory):
+                fresh = self._state(directory) or state
+                if fresh.get("state") == "running" or fresh.get("tools") != "unknown":
+                    return fresh
+                self._ended(directory)
+                fresh = dict(fresh)
+                fresh["tools"] = "ended"
+                jobs.replace(directory / jobs.STATE, fresh)
+                return fresh
+        except OSError as exc:
+            raise WorkerError(f"the job's end could not be recorded: {exc.strerror}") from None
 
     def _start(self, directory: Path) -> None:
         try:
@@ -473,7 +564,13 @@ class SiPathWorker:
             "flow": probe["flow"],
             "steps": steps,
             "parameters": parameters,
+            "seed_parameters": settings["seed_parameters"],
             "expect": probe["provenance"],
+            "inputs": probe["inputs"],
+            "task": {
+                member: self.manifest["task"][member]
+                for member in ("source", "constraints", "workloads")
+            },
             "mode": settings["mode"],
             "workload": settings["workload"],
             "power_corner": settings["power_corner"],
@@ -498,81 +595,9 @@ class SiPathWorker:
             raise WorkerError(f"the probe directory could not be made: {exc.strerror}") from None
         client = McpClient(settings["server"], directory, settings["env"], directory / "server.log")
         run_dir = directory / jobs.RUN
+        ended = False
         try:
-            client.start(settings["timeouts"]["start"])
-            offered = {tool.get("name") for tool in client.tools()}
-            lacking = sorted(set(REQUIRED_TOOLS) - offered)
-            if lacking:
-                raise WorkerError(f"the MCP server lacks the tools {lacking}", transient=False)
-            call = settings["timeouts"]["call"]
-            design = settings["design"]
-            if not os.path.isabs(design):
-                listed = client.call("list_designs", {}, call)
-                known = listed.get("designs") if isinstance(listed, Mapping) else None
-                if not isinstance(known, Mapping) or design not in known:
-                    raise WorkerError(f"SiPath lists no design '{design}'", transient=False)
-            opened = client.call("open_run", {"design": design, "workdir": str(run_dir)}, call)
-            if not isinstance(opened, Mapping) or not isinstance(opened.get("run_id"), str):
-                raise WorkerError("open_run returned no run", transient=False)
-            flow = flow_names(opened)
-            if not flow:
-                raise WorkerError("the design has no flow", transient=False)
-            through = settings["through"]
-            if through is not None and through not in flow:
-                raise WorkerError(f"the flow has no step '{through}'", transient=False)
-            steps = flow[: flow.index(through) + 1] if through else list(flow)
-            schemas = client.call("describe_step", {}, call)
-            problems = mapping.knob_problems(
-                self.manifest["platform"]["knobs"],
-                settings["seed_parameters"],
-                schemas if isinstance(schemas, Mapping) else {},
-                steps,
-            )
-            if problems:
-                raise WorkerError("; ".join(problems), transient=False)
-            run = opened["run_id"]
-            started = client.call(
-                "run_step", {"run_id": run, "step": flow[0], "background": True}, call
-            )
-            job = started.get("job_id") if isinstance(started, Mapping) else None
-            if not isinstance(job, str):
-                raise WorkerError("run_step started no job", transient=False)
-            deadline = time.monotonic() + settings["timeouts"]["probe"]
-            while True:
-                status = client.call("job_status", {"job_id": job}, call)
-                state = status.get("status") if isinstance(status, Mapping) else None
-                if state != "running":
-                    break
-                if time.monotonic() > deadline:
-                    with contextlib.suppress(McpError):
-                        client.call("cancel_job", {"job_id": job}, call)
-                    raise WorkerError("the probe step did not finish in time")
-                time.sleep(settings["poll_seconds"])
-            if state != "done":
-                raise WorkerError(f"the probe step ended '{state}'", transient=False)
-            with contextlib.suppress(McpError):
-                client.call("close_run", {"run_id": run}, call)
-            graph = jobs.load(run_dir / "graph.json")
-            if graph is None:
-                raise WorkerError("the probe run recorded no graph", transient=False)
-            found = provenance_of(graph)
-            if found["runtime"] != "docker":
-                raise WorkerError("only SiPath's Docker runtime is supported", transient=False)
-            recorded = graph.get("provenance")
-            release = recorded.get("pdk_release") if isinstance(recorded, Mapping) else None
-            if isinstance(release, Mapping) and release.get("match") is False:
-                raise WorkerError("the PDK is not the release SiPath locks", transient=False)
-            if found["threads"] != settings["threads"]:
-                raise WorkerError(
-                    "SiPath did not run with the configured thread count", transient=False
-                )
-            return {
-                "provenance": found,
-                "flow": flow,
-                "steps": steps,
-                "openroad": str(opened.get("openroad"))[:200],
-                "protocol": client.protocol,
-            }
+            found = self._probe_with(client, run_dir)
         except McpError as exc:
             raise WorkerError(f"SiPath's MCP server: {exc}", transient=exc.transient) from None
         except (OSError, ValueError) as exc:
@@ -580,5 +605,99 @@ class SiPathWorker:
         finally:
             with contextlib.suppress(Exception):
                 client.close()
-            jobs.end_containers(run_dir)
+            with contextlib.suppress(jobs.Unknown):
+                jobs.end_containers(run_dir)
+                ended = True
             shutil.rmtree(directory, ignore_errors=True)
+        if not ended:
+            # The probe ran a tool. Jobs are not started beside one that may still run.
+            raise WorkerError(
+                "whether the probe's tools have stopped is not known; try again", transient=True
+            )
+        return found
+
+    def _probe_with(self, client: McpClient, run_dir: Path) -> dict[str, Any]:
+        settings = self.settings
+        client.start(settings["timeouts"]["start"])
+        offered = {tool.get("name") for tool in client.tools()}
+        lacking = sorted(set(REQUIRED_TOOLS) - offered)
+        if lacking:
+            raise WorkerError(f"the MCP server lacks the tools {lacking}", transient=False)
+        call = settings["timeouts"]["call"]
+        design = settings["design"]
+        if not os.path.isabs(design):
+            listed = client.call("list_designs", {}, call)
+            known = listed.get("designs") if isinstance(listed, Mapping) else None
+            if not isinstance(known, Mapping) or design not in known:
+                raise WorkerError(f"SiPath lists no design '{design}'", transient=False)
+        opened = client.call("open_run", {"design": design, "workdir": str(run_dir)}, call)
+        if not isinstance(opened, Mapping) or not isinstance(opened.get("run_id"), str):
+            raise WorkerError("open_run returned no run", transient=False)
+        flow = flow_names(opened)
+        if not flow:
+            raise WorkerError("the design has no flow", transient=False)
+        through = settings["through"]
+        if through is not None and through not in flow:
+            raise WorkerError(f"the flow has no step '{through}'", transient=False)
+        steps = flow[: flow.index(through) + 1] if through else list(flow)
+        schemas = client.call("describe_step", {}, call)
+        problems = mapping.knob_problems(
+            self.manifest["platform"]["knobs"],
+            settings["seed_parameters"],
+            schemas if isinstance(schemas, Mapping) else {},
+            steps,
+        )
+        if problems:
+            raise WorkerError("; ".join(problems), transient=False)
+        run = opened["run_id"]
+        started = client.call(
+            "run_step", {"run_id": run, "step": flow[0], "background": True}, call
+        )
+        job = started.get("job_id") if isinstance(started, Mapping) else None
+        if not isinstance(job, str):
+            raise WorkerError("run_step started no job", transient=False)
+        deadline = time.monotonic() + settings["timeouts"]["probe"]
+        while True:
+            status = client.call("job_status", {"job_id": job}, call)
+            state = status.get("status") if isinstance(status, Mapping) else None
+            if state != "running":
+                break
+            if time.monotonic() > deadline:
+                with contextlib.suppress(McpError):
+                    client.call("cancel_job", {"job_id": job}, call)
+                raise WorkerError("the probe step did not finish in time")
+            time.sleep(settings["poll_seconds"])
+        if state != "done":
+            raise WorkerError(f"the probe step ended '{state}'", transient=False)
+        with contextlib.suppress(McpError):
+            client.call("close_run", {"run_id": run}, call)
+        graph = jobs.load(run_dir / "graph.json")
+        if graph is None:
+            raise WorkerError("the probe run recorded no graph", transient=False)
+        found = provenance_of(graph)
+        if found["runtime"] != "docker":
+            raise WorkerError("only SiPath's Docker runtime is supported", transient=False)
+        if found["pdk_match"] is False:
+            raise WorkerError("the PDK is not the release SiPath locks", transient=False)
+        if found["threads"] != settings["threads"]:
+            raise WorkerError(
+                "SiPath did not run with the configured thread count", transient=False
+            )
+        # What SiPath resolved the design from must be what the task froze. A
+        # worker pointed at another design, or at an edited file under the
+        # same name, is refused here and again on every job.
+        inputs = mapping.inputs_of(graph)
+        unfounded = mapping.source_problems(self.manifest["task"], inputs)
+        if unfounded:
+            raise WorkerError(
+                "the design SiPath opens is not the task's: " + "; ".join(unfounded),
+                transient=False,
+            )
+        return {
+            "provenance": found,
+            "inputs": inputs,
+            "flow": flow,
+            "steps": steps,
+            "openroad": str(opened.get("openroad"))[:200],
+            "protocol": client.protocol,
+        }

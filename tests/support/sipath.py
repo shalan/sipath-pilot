@@ -13,6 +13,7 @@ from typing import Any
 from conftest import ROOT
 from pilot.workers.base import JobSpec, JobStatus
 from pilot.workers.sipath import SiPathWorker
+from support.fake_sipath import content
 from support.harness import manifest as example_manifest
 
 FAKE = ROOT / "tests" / "support" / "fake_sipath.py"
@@ -28,6 +29,7 @@ KNOBS = [
 ]
 CHECKS = ("flow", "equivalence", "drc", "lvs", "antenna", "setup", "hold")
 THREADS = 2
+WORKLOAD = "wl-1"
 
 
 class Fake:
@@ -89,6 +91,13 @@ def manifest(**changes: Any) -> dict[str, Any]:
         "platform/knobs": KNOBS,
         "task/checks": [{"name": c, "required": True, "min_level": "L1"} for c in CHECKS],
         "measurement/objective": objective,
+        # What the task freezes is what the stand-in's design "gcd8" is made of.
+        "task/source/digest": "sha256:" + content("rtl", "gcd8"),
+        "task/constraints/implementation_sdc": "sha256:" + content("sdc", "gcd8"),
+        "task/workloads/visible": {
+            "id": WORKLOAD,
+            "digest": "sha256:" + content("testbench", "gcd8"),
+        },
     }
     base.update(changes)
     return example_manifest(**base)

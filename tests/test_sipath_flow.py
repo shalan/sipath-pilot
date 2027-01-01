@@ -254,6 +254,7 @@ def test_provenance_keeps_what_decides_comparability():
         "cpus": None,
         "sipath": {"version": "0.1.0", "code": "b2"},
         "pdk": {"name": "sky130A", "release": "8afc"},
+        "pdk_match": True,
     }
     assert flow.provenance_of({})["image"] is None
 

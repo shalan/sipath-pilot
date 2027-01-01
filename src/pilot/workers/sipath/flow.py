@@ -13,6 +13,7 @@ tested without a tool.
 from __future__ import annotations
 
 import math
+import posixpath
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
@@ -127,11 +128,40 @@ def _bound_problems(knob: Mapping[str, Any], described: Mapping[str, Any]) -> li
         if "boolean" not in accepted:
             problems.append(f"SiPath takes {sorted(map(str, accepted))}, the profile a boolean")
     elif kind == "choice":
+        # A choice is a list of values, and each is held to everything SiPath
+        # says of the parameter: its type and bounds as well as its enumeration.
+        values = knob.get("values", [])
         allowed = described.get("enum")
         if isinstance(allowed, list):
-            extra = [value for value in knob.get("values", []) if value not in allowed]
+            extra = [value for value in values if value not in allowed]
             if extra:
                 problems.append(f"SiPath does not accept {extra}")
+        for value in values:
+            problems.extend(_value_problems(value, described, accepted))
+    return problems
+
+
+def _value_problems(value: Any, described: Mapping[str, Any], accepted: set[str]) -> list[str]:
+    """Why one value is not one SiPath's parameter takes: its type, then its bounds."""
+    if isinstance(value, bool):
+        kinds = {"boolean"}
+    elif isinstance(value, int):
+        kinds = {"integer", "number"}
+    elif isinstance(value, float):
+        kinds = {"number"}
+    else:
+        kinds = {"string"}
+    if accepted and not accepted & kinds:
+        return [f"SiPath takes {sorted(accepted)}, the profile offers {value!r}"]
+    if not _number(value):
+        return []
+    problems = []
+    low, high = described.get("minimum"), described.get("maximum")
+    above, below = described.get("exclusiveMinimum"), described.get("exclusiveMaximum")
+    if (_number(low) and value < low) or (_number(above) and value <= above):
+        problems.append(f"the profile offers {value!r}, below what SiPath takes")
+    if (_number(high) and value > high) or (_number(below) and value >= below):
+        problems.append(f"the profile offers {value!r}, above what SiPath takes")
     return problems
 
 
@@ -156,6 +186,38 @@ def selected_chain(attempts: Sequence[Mapping[str, Any]], head: str | None) -> l
     return chain
 
 
+def chain_problem(
+    chain: Sequence[Mapping[str, Any]],
+    done: Sequence[Mapping[str, Any]],
+    graph: Mapping[str, Any],
+) -> str | None:
+    """Why the attempt graph does not show the steps this job ran. None if it does.
+
+    ``done`` is what the runner saw: each step it ran, how that step's job
+    ended and the attempt it selected. The chain must be exactly the steps
+    that completed, in order: one selected attempt per step, each the one
+    its job named, each the child of the one before, and the last of them
+    the head SiPath recorded for the run. Anything else is a graph of
+    something other than this job, and nothing is measured from it.
+    """
+    ran = [entry for entry in done if entry.get("status") == "done" and entry.get("selected")]
+    if len(chain) != len(ran):
+        return f"the selected chain holds {len(chain)} attempts for {len(ran)} completed steps"
+    previous = None
+    for attempt, entry in zip(chain, ran, strict=True):
+        name = entry["step"]
+        if attempt.get("id") != entry["selected"] or attempt.get("step") != name:
+            return f"step '{name}': the chain holds another attempt than the one its job selected"
+        if attempt.get("status") != "selected":
+            return f"step '{name}': its attempt is recorded as '{attempt.get('status')}'"
+        if attempt.get("parent") != previous:
+            return f"step '{name}': its attempt does not follow the step before it"
+        previous = attempt["id"]
+    if graph.get("head") != previous:
+        return "the head SiPath recorded for the run is not the last attempt this job selected"
+    return None
+
+
 def promoted(chain: Sequence[Mapping[str, Any]], flow: Sequence[str]) -> bool:
     """Whether the candidate advanced past placement: a later step was started."""
     if PLACEMENT not in flow:
@@ -164,12 +226,43 @@ def promoted(chain: Sequence[Mapping[str, Any]], flow: Sequence[str]) -> bool:
     return any(attempt.get("step") in later for attempt in chain)
 
 
+def _whole(value: Any) -> bool:
+    return isinstance(value, int) or (isinstance(value, float) and value.is_integer())
+
+
 def _same(asked: Any, found: Any) -> bool:
+    """Whether the value a run recorded is the value it was asked to use.
+
+    A whole number is compared exactly, whichever of the two forms it was
+    written in: a seed one off is another seed, and 2000000001.0 is not
+    2000000000. Only two values that are not whole are allowed the rounding
+    of a decimal fraction.
+    """
     if _number(asked) and _number(found):
-        if isinstance(asked, int) and isinstance(found, int):
-            return asked == found  # a seed one off is another seed
+        if _whole(asked) or _whole(found):
+            return asked == found
         return math.isclose(asked, found, rel_tol=1e-9, abs_tol=1e-12)
     return type(asked) is type(found) and asked == found
+
+
+def applied_seed(chain: Sequence[Mapping[str, Any]], seed_parameters: Sequence[str]) -> int | None:
+    """The seed a run recorded, if every seed parameter recorded the same whole number.
+
+    None if the worker sets no parameter from the seed, if a step that takes
+    one has no attempt in the chain, or if the recorded values are not one
+    integer. A run without an established seed says nothing about seeds.
+    """
+    by_step = {attempt.get("step"): attempt for attempt in chain}
+    found: set[int] = set()
+    for name in seed_parameters:
+        step, parameter = split_knob(name)
+        attempt = by_step.get(step)
+        recorded = attempt.get("params") if isinstance(attempt, Mapping) else None
+        value = recorded.get(parameter) if isinstance(recorded, Mapping) else None
+        if isinstance(value, bool) or not _number(value) or not _whole(value):
+            return None
+        found.add(int(value))
+    return found.pop() if len(found) == 1 else None
 
 
 def applied_problems(
@@ -314,30 +407,38 @@ def measurements(
         average = profile.get("power_activity_total_w")
         out.append(_metric("power_workload", average, "W", **conditions))
         out.append(_metric("power_workload_peak", profile.get("power_peak_w"), "W", **conditions))
-        out.append(
-            _metric(
-                "activity_coverage", profile.get("power_activity_coverage"), "ratio", **conditions
-            )
-        )
+        fraction = profile.get("power_activity_coverage")
+        if _fraction(fraction):  # a share of the design's pins; anything else is not one
+            out.append(_metric("activity_coverage", fraction, "ratio", **conditions))
         if _number(average) and _number(period):
             # W x ns = nJ; one clock cycle of the supplied workload.
             out.append(_metric("energy_per_cycle", average * period * 1000.0, "pJ", **conditions))
     return [metric for metric in out if metric is not None]
 
 
+def _fraction(value: Any) -> bool:
+    return _number(value) and 0.0 <= value <= 1.0
+
+
 def coverage_ok(chain: Sequence[Mapping[str, Any]], minimum: float) -> bool | None:
-    """Whether the workload annotated enough of the design. None without a power profile."""
+    """Whether the workload annotated enough of the design. None without a power profile.
+
+    The coverage is a share of the design's pins, so it is a finite number
+    from 0 to 1. A profile that states anything else has not stated its
+    coverage, and does not pass, however large the number.
+    """
     for attempt in reversed(chain):
         metrics = attempt.get("metrics") or {}
         if "power_activity_coverage" in metrics or "power_activity_total_w" in metrics:
             fraction = metrics.get("power_activity_coverage")
-            return _number(fraction) and fraction >= minimum
+            return _fraction(fraction) and fraction >= minimum
     return None
 
 
 # -- what SiPath says about a run -----------------------------------------
 
-PROVENANCE = ("image", "platform", "threads", "sipath", "pdk", "runtime")
+PROVENANCE = ("image", "platform", "threads", "cpus", "sipath", "pdk", "pdk_match", "runtime")
+"""The members that must be the same in the preflight probe and in every job."""
 
 
 def provenance_of(graph: Mapping[str, Any]) -> dict[str, Any]:
@@ -354,7 +455,108 @@ def provenance_of(graph: Mapping[str, Any]) -> dict[str, Any]:
         "cpus": found.get("cpus"),
         "sipath": {"version": code.get("version"), "code": code.get("code_digest")},
         "pdk": {"name": graph.get("pdk"), "release": release.get("version")},
+        # Whether the installed PDK is the release SiPath locks. Not knowing is not a yes.
+        "pdk_match": release.get("match"),
     }
+
+
+def provenance_problems(found: Mapping[str, Any], expected: Mapping[str, Any]) -> list[str]:
+    """Why a job's run is not comparable with the probe that admitted it. Empty if it is."""
+    problems = []
+    if found.get("pdk_match") is False:
+        problems.append("the PDK is not the release SiPath locks")
+    differs = sorted(key for key in PROVENANCE if found.get(key) != expected.get(key))
+    if differs:
+        problems.append(
+            "the run's environment differs from the one verified at preflight: "
+            + ", ".join(differs)
+        )
+    return problems
+
+
+# -- what a run was made from ---------------------------------------------
+
+# The member of a power activity attempt's outputs that names its record.
+ACTIVITY_RECORD = "power_activity"
+
+
+def inputs_of(graph: Mapping[str, Any]) -> dict[str, Any]:
+    """What SiPath resolved a run from, in a form that names no place on this machine.
+
+    SiPath records, in the run's graph, a digest of the resolved design
+    description and the content hash of every input file it read: the RTL,
+    the constraints, the PDK views, its own decks. The files are listed here
+    by name and content, without their directories.
+
+    ``description`` is SiPath's own digest. It covers the design file's
+    settings, so a change behind an unchanged design path shows. It also
+    covers the places the design was resolved to, so it is the same only
+    where the design and SiPath are installed in the same places.
+    """
+    recorded = graph.get("inputs")
+    recorded = recorded if isinstance(recorded, Mapping) else {}
+    files = recorded.get("files")
+    listed = sorted(
+        [posixpath.basename(str(path)), content]
+        for path, content in (files.items() if isinstance(files, Mapping) else ())
+        if isinstance(content, str) and content
+    )
+    name, description = graph.get("design"), recorded.get("design")
+    return {
+        "design": name if isinstance(name, str) else None,
+        "description": description if isinstance(description, str) else None,
+        "files": listed,
+    }
+
+
+def _among(stated: Any, contents: Sequence[str]) -> bool:
+    """Whether a frozen sha256 digest is the content of one of the run's input files.
+
+    SiPath keeps the leading digits of a file's sha256. The comparison is
+    over the digits it kept, and never over fewer than sixteen.
+    """
+    digits = stated.partition(":")[2] if isinstance(stated, str) else ""
+    return any(len(content) >= 16 and digits.startswith(content) for content in contents)
+
+
+def source_problems(task: Mapping[str, Any], inputs: Mapping[str, Any]) -> list[str]:
+    """Why a run was not made from what the task froze. Empty if it was.
+
+    The task states the digest of the design source and of the
+    implementation constraints. A run stands for the task only if SiPath
+    read files with exactly those contents. Without this, a worker pointed
+    at another design, or at an edited file under the same name, would
+    produce results the campaign takes for its own.
+    """
+    contents = [content for _, content in inputs.get("files", [])]
+    if inputs.get("description") is None or not contents:
+        return ["SiPath recorded no inputs for the run, so nothing shows what it was made from"]
+    problems = []
+    if not _among(task["source"]["digest"], contents):
+        problems.append("no input of the run has the content the task freezes as its source")
+    constraints = task.get("constraints", {}).get("implementation_sdc")
+    if constraints is not None and not _among(constraints, contents):
+        problems.append(
+            "no input of the run has the content the task freezes as its implementation constraints"
+        )
+    return problems
+
+
+def activity_testbench(
+    chain: Sequence[Mapping[str, Any]], records: Mapping[str, Mapping[str, Any]]
+) -> str | None:
+    """The sha256 of the testbench that drove the run's workload, or None if none is recorded.
+
+    ``records`` maps an attempt to the activity record SiPath's power plugin
+    wrote for it, as read by the caller.
+    """
+    for attempt in reversed(chain):
+        record = records.get(str(attempt.get("id")))
+        simulation = record.get("simulation") if isinstance(record, Mapping) else None
+        stated = simulation.get("testbench") if isinstance(simulation, Mapping) else None
+        if isinstance(stated, list) and len(stated) == 2 and isinstance(stated[1], str):
+            return stated[1]
+    return None
 
 
 def flow_names(opened: Mapping[str, Any]) -> list[str]:

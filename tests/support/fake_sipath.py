@@ -27,10 +27,23 @@ and read again at every ``open_run``, so a test can change it between calls::
     power          {"coverage": fraction, "total_w": watts} adds a power profile
     leak           text put into a readable report, to test what a policy may see
     log            path of a file that gets one line per tool call
+    edit           {"rtl" | "sdc" | "description" | "testbench": text}: that input of the
+                   design is another file with the same name
+    no_inputs      true: the run's graph records no inputs
+    status_about   members merged over every job_status answer
+    hide_attempts  [steps whose attempts list_attempts leaves out]
+    relabel        {step: status}: the status list_attempts and the graph give the step's attempt
+    outputs_about  members merged over every get_outputs answer
+
+A design's inputs are pretend files. ``content(kind, design)`` is the sha256
+of one, and the run's graph records its leading sixteen digits under a path,
+as SiPath does. A test that freezes a task for the stand-in uses the same
+function.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -79,6 +92,11 @@ def note(entry: dict[str, Any]) -> None:
     if path:
         with open(path, "a", encoding="utf-8") as out:
             out.write(json.dumps(entry, sort_keys=True) + "\n")
+
+
+def content(kind: str, design: str, edit: str = "") -> str:
+    """The sha256 of one pretend input file of a design."""
+    return hashlib.sha256(f"{kind} of {design}{edit}".encode()).hexdigest()
 
 
 class ToolFailure(Exception):
@@ -169,7 +187,7 @@ class Server:
             if job["status"] == "running" and not hung and time.time() >= job["until"]:
                 self._finish(job, settings)
             keys = ("id", "run_id", "kind", "status", "result", "error", "started")
-            return {key: job[key] for key in keys}
+            return {**{key: job[key] for key in keys}, **settings.get("status_about", {})}
 
     def cancel_job(self, job_id: str) -> dict[str, Any]:
         with self.lock:
@@ -179,7 +197,23 @@ class Server:
             return {"id": job_id, "status": job["status"]}
 
     def list_attempts(self, run_id: str, **_: Any) -> dict[str, Any]:
-        return {"attempts": self.runs[run_id]["attempts"]}
+        settings = scenario()
+        return {"attempts": self._shown(self.runs[run_id], settings, summaries=True)}
+
+    @staticmethod
+    def _shown(run: dict[str, Any], settings: dict[str, Any], summaries: bool) -> list[Any]:
+        """The run's attempts as the scenario has them shown. A summary has no outputs."""
+        hidden = settings.get("hide_attempts", []) if summaries else []
+        relabel = settings.get("relabel", {})
+        shown = []
+        for attempt in run["attempts"]:
+            if attempt["step"] in hidden:
+                continue
+            entry = {k: v for k, v in attempt.items() if not (summaries and k == "outputs")}
+            if attempt["step"] in relabel:
+                entry["status"] = relabel[attempt["step"]]
+            shown.append(entry)
+        return shown
 
     def get_outputs(self, run_id: str, attempt: str) -> dict[str, Any]:
         run = self.runs[run_id]
@@ -196,6 +230,7 @@ class Server:
             "status": found["status"],
             "files": files,
             "outputs": {"reports": reports},
+            **scenario().get("outputs_about", {}),
         }
 
     def close_run(self, run_id: str) -> dict[str, Any]:
@@ -226,6 +261,7 @@ class Server:
             "error": failed,
             "seconds": round(time.time() - job["started"], 3),
             "artifacts": {},
+            "outputs": {},
         }
         if not failed:
             for name in ("d.gds", "d.def", "d.v"):
@@ -235,8 +271,17 @@ class Server:
                 attempt["artifacts"] = {str(where / "d.spef"): "00"}
             leak = settings.get("leak", "")
             (where / "sta_setup.rpt").write_text(f"report in {where}\n{leak}\n")
+            if step == "signoff" and settings.get("power"):
+                # The power plugin's record of what it simulated, beside its activity.
+                edit = settings.get("edit", {}).get("testbench", "")
+                testbench = content("testbench", Path(run["design"]).stem, edit)
+                record = {"simulation": {"testbench": ["/designs/tb.sv", testbench]}}
+                (where / "power_activity.json").write_text(json.dumps(record))
+                attempt["outputs"] = {"power_activity": str(where / "power_activity.json")}
         run["attempts"].append(attempt)
-        self._graph(run, identifier, settings)
+        if not failed:
+            run["head"] = identifier
+        self._graph(run, settings)
         if failed and step not in settings.get("unselected", []):
             error = f"step {step}: no successful attempt\n  {identifier}: {failed}"
             job.update(status="failed", error=error)
@@ -285,7 +330,7 @@ class Server:
             metrics["power_peak_w"] = 2 * power.get("total_w", 3.0e-4)
         return metrics
 
-    def _graph(self, run: dict[str, Any], head: str, settings: dict[str, Any]) -> None:
+    def _graph(self, run: dict[str, Any], settings: dict[str, Any]) -> None:
         provenance = {
             "kind": "docker",
             "id": IMAGE,
@@ -296,13 +341,30 @@ class Server:
             "pdk_release": {"version": "release-1", "match": True},
         }
         provenance.update(settings.get("provenance", {}))
+        design = Path(run["design"]).stem
+        edit = settings.get("edit", {})
         graph = {
-            "design": "gcd8",
+            "design": design,
             "pdk": "sky130A",
             "provenance": provenance,
-            "head": head,
-            "attempts": run["attempts"],
+            "head": run.get("head"),
+            "attempts": self._shown(run, settings, summaries=False),
         }
+        if not settings.get("no_inputs"):
+            # As SiPath records them: a digest of the resolved description, and
+            # the leading digits of each input file's sha256 under its path.
+            graph["inputs"] = {
+                "design": content("description", design, edit.get("description", ""))[:16],
+                "files": {
+                    f"/designs/{design}/{design}.v": content("rtl", design, edit.get("rtl", ""))[
+                        :16
+                    ],
+                    f"/designs/{design}/{design}.sdc": content("sdc", design, edit.get("sdc", ""))[
+                        :16
+                    ],
+                    "/pdk/sky130A/libs.tech/tech.lef": content("tech", "sky130A")[:16],
+                },
+            }
         Path(run["workdir"], "graph.json").write_text(json.dumps(graph))
 
 
