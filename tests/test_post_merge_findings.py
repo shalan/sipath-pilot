@@ -3364,16 +3364,24 @@ def test_r3_03_a_refusal_of_the_engine_is_a_status_and_not_a_traceback(
     assert on_disk(root) == before
 
 
-def test_r3_03_the_ledger_is_closed_when_the_worker_cannot_be_made(tmp_path, monkeypatch):
-    """A binding without its worker. However the command reports it, it lets go of the ledger."""
+@pytest.mark.parametrize("worker", [None, "sim", {}, {"kind": "sim"}, []])
+def test_r3_03_a_worker_that_cannot_be_made_is_a_status_and_the_ledger_is_closed(
+    tmp_path, capsys, monkeypatch, worker
+):
+    """A binding without its worker, or with one that is no settings at all."""
     root = in_flight_on_disk(tmp_path)
     binding = json.loads((root / "run.json").read_text(encoding="utf-8"))
     del binding["worker"]
+    if worker is not None:
+        binding["worker"] = worker
     (root / "run.json").write_text(json.dumps(binding), encoding="utf-8")
+    before = on_disk(root)
     stores = watched(monkeypatch)
-    with contextlib.suppress(KeyError):
-        main(["resume", str(root)])
+    assert main(["resume", str(root)]) == 2
     assert all_closed(stores)
+    error = capsys.readouterr().err
+    assert "the worker's settings cannot be used" in error and "Traceback" not in error
+    assert on_disk(root) == before
 
 
 def test_r3_03_run_closes_the_ledger_it_could_not_freeze(tmp_path, capsys, monkeypatch):

@@ -81,6 +81,8 @@ def _execute(root: Path, store: CampaignStore, binding: dict[str, Any]) -> int:
                 cancelled=(root / CANCEL).exists,
                 poll_interval=binding.get("poll_interval", 0.5),
             )
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            return _fail(f"the worker's settings cannot be used: {exc}", EXIT_USAGE)
         except EngineError as exc:
             # Refused by the engine before it read or wrote anything.
             return _fail(f"{root}: the campaign cannot be run as it was started: {exc}", EXIT_USAGE)
