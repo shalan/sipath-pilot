@@ -19,6 +19,10 @@ Configuration (all members optional)::
     violations       [{"knob", "above" or "below", "check"}] checks that fail
     faults           [{"attempt", "kind", ...}] see ``FAULTS``
     environment      members that override the declared execution environment
+
+The settings are checked when the worker is made, before it creates its
+directory: see ``settings_problem``. Settings that cannot be used raise
+``SettingsError``, so nothing is ever started with them.
 """
 
 from __future__ import annotations
@@ -33,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 from pilot.canonical import canonical_bytes, digest_bytes
-from pilot.workers.base import JobSpec, JobStatus, LeaseConflict, WorkerError
+from pilot.workers.base import JobSpec, JobStatus, LeaseConflict, SettingsError, WorkerError
 
 FAULTS = (
     "fail",  # the job fails; "code" and "transient" describe how
@@ -60,6 +64,191 @@ FAULTS = (
 )
 
 
+SETTINGS = (
+    "duration_polls",
+    "cpu_seconds",
+    "wall_seconds",
+    "optimum",
+    "defaults",
+    "noise",
+    "violations",
+    "faults",
+    "environment",
+)
+
+WHERE = ("submit", "lookup", "poll", "cancel")
+"""The calls a ``wrong_identity`` fault can answer wrongly."""
+
+TIMES = ("cpu_seconds", "wall_seconds")
+"""The times a job reports, and so the ones an ``unmetered`` fault can leave out."""
+
+COMMON = ("attempt", "kind", "hang", "exit_code")
+"""What a fault of any kind may state. ``hang`` keeps the job from finishing by
+itself, and ``exit_code`` is the exit status the job reports once it ends."""
+
+FAULT_MEMBERS = {
+    # What a fault of each kind may state beside the common members. A member
+    # the worker only passes on (a failure code, an exit status, a measured
+    # value, the members of a patch) may hold anything: such a fault exists
+    # to report what no sound worker would.
+    "fail": ("code", "transient"),
+    "hang": (),
+    "check_fail": ("check",),
+    "no_promotion": (),
+    "submit_error": (),
+    "forget": (),
+    "corrupt": (),
+    "bad_report": (),
+    "bad_exit": ("transient",),
+    "unmetered": ("times",),
+    "cancel_error": ("times",),
+    "cancel_slow": ("polls",),
+    "cancel_ignored": (),
+    "wrong_identity": ("where",),
+    "patch_report": ("patch",),
+    "measure": ("metric", "value", "unit"),
+    "read_error": ("transient", "times"),
+}
+
+
+def _number(value: Any) -> bool:
+    """Whether ``value`` is a finite number. True and false are not numbers."""
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _whole(value: Any) -> bool:
+    """Whether ``value`` is a whole number, written as one. True and false are not."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _count_of(value: Any, least: int) -> bool:
+    """Whether ``value`` is a whole number of at least ``least``."""
+    return _whole(value) and value >= least
+
+
+def _shown(value: Any) -> str:
+    text = json.dumps(value, default=repr) if not isinstance(value, float) else repr(value)
+    return text if len(text) <= 40 else text[:37] + "..."
+
+
+def _fault_problem(fault: Any) -> str | None:
+    if not isinstance(fault, Mapping):
+        return "must be an object"
+    kind = fault.get("kind")
+    if not isinstance(kind, str) or kind not in FAULTS:
+        return f"unknown fault kind {_shown(kind)}"
+    if not isinstance(fault.get("attempt"), str) or not fault["attempt"]:
+        return '"attempt" must name the attempt the fault is for'
+    allowed = (*COMMON, *FAULT_MEMBERS[kind])
+    unknown = sorted(str(name) for name in fault if name not in allowed)
+    if unknown:
+        return f'a "{kind}" fault has no member {", ".join(unknown)}'
+    if "hang" in fault and not isinstance(fault["hang"], bool):
+        return '"hang" must be true or false'
+    if kind == "check_fail" and (not isinstance(fault.get("check"), str) or not fault["check"]):
+        return '"check" must name the check that fails'
+    if kind == "wrong_identity" and fault.get("where", "poll") not in WHERE:
+        return f'"where" must be one of {", ".join(WHERE)}'
+    if kind == "cancel_slow" and not _count_of(fault.get("polls", 2), least=0):
+        return '"polls" must be a whole number of at least 0'
+    if kind in ("cancel_error", "read_error") and not _count_of(fault.get("times", -1), least=-1):
+        return '"times" must be a whole number of at least 0, or -1 for always'
+    if kind == "unmetered":
+        times = fault.get("times", [])
+        if not isinstance(times, list) or any(name not in TIMES for name in times):
+            return f'"times" must be a list of {" and ".join(TIMES)}'
+    if kind == "patch_report" and not isinstance(fault.get("patch"), Mapping):
+        return '"patch" must be an object'
+    if kind == "measure":
+        missing = [name for name in ("metric", "value", "unit") if name not in fault]
+        if missing:
+            return f'a "measure" fault must state {", ".join(missing)}'
+        if not isinstance(fault["metric"], str):
+            return '"metric" must name a metric'
+    return None
+
+
+def _violation_problem(rule: Any) -> str | None:
+    if not isinstance(rule, Mapping):
+        return "must be an object"
+    unknown = sorted(str(name) for name in rule if name not in ("knob", "above", "below", "check"))
+    if unknown:
+        return f"has no member {', '.join(unknown)}"
+    for name in ("knob", "check"):
+        if not isinstance(rule.get(name), str) or not rule[name]:
+            return f'"{name}" must be a name'
+    if "above" not in rule and "below" not in rule:
+        return 'must state "above" or "below"'
+    for name in ("above", "below"):
+        if name in rule and not _number(rule[name]):
+            return f'"{name}" must be a finite number'
+    return None
+
+
+def settings_problem(config: Any, manifest: Mapping[str, Any] | None = None) -> str | None:
+    """Why the simulated worker cannot be made with these settings. None if it can.
+
+    Every member the worker reads is held to the type and range the worker
+    computes with, so that nothing it reads can raise once a campaign runs:
+    a count is a whole number, a time or a share a finite number that is not
+    negative, a table an object, a list a list. True and false are not
+    numbers. A member the worker does not know is refused as well: a
+    misspelt setting would otherwise change nothing and say nothing.
+
+    With a ``manifest`` the knob tables are also held to its platform:
+    ``optimum`` and ``defaults`` name knobs of it, and give a number for a
+    numeric one.
+    """
+    if config is None:
+        return None
+    if not isinstance(config, Mapping):
+        return "the settings must be an object"
+    unknown = sorted(str(name) for name in config if name not in SETTINGS)
+    if unknown:
+        return f"unknown settings: {', '.join(unknown)}"
+    if "duration_polls" in config:
+        polls = config["duration_polls"]
+        if not _count_of(polls, least=0):
+            return f'"duration_polls" must be a whole number of at least 0, not {_shown(polls)}'
+    for name in ("cpu_seconds", "wall_seconds", "noise"):
+        if name in config and not (_number(config[name]) and config[name] >= 0):
+            return f'"{name}" must be a finite number of at least 0, not {_shown(config[name])}'
+    for name in ("optimum", "defaults", "environment"):
+        if name in config:
+            table = config[name]
+            if not isinstance(table, Mapping):
+                return f'"{name}" must be an object, not {_shown(table)}'
+            if any(not isinstance(key, str) for key in table):
+                return f'"{name}" must be an object with names for keys'
+    knobs = (
+        {knob["name"]: knob["type"] for knob in manifest["platform"]["knobs"]}
+        if manifest is not None
+        else None
+    )
+    for name in ("optimum", "defaults"):
+        for knob, value in config.get(name, {}).items():
+            if knobs is not None and knob not in knobs:
+                return f'"{name}" names "{knob}", which is not a knob of the platform'
+            numeric = name == "optimum" if knobs is None else knobs[knob] in NUMERIC
+            if numeric and not _number(value):
+                return f'"{name}" must give a finite number for "{knob}", not {_shown(value)}'
+            if name == "optimum" and not numeric:
+                return f'"optimum" names "{knob}", which is not a numeric knob'
+    for name, problem_of in (("violations", _violation_problem), ("faults", _fault_problem)):
+        if name in config:
+            if not isinstance(config[name], list):
+                return f'"{name}" must be a list, not {_shown(config[name])}'
+            for index, entry in enumerate(config[name]):
+                problem = problem_of(entry)
+                if problem:
+                    return f'"{name}" entry {index}: {problem}'
+    return None
+
+
+NUMERIC = ("number", "integer")
+"""The knob types the simulated costs depend on."""
+
+
 class SimWorker:
     name = "sim"
 
@@ -69,13 +258,14 @@ class SimWorker:
         manifest: Mapping[str, Any],
         config: Mapping[str, Any] | None = None,
     ) -> None:
+        # Checked first: a worker that cannot be used creates nothing.
+        problem = settings_problem(config, manifest)
+        if problem:
+            raise SettingsError(problem)
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.manifest = manifest
         self.config = dict(config or {})
-        unknown = {fault.get("kind") for fault in self.config.get("faults", [])} - set(FAULTS)
-        if unknown:
-            raise ValueError(f"unknown fault kinds: {sorted(map(str, unknown))}")
         self.submissions: list[str] = []
 
     # -- the Worker interface ---------------------------------------------
@@ -285,7 +475,7 @@ class SimWorker:
         defaults = self.config.get("defaults", {})
         distance = 0.0
         for name, knob in sorted(knobs.items()):
-            if knob["type"] not in ("number", "integer"):
+            if knob["type"] not in NUMERIC:
                 continue
             value = config.get(name, defaults.get(name, knob["min"]))
             span = (knob["max"] - knob["min"]) or 1.0
