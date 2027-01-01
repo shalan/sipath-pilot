@@ -661,23 +661,41 @@ def _noise(noise: Mapping[str, Any], base: tuple[Any, ...], composite: bool) -> 
 
 
 def _same_number(stated: Any, derived: Any) -> bool:
-    """Whether a stated value is the derived one. Nothing equals only nothing.
+    """Whether a stated value is the derived one, for a value derived with logarithms.
 
-    The derivation takes logarithms, which two machines may round one step
-    apart, so the comparison is not exact. It is far tighter than any
-    difference that could move a tolerance.
+    Two machines may round a logarithm one step apart, so two such values are
+    the same when they agree to one part in a billion of their own size.
+    There is no allowance that does not shrink with the value: a small
+    positive bound is not zero, and zero is only zero. Nothing equals only
+    nothing.
     """
     if stated is None or derived is None:
         return stated is None and derived is None
-    return math.isclose(stated, derived, rel_tol=_RELATIVE_TOLERANCE, abs_tol=1e-12)
+    if stated == derived:
+        return True
+    if stated == 0 or derived == 0:
+        return False
+    return math.isclose(stated, derived, rel_tol=_RELATIVE_TOLERANCE, abs_tol=0.0)
+
+
+def _same_exactly(stated: Any, derived: Any) -> bool:
+    """Whether a stated value is the derived one, for a value that is copied or subtracted.
+
+    A cost taken from a run's measurements, a reporting resolution taken from
+    the manifest and the difference of two measured values come out the same
+    on every machine. Anything else is another number.
+    """
+    if isinstance(stated, bool) or isinstance(derived, bool):
+        return False
+    return stated == derived and (stated is None) == (derived is None)
 
 
 _RANGES = ("repeat_range", "seed_range", "resolution", "tolerance")
 
 
-def _same_noise(stated: Mapping[str, Any], derived: Mapping[str, Any]) -> bool:
+def _same_noise(stated: Mapping[str, Any], derived: Mapping[str, Any], same: Any) -> bool:
     return stated["calibrated"] == derived["calibrated"] and all(
-        _same_number(stated[member], derived[member]) for member in _RANGES
+        same(stated[member], derived[member]) for member in _RANGES
     )
 
 
@@ -688,7 +706,8 @@ def _same_metrics(stated: Any, derived: Any) -> bool:
         names = {key: value for key, value in ours.items() if key not in (*_RANGES, "calibrated")}
         if names != {k: v for k, v in theirs.items() if k not in (*_RANGES, "calibrated")}:
             return False
-        if not _same_noise(ours, theirs):
+        # A metric's ranges are differences of measured values.
+        if not _same_noise(ours, theirs, _same_exactly):
             return False
     return True
 
@@ -701,7 +720,7 @@ def _same_costs(stated: Any, derived: Any) -> bool:
             k: v for k, v in theirs.items() if k != "value"
         }:
             return False
-        if not _same_number(ours["value"], theirs["value"]):
+        if not _same_exactly(ours["value"], theirs["value"]):
             return False
     return True
 
@@ -851,7 +870,7 @@ def check_calibration(report: Mapping[str, Any]) -> list[Issue]:
                     "are not the ranges of the listed measurements",
                 )
             )
-        if not _same_noise(stated, derived["log_gain"]):
+        if not _same_noise(stated, derived["log_gain"], _same_number):
             out.append(
                 _issue(
                     "noise_mismatch",

@@ -35,6 +35,7 @@ from pilot.canonical import digest
 from pilot.contracts import noise
 from pilot.contracts.manifest import execution_mismatch
 from pilot.contracts.registry import contract_identity
+from pilot.controller.clock import interval_problem
 from pilot.controller.grade import failed_checks
 from pilot.workers.base import (
     JobSpec,
@@ -52,7 +53,15 @@ FINAL = ("succeeded", "failed", "cancelled")
 RETRIES = 2  # new runs made for one lost run in one call, after the first
 LEASES = 64  # leases one scheduled run may ever use
 STOP_SECONDS = 120.0  # how long a job that passed its limit may take to stop
+LATE_SECONDS = 1.0
+"""How far past the step limit the wait that was cut to end there may wake and
+still send the poll that belongs to the limit. A process is never woken at the
+exact moment it asked for. Beyond this, the controller was late, not the
+answer, and the run is overdue without being asked."""
 UNSET: Any = object()
+BASELINE: Mapping[str, Any] = {}
+"""The knob settings a campaign's baseline runs with: none. A noise floor is the
+floor of that run, so a report measured with any other settings binds to nothing."""
 
 
 class CalibrationError(Exception):
@@ -134,6 +143,12 @@ def fixture_of(
         "config": dict(config),
         "setup": setup,
     }
+
+
+def _overran(status: Any, limit: float) -> bool:
+    """Whether a job says of itself that it has run longer than the step limit."""
+    used = status.costs.get("wall_seconds")
+    return isinstance(used, int | float) and not isinstance(used, bool) and used > limit
 
 
 def setup_of(worker: Any) -> Any:
@@ -305,10 +320,21 @@ def binding_problems(
     plan = report["plan"]
     if [plan["repeated_seed"], *plan["other_seeds"]] != seeds:
         problems.append("the report was measured over other seeds than the manifest's")
-    if fixture["task"] != digest(unbound_task(task)):
+    # Everything the fixture says is held to the manifest, also what another
+    # member already implies. A report that contradicts itself about what it
+    # measured stands behind nothing, whichever of its statements is the true one.
+    expected = fixture_of(manifest, fixture["worker"], BASELINE, fixture["setup"])
+    if fixture["task"] != expected["task"]:
         problems.append("the report was measured for another task")
-    if fixture["platform"]["digest"] != digest(manifest["platform"]):
+    if fixture["source"] != expected["source"]:
+        problems.append("the report names another design source than the task's")
+    if fixture["platform"] != expected["platform"]:
         problems.append("the report was measured on another platform profile")
+    if fixture["config"] != expected["config"]:
+        problems.append(
+            "the report was measured on another baseline than the campaign's: "
+            "the campaign's baseline runs with no knob set"
+        )
     if fixture["scorer"] != dict(measurement["scorer"]):
         problems.append("the report was measured for another scorer or scorer revision")
     objective = measurement.get("objective")
@@ -372,13 +398,23 @@ def measure(
     ``quarantined`` and is not usable. A job that reports success with an
     exit status that is not one is recorded as failed.
 
-    No job is waited for beyond the manifest's step limit. One that passes
-    it is stopped and recorded as it ended, with ``infrastructure.step_timeout``,
-    and the schedule goes on; the profile is then not calibrated. Calling
-    again makes that run anew. A job that does not stop within
-    ``STOP_SECONDS`` ends the call: nothing is started while it may still run.
-    So one call takes at most the number of runs times the step limit, plus
-    the retries below.
+    No job is waited for beyond the manifest's step limit. Every wait is cut
+    to end at the limit, so a poll is sent when it is reached whatever the
+    poll interval; an answer to that poll that the run ended is in time, and
+    nothing after it is. The clock is read again after every wait: a caller
+    that wakes more than ``LATE_SECONDS`` past the limit sends no poll at all.
+    A run that passes the limit is stopped and recorded
+    with ``infrastructure.step_timeout`` and no report, however it then ends,
+    and the schedule goes on; the profile is then not calibrated. So is a
+    run that reports a wall time above the limit, whichever call returned
+    it: it is overdue by its own account. Calling again makes such a run
+    anew, and an overdue run is never a sample in any later call. A job that
+    does not stop within ``STOP_SECONDS`` ends the call: nothing is started
+    while it may still run. A run found already running is timed from the
+    moment it was found, as the engine times an adopted job.
+
+    One call therefore takes at most the number of runs, times one more
+    than ``RETRIES``, times the step limit plus ``STOP_SECONDS``.
 
     A run lost to a transient fault of the infrastructure is made again under
     a lease of its own, up to ``RETRIES`` times in one call. Calling again
@@ -388,8 +424,9 @@ def measure(
     problems = prerequisites(manifest)
     if problems:
         raise CalibrationError("; ".join(problems))
-    if not poll_seconds > 0:
-        raise CalibrationError("the poll interval must be a positive number of seconds")
+    unusable = interval_problem(poll_seconds)
+    if unusable is not None:
+        raise CalibrationError(f"the poll interval {unusable}")
     config = dict(config or {})
     identity = digest(manifest)
     limit = float(manifest["measurement"]["timeouts"]["step_seconds"])
@@ -432,32 +469,49 @@ def measure(
             lease = ""
             for again in range(LEASES):
                 lease = f"cal-{tag}-t{threads}-s{seed}-r{repeat}" + (f"-a{again}" if again else "")
-                job, timed_out = None, False
+                job, timed_out, fresh = None, False, False
                 try:
                     held = worker.lookup(lease)
                     if held is None:
                         if made > RETRIES:
                             break  # enough new runs for one call; the last lost one stands
                         made += 1
+                        fresh = True
                         held = worker.submit(lease, spec)
                     problem = identity_problem(held, lease, wanted, None)
                     if problem is None:
                         job = held.job
-                    began, asked = clock(), None
+                    # The step limit is a moment on this clock. No wait is asked
+                    # to run past it, and the clock is read again after every
+                    # wait, because a wait may end late. A poll is sent only
+                    # while the limit has not passed; the one sent on reaching
+                    # it is the last whose answer can end the run in time. After
+                    # it, or on waking past the limit, the run is stopped, and a
+                    # run stopped for its time is overdue whatever is heard later.
+                    deadline, asked, last = clock() + limit, None, False
                     while problem is None and held.state not in FINAL:
-                        used = held.costs.get("wall_seconds", 0.0)
-                        waited = max(clock() - began, used if isinstance(used, int | float) else 0)
-                        if asked is None and waited > limit:
-                            timed_out, asked = True, clock()
+                        now = clock()
+                        if asked is None and (
+                            last or _overran(held, limit) or now > deadline + LATE_SECONDS
+                        ):
+                            timed_out, asked = True, now
                             progress(f"{label}: passed the step limit of {limit:g} s; stopping it")
                             held = worker.cancel(job)
-                        elif asked is not None and clock() - asked > STOP_SECONDS:
+                        elif asked is not None and now - asked >= STOP_SECONDS:
                             raise CalibrationError(
                                 f"{lease}: the job passed its time limit and has not stopped; "
                                 "nothing more is started while it may still run"
                             )
+                        elif asked is not None:
+                            sleep(min(poll_seconds, asked + STOP_SECONDS - now))
+                            held = worker.poll(job)
                         else:
-                            sleep(poll_seconds)
+                            if now < deadline:
+                                sleep(min(poll_seconds, deadline - now))
+                                now = clock()
+                                if now > deadline + LATE_SECONDS:
+                                    continue  # woke too late to ask: stopped above
+                            last = now >= deadline
                             held = worker.poll(job)
                         problem = identity_problem(held, lease, wanted, job)
                 except LeaseConflict:
@@ -467,6 +521,16 @@ def measure(
                 status = held
                 if problem is not None or timed_out:
                     break
+                if _overran(status, limit):
+                    # It ended, and by its own account after the limit. It was
+                    # not stopped in this call, so it is one of two things: a
+                    # run an earlier call stopped too late, which is made anew
+                    # like any stopped run, or one made just now, which stands.
+                    timed_out = True
+                    if fresh:
+                        break
+                    progress(f"{label}: ran past the step limit earlier; making it again")
+                    continue
                 if status.state == "failed" and status.transient:
                     progress(f"{label}: lost ({status.code})")
                     continue
@@ -486,8 +550,11 @@ def measure(
                 state, code, report = status.state, status.code, status.report
                 if state == "succeeded" and exit_kind(status.exit_code) not in ("absent", "clean"):
                     state, code, report = "failed", "infrastructure.tool_error", None
-                if timed_out and state != "succeeded":
-                    code = "infrastructure.step_timeout"
+                if timed_out:
+                    # Overdue, however it ended. A run that finished after its
+                    # limit is not a sample: nothing of it is kept.
+                    code, report = "infrastructure.step_timeout", None
+                    state = "failed" if state == "succeeded" else state
                 told = details(status.job) if callable(details) else {"seed": seed}
                 wall = status.costs.get("wall_seconds")
                 run.update(
