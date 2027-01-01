@@ -8,17 +8,22 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 from collections import Counter
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from pilot.canonical import FormatError, strict_loads
+from pilot.canonical import FormatError, digest, strict_loads
 from pilot.conformance import run_conformance
 from pilot.contracts import check_record
-from pilot.controller.engine import Engine, EngineError, PreflightFailed, freeze
+from pilot.controller.engine import Engine, EngineError, PreflightFailed, freeze, unmetered_limit
 from pilot.controller.state import LedgerError, State, replay
 from pilot.controller.store import CampaignStore, StoreError
+from pilot.evaluation import calibrate
+from pilot.workers.base import Worker, WorkerError
 from pilot.workers.sim import SimWorker
+from pilot.workers.sipath import SettingsError, SiPathWorker
 
 EXIT_OK = 0
 EXIT_INVALID = 1
@@ -28,6 +33,7 @@ EXIT_STOPPED = 4
 
 BINDING = "run.json"
 CANCEL = "cancel.request"
+CALIBRATION = "calibration.json"
 
 
 def _fail(message: str, status: int) -> int:
@@ -55,14 +61,25 @@ def _policy_argv(words: list[str]) -> list[str]:
     return out
 
 
-def _worker(root: Path, store: CampaignStore, binding: dict[str, Any]) -> SimWorker:
-    return SimWorker(root / "worker", store.manifest, binding["worker"]["config"])
+WORKERS = {"sim": SimWorker, "sipath": SiPathWorker}
+
+
+def _worker(root: Path, store: CampaignStore, binding: dict[str, Any]) -> Worker:
+    kind = binding["worker"].get("kind", "sim")
+    if kind not in WORKERS:
+        raise SettingsError(f"unknown worker '{kind}'")
+    return WORKERS[kind](root / "worker", store.manifest, binding["worker"]["config"])
 
 
 def _execute(root: Path, store: CampaignStore, binding: dict[str, Any]) -> int:
+    try:
+        worker = _worker(root, store, binding)
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        store.close()
+        return _fail(f"the worker's settings cannot be used: {exc}", EXIT_USAGE)
     engine = Engine(
         store,
-        _worker(root, store, binding),
+        worker,
         binding["policy"],
         cancelled=(root / CANCEL).exists,
         poll_interval=binding.get("poll_interval", 0.5),
@@ -105,20 +122,58 @@ def _run(args: argparse.Namespace) -> int:
             config = strict_loads(Path(args.worker_config).read_bytes())
         except (OSError, FormatError) as exc:
             return _fail(f"{args.worker_config}: {exc}", EXIT_USAGE)
+    refusal = _worker_fault(args.worker, manifest, config)
+    if refusal:
+        return _fail(*refusal)
     root = Path(args.dir)
     seed = args.seed if args.seed is not None else manifest["measurement"]["seeds"][0]
+    report = None
+    if args.calibration:
+        report, fault = _calibration(Path(args.calibration), manifest, args.worker)
+        if fault:
+            return _fail(f"{args.calibration}: {fault}", EXIT_PREFLIGHT)
+    elif args.worker != "sim" and manifest["task"]["tolerance_report"] is not None:
+        # A tolerance nobody can check is a claim. With a real tool it must be shown.
+        return _fail(
+            "the task cites a tolerance report; give it with --calibration", EXIT_PREFLIGHT
+        )
     binding = {
         "policy": policy,
-        "worker": {"kind": "sim", "config": config},
+        "worker": {"kind": args.worker, "config": config},
         "poll_interval": args.poll_interval,
     }
+    store = None
     try:
         store = CampaignStore.create(root, manifest)
         (root / BINDING).write_text(json.dumps(binding, indent=2) + "\n", encoding="utf-8")
+        if report is not None:
+            text = json.dumps(report, indent=2) + "\n"
+            (root / CALIBRATION).write_text(text, encoding="utf-8")
         freeze(store, seed)
-    except (StoreError, EngineError, ValueError) as exc:
+    except (StoreError, EngineError, ValueError, OSError) as exc:
+        if store is not None:
+            store.close()
         return _fail(f"cannot start the campaign: {exc}", EXIT_USAGE)
     return _execute(root, store, binding)
+
+
+def _worker_fault(kind: str, manifest: dict[str, Any], config: Any) -> tuple[str, int] | None:
+    """Why a campaign cannot run on this worker with these settings, before it is created.
+
+    Everything that can be refused without running anything is refused here,
+    so that a refusal never leaves a frozen campaign directory behind.
+    """
+    if not isinstance(config, dict):
+        return "the worker's settings are not an object", EXIT_USAGE
+    try:
+        with tempfile.TemporaryDirectory() as scratch:
+            WORKERS[kind](Path(scratch) / "worker", manifest, config)
+    except (ValueError, TypeError) as exc:
+        return f"the worker's settings cannot be used: {exc}", EXIT_USAGE
+    unmetered = unmetered_limit(WORKERS[kind], manifest)
+    if unmetered:
+        return unmetered, EXIT_PREFLIGHT
+    return None
 
 
 def _open(directory: str) -> tuple[Path, CampaignStore, dict[str, Any]]:
@@ -139,7 +194,92 @@ def _resume(args: argparse.Namespace) -> int:
     if "policy" not in binding:
         store.close()
         return _fail(f"{args.dir}: no {BINDING}; the campaign was not started here", EXIT_USAGE)
+    if (root / CALIBRATION).exists():
+        kind = binding.get("worker", {}).get("kind", "sim")
+        _, fault = _calibration(root / CALIBRATION, store.manifest, kind)
+        if fault:
+            store.close()
+            return _fail(f"{root / CALIBRATION}: {fault}", EXIT_PREFLIGHT)
     return _execute(root, store, binding)
+
+
+def _calibration(
+    path: Path, manifest: dict[str, Any], worker: str
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Read a calibration report and say why it does not stand behind the manifest."""
+    try:
+        report = strict_loads(path.read_bytes())
+    except (OSError, FormatError) as exc:
+        return None, f"cannot be read: {exc}"
+    issues = check_record(report, calibrate.SCHEMA)
+    if issues:
+        return None, f"is not a valid report: {issues[0].code} at {issues[0].pointer or '/'}"
+    problems = calibrate.binding_problems(manifest, report, worker)
+    return report, "; ".join(problems) or None
+
+
+def _calibrate(args: argparse.Namespace) -> int:
+    try:
+        manifest = strict_loads(Path(args.manifest).read_bytes())
+        config = strict_loads(Path(args.worker_config).read_bytes()) if args.worker_config else {}
+    except (OSError, FormatError) as exc:
+        return _fail(f"cannot read: {exc}", EXIT_USAGE)
+    issues = check_record(manifest, "pilot.campaign/v1")
+    if issues:
+        for issue in issues:
+            print(f"{issue.code} at {issue.pointer or '/'}: {issue.message}", file=sys.stderr)
+        return EXIT_INVALID
+    if manifest["task"]["tolerance_report"] is not None:
+        return _fail("calibrate a manifest whose task has no tolerance report yet", EXIT_USAGE)
+    if not isinstance(config, dict):
+        return _fail("the worker's settings are not an object", EXIT_USAGE)
+    declared = manifest["execution"]["threads_per_trial"]
+    threads = [declared, *(count for count in args.alternative if count != declared)]
+    root = Path(args.dir)
+
+    def worker(count: int) -> Worker:
+        settings = {**config, "threads": count} if args.worker == "sipath" else config
+        return WORKERS[args.worker](root / f"threads-{count}", manifest, settings)
+
+    try:
+        plan = calibrate.plan_of(manifest, threads, args.repeats)
+        root.mkdir(parents=True, exist_ok=True)
+        profiles = calibrate.measure(
+            manifest,
+            plan,
+            worker,
+            poll_seconds=args.poll_interval,
+            progress=lambda line: print(line, flush=True),
+            setup={"worker": args.worker, "config": config},
+        )
+    except (calibrate.CalibrationError, WorkerError, ValueError, TypeError, OSError) as exc:
+        return _fail(f"stopped: {exc}\nrun the same command again to continue", EXIT_STOPPED)
+    except KeyboardInterrupt:
+        return _fail("interrupted; run the same command again to continue", 130)
+    created = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    report = calibrate.summarize(manifest, plan, profiles, args.worker, {}, created)
+    issues = check_record(report, calibrate.SCHEMA)
+    if issues:
+        return _fail(f"the report is not valid: {issues[0].code} at {issues[0].pointer}", 1)
+    out = Path(args.out) if args.out else root / CALIBRATION
+    out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(f"report       {out}")
+    print(f"digest       {digest(report)}")
+    for profile in report["profiles"]:
+        noise = profile["log_gain"]
+        usable = sum(1 for run in profile["runs"] if run["usable"])
+        print(
+            f"threads={profile['threads']:<3} usable runs {usable}/{len(profile['runs'])}  "
+            f"repeat range {_show(noise['repeat_range'])}  "
+            f"seed range {_show(noise['seed_range'])}  "
+            f"resolution {_show(noise['resolution'])}  "
+            f"gating tolerance {_show(noise['tolerance'])}"
+        )
+    return EXIT_OK if all(p["log_gain"]["calibrated"] for p in report["profiles"]) else 1
+
+
+def _show(value: float | None) -> str:
+    return "uncalibrated" if value is None else f"{value:.6g}"
 
 
 def _cancel(args: argparse.Namespace) -> int:
@@ -254,22 +394,57 @@ def _conformance(args: argparse.Namespace) -> int:
 def add_commands(commands: Any) -> None:
     run = commands.add_parser(
         "run",
-        help="start a campaign against the simulated worker and run it to its nomination",
-        usage="pilot run [-h] --dir DIR [--seed SEED] [--worker-config FILE] "
-        "[--poll-interval SECONDS] MANIFEST -- POLICY ...",
+        help="start a campaign and run it to its nomination",
+        usage="pilot run [-h] --dir DIR [--seed SEED] [--worker {sim,sipath}] "
+        "[--worker-config FILE] [--poll-interval SECONDS] MANIFEST -- POLICY ...",
         description="Freeze MANIFEST into a new campaign directory and run it. The policy "
-        "command follows '--'. The only worker in this build is a simulation that runs no "
-        "tool. Exit status: 0 nominated, 1 invalid manifest, 2 usage, 3 refused at "
-        "preflight, 4 stopped and resumable.",
+        "command follows '--'. The default worker is a simulation that runs no tool; "
+        "'sipath' runs SiPath through its MCP server and needs --worker-config. Exit "
+        "status: 0 nominated, 1 invalid manifest, 2 usage, 3 refused at preflight, "
+        "4 stopped and resumable.",
     )
     run.add_argument("manifest", metavar="MANIFEST")
     run.add_argument("--dir", required=True, help="campaign directory to create")
     run.add_argument("--seed", type=int, help="one of the manifest's seeds (default: the first)")
-    run.add_argument("--worker-config", metavar="FILE", help="JSON settings of the simulation")
+    run.add_argument(
+        "--worker", choices=sorted(WORKERS), default="sim", help="what runs the jobs (default: sim)"
+    )
+    run.add_argument("--worker-config", metavar="FILE", help="JSON settings of the worker")
+    run.add_argument(
+        "--calibration",
+        metavar="FILE",
+        help="the calibration report the task cites; checked against the manifest",
+    )
     run.add_argument(
         "--poll-interval", type=float, default=0.5, metavar="SECONDS", help="between job polls"
     )
     run.set_defaults(run=_run, takes_policy=True)
+
+    noise = commands.add_parser(
+        "calibrate",
+        help="measure a fixture's noise floor and write the calibration report",
+        description="Run the manifest's baseline repeatedly, in the manifest's thread profile "
+        "and in each alternative: --repeats times at the first seed and once at every other "
+        "seed, each run fresh. Write the report a task then cites by digest. Interrupted, "
+        "the same command continues. Exit status: 0 every profile calibrated, 1 not "
+        "calibrated or invalid manifest, 2 usage, 4 stopped.",
+    )
+    noise.add_argument("manifest", metavar="MANIFEST")
+    noise.add_argument("--dir", required=True, help="directory for the runs and the report")
+    noise.add_argument("--worker", choices=sorted(WORKERS), default="sim")
+    noise.add_argument("--worker-config", metavar="FILE", help="JSON settings of the worker")
+    noise.add_argument(
+        "--alternative",
+        type=int,
+        nargs="*",
+        default=[],
+        metavar="THREADS",
+        help="other thread counts to measure beside the manifest's own",
+    )
+    noise.add_argument("--repeats", type=int, default=5, help="runs at the repeated seed")
+    noise.add_argument("--out", metavar="FILE", help="where to write the report")
+    noise.add_argument("--poll-interval", type=float, default=1.0, metavar="SECONDS")
+    noise.set_defaults(run=_calibrate)
 
     resume = commands.add_parser(
         "resume",
