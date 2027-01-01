@@ -19,11 +19,13 @@ from support.sipath import Fake, declared, manifest
 CREATED = "2027-01-04T08:00:00Z"
 
 
-def report_of(index: int, period: float, area: float = 1500.0, passed: bool = True) -> dict:
+def report_of(
+    index: int, period: float, area: float = 1500.0, passed: bool = True, threads: int = 4
+) -> dict:
     checks = ("flow", "equivalence", "drc", "lvs", "antenna", "setup", "hold")
     return {
         "schema": "pilot.job-report/v1",
-        "run": f"run-{index}",
+        "run": f"run-t{threads}-{index}",
         "graph": "signoff.0",
         "promoted": True,
         "checks": [{"name": c, "status": "pass" if passed else "fail"} for c in checks],
@@ -45,14 +47,15 @@ def raw(record, threads: int, periods: list[float], **changes) -> dict:
         run = {
             "index": index,
             "seed": seed,
+            "applied_seed": seed,
             "repeat": repeat,
-            "job": f"job-{index}",
+            "job": f"job-t{threads}-{index}",
             "state": "succeeded",
             "code": None,
-            "run": f"run-{index}",
+            "run": f"run-t{threads}-{index}",
             "threads": threads,
             "wall_seconds": 1.0,
-            "report": report_of(index, periods[index]),
+            "report": report_of(index, periods[index], threads=threads),
         }
         run.update(changes.get(f"run{index}", {}))
         runs.append(run)
@@ -100,7 +103,7 @@ def test_every_run_is_measured_against_one_fixed_reference(record):
     report = summarize(record, raw(record, 4, PERIODS))
     (profile,) = report["profiles"]
     assert profile["reference"]["index"] == 0
-    assert profile["reference"]["run"] == "run-0"
+    assert profile["reference"]["run"] == "run-t4-0"
     assert [c["value"] for c in profile["reference"]["costs"]] == [6.0, 1500.0]
     gains = [run["log_gain"] for run in profile["runs"]]
     # Two costs: the gain is the mean of the two log ratios, and the area never moves.

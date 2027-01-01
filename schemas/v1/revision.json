@@ -30,7 +30,7 @@
     },
     {
       "revision": 6,
-      "digest": "sha256:9d0096b8d2fa3c1209fbdcfbf75057af3c6e1645d833934816f0561ae497a66e",
+      "digest": "sha256:d26210ac602f8d8beb94f39b34bd84f3dee9b18649258917293ad5ebec1c81bd",
       "summary": "SiPath worker (PR A3). New: pilot.job-report/v1, the report a worker hands back for a job, which both workers now state and the engine holds them to. New: pilot.calibration/v1, the measured noise floor a task cites by digest. No existing contract changed."
     }
   ]

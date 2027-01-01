@@ -12,10 +12,10 @@
     "created": { "$ref": "urn:sipath-pilot:v1:common#/$defs/timestamp" },
     "contracts": { "$ref": "urn:sipath-pilot:v1:common#/$defs/contracts" },
     "fixture": {
-      "description": "What was measured. Digests of the task and platform records the runs were made under, with their tolerance members cleared: the report cannot cite a manifest that cites the report.",
+      "description": "What was measured. Digests of the task and platform records the runs were made under, with their tolerance members cleared: the report cannot cite a manifest that cites the report. With them, the scorer whose definition of the composite the tolerance belongs to, and what the worker said its results depend on beyond the manifest.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["source", "platform", "task", "worker", "config"],
+      "required": ["source", "platform", "task", "scorer", "worker", "config", "setup"],
       "properties": {
         "source": {
           "type": "object",
@@ -41,7 +41,32 @@
           "description": "Digest of the task record with its tolerance report set to null.",
           "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
         },
+        "scorer": {
+          "description": "The scorer of the manifest that was measured. A tolerance measured under one definition of the composite does not stand behind another.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "revision"],
+          "properties": {
+            "name": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+            "revision": { "$ref": "urn:sipath-pilot:v1:common#/$defs/text" }
+          }
+        },
         "worker": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+        "setup": {
+          "description": "What the worker said its results depend on beyond the manifest: the settings that change a result, and an identity of the inputs its tool resolved. It names no path and no environment value. Null for a worker that states none. A campaign's worker must state the same.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["settings", "inputs"],
+              "properties": {
+                "settings": { "type": "object", "propertyNames": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" } },
+                "inputs": { "type": "object", "propertyNames": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" } }
+              }
+            }
+          ]
+        },
         "config": {
           "description": "The knob settings of the baseline that was run. Empty means the defaults.",
           "type": "object",
@@ -93,7 +118,7 @@
             "$ref": "urn:sipath-pilot:v1:execution"
           },
           "reference": {
-            "description": "The first scheduled run of the repeated seed. Null if that run produced no usable costs, which leaves the composite uncalibrated.",
+            "description": "The first scheduled run of the repeated seed, by the run it names and the costs its measurements give. Null if that run produced no usable costs, which leaves the composite uncalibrated.",
             "oneOf": [
               { "type": "null" },
               {
@@ -114,16 +139,26 @@
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["index", "seed", "repeat", "job", "state", "usable", "run", "threads", "wall_seconds", "report", "measurements", "log_gain"],
+              "required": ["index", "seed", "applied_seed", "repeat", "job", "state", "usable", "run", "threads", "wall_seconds", "report", "measurements", "log_gain"],
               "properties": {
                 "index": { "$ref": "urn:sipath-pilot:v1:common#/$defs/count" },
                 "seed": { "type": "integer" },
+                "applied_seed": {
+                  "description": "The seed the run itself recorded. Null if it recorded none. A run is usable only at the seed it was scheduled for.",
+                  "oneOf": [{ "type": "null" }, { "type": "integer" }]
+                },
                 "repeat": { "$ref": "urn:sipath-pilot:v1:common#/$defs/count" },
-                "job": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
-                "state": { "enum": ["succeeded", "failed", "cancelled"] },
+                "job": {
+                  "description": "The job the run was asked of. No two runs of a report share one.",
+                  "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+                },
+                "state": {
+                  "description": "How the job ended. quarantined: the worker's answer named another lease, specification or job, or was no status at all, and was not taken as news of this run; code then says which.",
+                  "enum": ["succeeded", "failed", "cancelled", "quarantined"]
+                },
                 "code": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
                 "usable": {
-                  "description": "Whether the run succeeded and every required check of the task passed.",
+                  "description": "Whether the run succeeded, every required check of the task passed, and it ran at its scheduled seed. Only a usable run lists measurements.",
                   "type": "boolean"
                 },
                 "run": { "oneOf": [{ "type": "null" }, { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" }] },
@@ -168,7 +203,7 @@
                   "oneOf": [{ "type": "null" }, { "type": "number", "exclusiveMinimum": 0 }]
                 },
                 "tolerance": {
-                  "description": "The larger of the two ranges and the resolution. Null if not calibrated.",
+                  "description": "The larger of the two ranges and the resolution, or of the two ranges where the manifest states no resolution. Null if not calibrated.",
                   "oneOf": [{ "type": "null" }, { "type": "number", "minimum": 0 }]
                 }
               }
@@ -243,10 +278,13 @@
         "repeat_range": { "oneOf": [{ "type": "null" }, { "type": "number", "minimum": 0 }] },
         "seed_range": { "oneOf": [{ "type": "null" }, { "type": "number", "minimum": 0 }] },
         "resolution": {
-          "description": "The log gain one resolution step of every cost amounts to at the reference.",
+          "description": "The log gain one resolution step of every cost amounts to at the reference. Null if a cost has no resolution or one step reaches its reference value; the composite is then not calibrated.",
           "oneOf": [{ "type": "null" }, { "type": "number", "minimum": 0 }]
         },
-        "tolerance": { "oneOf": [{ "type": "null" }, { "type": "number", "minimum": 0 }] }
+        "tolerance": {
+          "description": "The largest of the two ranges and the resolution. Null unless all three exist.",
+          "oneOf": [{ "type": "null" }, { "type": "number", "minimum": 0 }]
+        }
       }
     }
   }

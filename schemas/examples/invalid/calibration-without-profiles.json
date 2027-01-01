@@ -4,7 +4,7 @@
   "created": "2027-01-04T08:00:00Z",
   "contracts": {
     "revision": 6,
-    "digest": "sha256:9d0096b8d2fa3c1209fbdcfbf75057af3c6e1645d833934816f0561ae497a66e"
+    "digest": "sha256:d26210ac602f8d8beb94f39b34bd84f3dee9b18649258917293ad5ebec1c81bd"
   },
   "fixture": {
     "source": {
@@ -18,8 +18,13 @@
       "digest": "sha256:c09741c04876441935075060f21495e185307e957bbafe23e0dd00232e9c3a1d"
     },
     "task": "sha256:99a3f03950c5623cc8bf8eb4d7f6e64a675d473f20cdaee308fc4d2aaf3969b7",
+    "scorer": {
+      "name": "pilot-scorer",
+      "revision": "example"
+    },
     "worker": "sim",
-    "config": {}
+    "config": {},
+    "setup": null
   },
   "objective": [
     {

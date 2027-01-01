@@ -678,10 +678,12 @@ RESULT_MODEL_BACKED["sampling"] = {"constrained": None, "settings": {"temperatur
 # A job report, and the calibration report built from eighteen of them.
 
 
-def _job_report(index: int, period: float, area: float, passed: bool = True) -> Record:
+def _job_report(
+    index: int, period: float, area: float, passed: bool = True, run: str | None = None
+) -> Record:
     return {
         "schema": "pilot.job-report/v1",
-        "run": f"run-{index}",
+        "run": run or f"run-{index}",
         "graph": "signoff.0",
         "promoted": True,
         "checks": [
@@ -719,14 +721,20 @@ def _calibration_runs(threads: int) -> list[Record]:
         {
             "index": index,
             "seed": seed,
+            "applied_seed": seed,
             "repeat": repeat,
             "job": f"job-cal-t{threads}-s{seed}-r{repeat}",
             "state": "succeeded",
             "code": None,
-            "run": f"run-{index}",
+            "run": f"run-t{threads}-{index}",
             "threads": threads,
             "wall_seconds": 49.0 + index,
-            "report": _job_report(index, round(6.146 + offsets[index], 3), 1690.37 + index % 2),
+            "report": _job_report(
+                index,
+                round(6.146 + offsets[index], 3),
+                1690.37 + index % 2,
+                run=f"run-t{threads}-{index}",
+            ),
         }
         for index, (seed, repeat) in enumerate(order)
     ]
@@ -992,6 +1000,70 @@ INVALID: dict[str, Case] = {
         "semantic",
         "semantic.calibrated_without_runs",
         "/profiles/1/log_gain/calibrated",
+    ),
+    # A report is held to the runs it lists: its conclusions are derived again.
+    "calibration-seed-range-not-the-samples": (
+        "calibration",
+        both(
+            _at("profiles/0/log_gain/seed_range", 0.0),
+            _at(
+                "profiles/0/log_gain/tolerance",
+                CALIBRATION["profiles"][0]["log_gain"]["resolution"],
+            ),
+            _at("gating/0/log_gain", CALIBRATION["profiles"][0]["log_gain"]["resolution"]),
+        ),
+        "semantic",
+        "semantic.noise_mismatch",
+        "/profiles/0/log_gain",
+    ),
+    "calibration-run-without-its-measurements": (
+        "calibration",
+        _at("profiles/0/runs/5/measurements", []),
+        "semantic",
+        "semantic.gain_mismatch",
+        "/profiles/0/runs/5/log_gain",
+    ),
+    "calibration-gain-withheld": (
+        "calibration",
+        _at("profiles/0/runs/5/log_gain", None),
+        "semantic",
+        "semantic.gain_mismatch",
+        "/profiles/0/runs/5/log_gain",
+    ),
+    "calibration-reference-names-another-run": (
+        "calibration",
+        _at("profiles/0/reference/run", "another-run"),
+        "semantic",
+        "semantic.reference_mismatch",
+        "/profiles/0/reference/run",
+    ),
+    "calibration-one-job-counted-twice": (
+        "calibration",
+        _at("profiles/1/runs/0/job", CALIBRATION["profiles"][0]["runs"][0]["job"]),
+        "semantic",
+        "semantic.duplicate_run",
+        "/profiles/1/runs/0/job",
+    ),
+    "calibration-run-at-another-seed": (
+        "calibration",
+        _at("profiles/0/runs/6/applied_seed", 1),
+        "semantic",
+        "semantic.seed_not_applied",
+        "/profiles/0/runs/6/applied_seed",
+    ),
+    "calibration-between-profiles-not-the-references": (
+        "calibration",
+        _at("between_profiles/0/log_gain", 0.5),
+        "semantic",
+        "semantic.between_mismatch",
+        "/between_profiles/0/log_gain",
+    ),
+    "calibration-without-scorer": (
+        "calibration",
+        _at("fixture/scorer", None),
+        "schema",
+        "type",
+        "/fixture/scorer",
     ),
     "calibration-reference-not-the-first-run": (
         "calibration",

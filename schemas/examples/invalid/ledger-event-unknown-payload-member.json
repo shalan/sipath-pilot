@@ -11,10 +11,10 @@
     "seed": 1,
     "contracts": {
       "revision": 6,
-      "digest": "sha256:9d0096b8d2fa3c1209fbdcfbf75057af3c6e1645d833934816f0561ae497a66e"
+      "digest": "sha256:d26210ac602f8d8beb94f39b34bd84f3dee9b18649258917293ad5ebec1c81bd"
     },
     "note": "free text"
   },
-  "digest": "sha256:c74ae3e0005a990ada4dbede53da513632ffa30f137589938afafdd6898e71a5",
-  "inventory": "sha256:482fe942623d64a3352317bfbc38e89fb19a4b48963d24aa792a8727d5efe39a"
+  "digest": "sha256:ed7f6e4e9f7adb5f0c29b655d885378ad9eb54ab74e35e0a05d31963e7247016",
+  "inventory": "sha256:db23e0f0615fcea9b975c4f1357b9be7624e2b6598d17800396af639d60a1b85"
 }

@@ -1,0 +1,886 @@
+{
+  "schema": "pilot.calibration/v1",
+  "id": "demo-01-noise",
+  "created": "2027-01-04T08:00:00Z",
+  "contracts": {
+    "revision": 6,
+    "digest": "sha256:d26210ac602f8d8beb94f39b34bd84f3dee9b18649258917293ad5ebec1c81bd"
+  },
+  "fixture": {
+    "source": {
+      "id": "example_block",
+      "digest": "sha256:cae52d4d7574260ce9cfc2f569a575f364375ac4988b30488c92e232a5768348",
+      "top": "example_block"
+    },
+    "platform": {
+      "id": "sky130hd-example",
+      "version": "1",
+      "digest": "sha256:c09741c04876441935075060f21495e185307e957bbafe23e0dd00232e9c3a1d"
+    },
+    "task": "sha256:99a3f03950c5623cc8bf8eb4d7f6e64a675d473f20cdaee308fc4d2aaf3969b7",
+    "scorer": {
+      "name": "pilot-scorer",
+      "revision": "example"
+    },
+    "worker": "sim",
+    "config": {},
+    "setup": null
+  },
+  "objective": [
+    {
+      "metric": "effective_period",
+      "unit": "ns",
+      "corner": "tt_025C_1v80",
+      "mode": "func"
+    },
+    {
+      "metric": "cell_area",
+      "unit": "um^2"
+    }
+  ],
+  "resolution": {
+    "setup_slack": 0.001,
+    "effective_period": 0.001,
+    "cell_area": 0.01,
+    "energy_per_op": 0.001
+  },
+  "plan": {
+    "threads": [
+      4,
+      2
+    ],
+    "repeats": 5,
+    "repeated_seed": 1,
+    "other_seeds": [
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "profiles": [
+    {
+      "threads": 4,
+      "execution": {
+        "schema": "pilot.execution/v1",
+        "id": "example-arm64-4t",
+        "recorded": "effective",
+        "hardware_class": "example-host",
+        "host_arch": "arm64",
+        "container_arch": "arm64",
+        "emulated": false,
+        "workers": 1,
+        "cpus_per_worker": 4,
+        "threads_per_trial": 4,
+        "threads_per_tool": {
+          "openroad": 4,
+          "yosys": 1
+        },
+        "images": [
+          {
+            "name": "eda-tools",
+            "digest": "sha256:861d79f85aa23e53f4399c5f64bf22beda7d05396dcbfaf2ea744ff029d2601f"
+          }
+        ],
+        "runtimes": {
+          "python": "3.12"
+        }
+      },
+      "reference": {
+        "index": 0,
+        "run": "run-t4-0",
+        "costs": [
+          {
+            "metric": "effective_period",
+            "unit": "ns",
+            "corner": "tt_025C_1v80",
+            "mode": "func",
+            "value": 6.146
+          },
+          {
+            "metric": "cell_area",
+            "unit": "um^2",
+            "value": 1690.37
+          }
+        ]
+      },
+      "runs": [
+        {
+          "index": 0,
+          "seed": 1,
+          "applied_seed": 1,
+          "repeat": 0,
+          "job": "job-cal-t4-s1-r0",
+          "state": "succeeded",
+          "usable": true,
+          "run": "run-t4-0",
+          "threads": 4,
+          "wall_seconds": 49.0,
+          "report": "sha256:aae0ee465802576e4fc5a70174ef4f6599304265323c7db0f5536e921163c5e4",
+          "measurements": [
+            {
+              "name": "effective_period",
+              "value": 6.146,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "setup_slack",
+              "value": 3.854,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "cell_area",
+              "value": 1690.37,
+              "unit": "um^2"
+            }
+          ],
+          "log_gain": 0.0
+        },
+        {
+          "index": 1,
+          "seed": 1,
+          "applied_seed": 1,
+          "repeat": 1,
+          "job": "job-cal-t4-s1-r1",
+          "state": "succeeded",
+          "usable": true,
+          "run": "run-t4-1",
+          "threads": 4,
+          "wall_seconds": 50.0,
+          "report": "sha256:51a778985082c2f136fb53d86fe6796aff62eb923bf0573c5f9be8a164ae6b1a",
+          "measurements": [
+            {
+              "name": "effective_period",
+              "value": 6.146,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "setup_slack",
+              "value": 3.854,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "cell_area",
+              "value": 1691.37,
+              "unit": "um^2"
+            }
+          ],
+          "log_gain": -0.0002957057695587295
+        },
+        {
+          "index": 2,
+          "seed": 1,
+          "applied_seed": 1,
+          "repeat": 2,
+          "job": "job-cal-t4-s1-r2",
+          "state": "succeeded",
+          "usable": true,
+          "run": "run-t4-2",
+          "threads": 4,
+          "wall_seconds": 51.0,
+          "report": "sha256:774526de0daf9176c4561ee52816247d488f36aaba5ac43bd8a40d9f9106fcf1",
+          "measurements": [
+            {
+              "name": "effective_period",
+              "value": 6.146,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "setup_slack",
+              "value": 3.854,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "cell_area",
+              "value": 1690.37,
+              "unit": "um^2"
+            }
+          ],
+          "log_gain": 0.0
+        },
+        {
+          "index": 3,
+          "seed": 1,
+          "applied_seed": 1,
+          "repeat": 3,
+          "job": "job-cal-t4-s1-r3",
+          "state": "succeeded",
+          "usable": true,
+          "run": "run-t4-3",
+          "threads": 4,
+          "wall_seconds": 52.0,
+          "report": "sha256:a84d5dd43064d12e8a69111010a97b15a0d5adee6acbfe7ec8e1cbe201001b0a",
+          "measurements": [
+            {
+              "name": "effective_period",
+              "value": 6.146,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "setup_slack",
+              "value": 3.854,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "cell_area",
+              "value": 1691.37,
+              "unit": "um^2"
+            }
+          ],
+          "log_gain": -0.0002957057695587295
+        },
+        {
+          "index": 4,
+          "seed": 1,
+          "applied_seed": 1,
+          "repeat": 4,
+          "job": "job-cal-t4-s1-r4",
+          "state": "succeeded",
+          "usable": true,
+          "run": "run-t4-4",
+          "threads": 4,
+          "wall_seconds": 53.0,
+          "report": "sha256:7b89aae12a6d0c72831ea8f403659f60e29624d6c53c2eed5f0cfbc8596b8cb7",
+          "measurements": [
+            {
+              "name": "effective_period",
+              "value": 6.146,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "setup_slack",
+              "value": 3.854,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "cell_area",
+              "value": 1690.37,
+              "unit": "um^2"
+            }
+          ],
+          "log_gain": 0.0
+        },
+        {
+          "index": 5,
+          "seed": 2,
+          "applied_seed": 2,
+          "repeat": 0,
+          "job": "job-cal-t4-s2-r0",
+          "state": "succeeded",
+          "usable": true,
+          "run": "run-t4-5",
+          "threads": 4,
+          "wall_seconds": 54.0,
+          "report": "sha256:8a414da400cac7c5018d2e53dbc56fb09cfcaa717868e495ec46be4f6611530e",
+          "measurements": [
+            {
+              "name": "effective_period",
+              "value": 6.158,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "setup_slack",
+              "value": 3.8419999999999996,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "cell_area",
+              "value": 1691.37,
+              "unit": "um^2"
+            }
+          ],
+          "log_gain": -0.0012709986665666584
+        },
+        {
+          "index": 6,
+          "seed": 3,
+          "applied_seed": 3,
+          "repeat": 0,
+          "job": "job-cal-t4-s3-r0",
+          "state": "succeeded",
+          "usable": true,
+          "run": "run-t4-6",
+          "threads": 4,
+          "wall_seconds": 55.0,
+          "report": "sha256:5f56a2f0fa141a6abc9d17649957ac47cdfe18f7c729c646fbafac07d61d229a",
+          "measurements": [
+            {
+              "name": "effective_period",
+              "value": 6.138,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "setup_slack",
+              "value": 3.862,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "cell_area",
+              "value": 1690.37,
+              "unit": "um^2"
+            }
+          ],
+          "log_gain": 0.0006512537553742259
+        },
+        {
+          "index": 7,
+          "seed": 4,
+          "applied_seed": 4,
+          "repeat": 0,
+          "job": "job-cal-t4-s4-r0",
+          "state": "succeeded",
+          "usable": true,
+          "run": "run-t4-7",
+          "threads": 4,
+          "wall_seconds": 56.0,
+          "report": "sha256:5231e25f3068f4acc4b9bd60ae04f47a6d556f109a7cc83479ee4e38c5a1777b",
+          "measurements": [
+            {
+              "name": "effective_period",
+              "value": 6.166,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "setup_slack",
+              "value": 3.8339999999999996,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "cell_area",
+              "value": 1691.37,
+              "unit": "um^2"
+            }
+          ],
+          "log_gain": -0.0019201386473916005
+        },
+        {
+          "index": 8,
+          "seed": 5,
+          "applied_seed": 5,
+          "repeat": 0,
+          "job": "job-cal-t4-s5-r0",
+          "state": "succeeded",
+          "usable": true,
+          "run": "run-t4-8",
+          "threads": 4,
+          "wall_seconds": 57.0,
+          "report": "sha256:0cd47faae5006c38d08413af875024179d1cd541b3712643bf76fd282f934444",
+          "measurements": [
+            {
+              "name": "effective_period",
+              "value": 6.15,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "setup_slack",
+              "value": 3.8499999999999996,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "cell_area",
+              "value": 1690.37,
+              "unit": "um^2"
+            }
+          ],
+          "log_gain": -0.00032530905506689134
+        }
+      ],
+      "metrics": [
+        {
+          "metric": "cell_area",
+          "unit": "um^2",
+          "calibrated": true,
+          "repeat_range": 1.0,
+          "seed_range": 1.0,
+          "resolution": 0.01,
+          "tolerance": 1.0
+        },
+        {
+          "metric": "effective_period",
+          "unit": "ns",
+          "corner": "tt_025C_1v80",
+          "mode": "func",
+          "calibrated": true,
+          "repeat_range": 0.0,
+          "seed_range": 0.02800000000000047,
+          "resolution": 0.001,
+          "tolerance": 0.02800000000000047
+        },
+        {
+          "metric": "setup_slack",
+          "unit": "ns",
+          "corner": "tt_025C_1v80",
+          "mode": "func",
+          "calibrated": true,
+          "repeat_range": 0.0,
+          "seed_range": 0.02800000000000047,
+          "resolution": 0.001,
+          "tolerance": 0.02800000000000047
+        }
+      ],
+      "log_gain": {
+        "calibrated": true,
+        "repeat_range": 0.0002957057695587295,
+        "seed_range": 0.0025713924027658264,
+        "resolution": 8.431828618379644e-05,
+        "tolerance": 0.0025713924027658264
+      }
+    },
+    {
+      "threads": 2,
+      "execution": {
+        "schema": "pilot.execution/v1",
+        "id": "example-arm64-4t",
+        "recorded": "effective",
+        "hardware_class": "example-host",
+        "host_arch": "arm64",
+        "container_arch": "arm64",
+        "emulated": false,
+        "workers": 1,
+        "cpus_per_worker": 4,
+        "threads_per_trial": 2,
+        "threads_per_tool": {
+          "openroad": 2,
+          "yosys": 1
+        },
+        "images": [
+          {
+            "name": "eda-tools",
+            "digest": "sha256:861d79f85aa23e53f4399c5f64bf22beda7d05396dcbfaf2ea744ff029d2601f"
+          }
+        ],
+        "runtimes": {
+          "python": "3.12"
+        }
+      },
+      "reference": {
+        "index": 0,
+        "run": "run-t2-0",
+        "costs": [
+          {
+            "metric": "effective_period",
+            "unit": "ns",
+            "corner": "tt_025C_1v80",
+            "mode": "func",
+            "value": 6.146
+          },
+          {
+            "metric": "cell_area",
+            "unit": "um^2",
+            "value": 1690.37
+          }
+        ]
+      },
+      "runs": [
+        {
+          "index": 0,
+          "seed": 1,
+          "applied_seed": 1,
+          "repeat": 0,
+          "job": "job-cal-t2-s1-r0",
+          "state": "succeeded",
+          "usable": true,
+          "run": "run-t2-0",
+          "threads": 2,
+          "wall_seconds": 49.0,
+          "report": "sha256:d33476995aa63611428fd27eda6e247a5051c0f4f2e31e6379e0de62d368fbf7",
+          "measurements": [
+            {
+              "name": "effective_period",
+              "value": 6.146,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "setup_slack",
+              "value": 3.854,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "cell_area",
+              "value": 1690.37,
+              "unit": "um^2"
+            }
+          ],
+          "log_gain": 0.0
+        },
+        {
+          "index": 1,
+          "seed": 1,
+          "applied_seed": 1,
+          "repeat": 1,
+          "job": "job-cal-t2-s1-r1",
+          "state": "succeeded",
+          "usable": true,
+          "run": "run-t2-1",
+          "threads": 2,
+          "wall_seconds": 50.0,
+          "report": "sha256:b7ae2d6877f08b07e3f755f5a13482578126aaec2e7428802cc1a0fe90ae9b96",
+          "measurements": [
+            {
+              "name": "effective_period",
+              "value": 6.148,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "setup_slack",
+              "value": 3.8520000000000003,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "cell_area",
+              "value": 1691.37,
+              "unit": "um^2"
+            }
+          ],
+          "log_gain": -0.0004583867535870034
+        },
+        {
+          "index": 2,
+          "seed": 1,
+          "applied_seed": 1,
+          "repeat": 2,
+          "job": "job-cal-t2-s1-r2",
+          "state": "succeeded",
+          "usable": true,
+          "run": "run-t2-2",
+          "threads": 2,
+          "wall_seconds": 51.0,
+          "report": "sha256:daa2efb2629da7c3c5a614c21bc640a9d57ad567ecbe7230d4432ddf7b977d1c",
+          "measurements": [
+            {
+              "name": "effective_period",
+              "value": 6.146,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "setup_slack",
+              "value": 3.854,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "cell_area",
+              "value": 1690.37,
+              "unit": "um^2"
+            }
+          ],
+          "log_gain": 0.0
+        },
+        {
+          "index": 3,
+          "seed": 1,
+          "applied_seed": 1,
+          "repeat": 3,
+          "job": "job-cal-t2-s1-r3",
+          "state": "succeeded",
+          "usable": true,
+          "run": "run-t2-3",
+          "threads": 2,
+          "wall_seconds": 52.0,
+          "report": "sha256:323d32e35fda091b4b8f2ce1633e876bfc37b243d28939e9edfb7376c04126bd",
+          "measurements": [
+            {
+              "name": "effective_period",
+              "value": 6.145,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "setup_slack",
+              "value": 3.8550000000000004,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "cell_area",
+              "value": 1691.37,
+              "unit": "um^2"
+            }
+          ],
+          "log_gain": -0.00021434542441134408
+        },
+        {
+          "index": 4,
+          "seed": 1,
+          "applied_seed": 1,
+          "repeat": 4,
+          "job": "job-cal-t2-s1-r4",
+          "state": "succeeded",
+          "usable": true,
+          "run": "run-t2-4",
+          "threads": 2,
+          "wall_seconds": 53.0,
+          "report": "sha256:166ff0be5497b79ac47484fa3c57fe975dbf6a03383df9c85749969fd42d82e7",
+          "measurements": [
+            {
+              "name": "effective_period",
+              "value": 6.146,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "setup_slack",
+              "value": 3.854,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "cell_area",
+              "value": 1690.37,
+              "unit": "um^2"
+            }
+          ],
+          "log_gain": 0.0
+        },
+        {
+          "index": 5,
+          "seed": 2,
+          "applied_seed": 2,
+          "repeat": 0,
+          "job": "job-cal-t2-s2-r0",
+          "state": "succeeded",
+          "usable": true,
+          "run": "run-t2-5",
+          "threads": 2,
+          "wall_seconds": 54.0,
+          "report": "sha256:41a6cceafbd440682e4a2e9e422c11c8dfc5d30444a5ca7ce5eed1d9d8347790",
+          "measurements": [
+            {
+              "name": "effective_period",
+              "value": 6.156,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "setup_slack",
+              "value": 3.8440000000000003,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "cell_area",
+              "value": 1691.37,
+              "unit": "um^2"
+            }
+          ],
+          "log_gain": -0.0011085819037286448
+        },
+        {
+          "index": 6,
+          "seed": 3,
+          "applied_seed": 3,
+          "repeat": 0,
+          "job": "job-cal-t2-s3-r0",
+          "state": "succeeded",
+          "usable": true,
+          "run": "run-t2-6",
+          "threads": 2,
+          "wall_seconds": 55.0,
+          "report": "sha256:c66e5dfa21d778d01cbd6b153d5294a29794da31da6329917282efbd482af013",
+          "measurements": [
+            {
+              "name": "effective_period",
+              "value": 6.14,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "setup_slack",
+              "value": 3.8600000000000003,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "cell_area",
+              "value": 1690.37,
+              "unit": "um^2"
+            }
+          ],
+          "log_gain": 0.0004883607746208884
+        },
+        {
+          "index": 7,
+          "seed": 4,
+          "applied_seed": 4,
+          "repeat": 0,
+          "job": "job-cal-t2-s4-r0",
+          "state": "succeeded",
+          "usable": true,
+          "run": "run-t2-7",
+          "threads": 2,
+          "wall_seconds": 56.0,
+          "report": "sha256:0ade04e8ae042ed37eb0e16fa4ebe43bb5b68a3dc9bc9dd2aad08e6c10c8ba5d",
+          "measurements": [
+            {
+              "name": "effective_period",
+              "value": 6.164,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "setup_slack",
+              "value": 3.8360000000000003,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "cell_area",
+              "value": 1691.37,
+              "unit": "um^2"
+            }
+          ],
+          "log_gain": -0.0017579326443469823
+        },
+        {
+          "index": 8,
+          "seed": 5,
+          "applied_seed": 5,
+          "repeat": 0,
+          "job": "job-cal-t2-s5-r0",
+          "state": "succeeded",
+          "usable": true,
+          "run": "run-t2-8",
+          "threads": 2,
+          "wall_seconds": 57.0,
+          "report": "sha256:df15dbc4633e4c845bd73df7463cf18d977269408ad5981ed8d21a0797d96d56",
+          "measurements": [
+            {
+              "name": "effective_period",
+              "value": 6.148,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "setup_slack",
+              "value": 3.8520000000000003,
+              "unit": "ns",
+              "corner": "tt_025C_1v80",
+              "mode": "func"
+            },
+            {
+              "name": "cell_area",
+              "value": 1690.37,
+              "unit": "um^2"
+            }
+          ],
+          "log_gain": -0.0001626809840282739
+        }
+      ],
+      "metrics": [
+        {
+          "metric": "cell_area",
+          "unit": "um^2",
+          "calibrated": true,
+          "repeat_range": 1.0,
+          "seed_range": 1.0,
+          "resolution": 0.01,
+          "tolerance": 1.0
+        },
+        {
+          "metric": "effective_period",
+          "unit": "ns",
+          "corner": "tt_025C_1v80",
+          "mode": "func",
+          "calibrated": true,
+          "repeat_range": 0.0030000000000001137,
+          "seed_range": 0.02400000000000002,
+          "resolution": 0.001,
+          "tolerance": 0.02400000000000002
+        },
+        {
+          "metric": "setup_slack",
+          "unit": "ns",
+          "corner": "tt_025C_1v80",
+          "mode": "func",
+          "calibrated": true,
+          "repeat_range": 0.0030000000000001137,
+          "seed_range": 0.02400000000000002,
+          "resolution": 0.001,
+          "tolerance": 0.02400000000000002
+        }
+      ],
+      "log_gain": {
+        "calibrated": true,
+        "repeat_range": 0.0004583867535870034,
+        "seed_range": 0.0022462934189678707,
+        "resolution": 8.431828618379644e-05,
+        "tolerance": 0.0022462934189678707
+      }
+    }
+  ],
+  "between_profiles": [
+    {
+      "threads": 2,
+      "against": 4,
+      "log_gain": 0.5
+    }
+  ],
+  "gating": [
+    {
+      "threads": 4,
+      "log_gain": 0.0025713924027658264
+    },
+    {
+      "threads": 2,
+      "log_gain": 0.0022462934189678707
+    }
+  ]
+}

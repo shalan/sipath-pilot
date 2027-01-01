@@ -4,7 +4,7 @@
   "created": "2027-01-04T08:00:00Z",
   "contracts": {
     "revision": 6,
-    "digest": "sha256:9d0096b8d2fa3c1209fbdcfbf75057af3c6e1645d833934816f0561ae497a66e"
+    "digest": "sha256:d26210ac602f8d8beb94f39b34bd84f3dee9b18649258917293ad5ebec1c81bd"
   },
   "fixture": {
     "source": {
@@ -18,8 +18,13 @@
       "digest": "sha256:c09741c04876441935075060f21495e185307e957bbafe23e0dd00232e9c3a1d"
     },
     "task": "sha256:99a3f03950c5623cc8bf8eb4d7f6e64a675d473f20cdaee308fc4d2aaf3969b7",
+    "scorer": {
+      "name": "pilot-scorer",
+      "revision": "example"
+    },
     "worker": "sim",
-    "config": {}
+    "config": {},
+    "setup": null
   },
   "objective": [
     {
@@ -83,7 +88,7 @@
       },
       "reference": {
         "index": 0,
-        "run": "run-0",
+        "run": "run-t4-0",
         "costs": [
           {
             "metric": "effective_period",
@@ -103,14 +108,15 @@
         {
           "index": 0,
           "seed": 1,
+          "applied_seed": 1,
           "repeat": 0,
           "job": "job-cal-t4-s1-r0",
           "state": "succeeded",
           "usable": true,
-          "run": "run-0",
+          "run": "run-t4-0",
           "threads": 4,
           "wall_seconds": 49.0,
-          "report": "sha256:ef733ba617dc3792e094b7f64f2d8ee04bef364d0e1ce390a01b346ea16a4c1d",
+          "report": "sha256:aae0ee465802576e4fc5a70174ef4f6599304265323c7db0f5536e921163c5e4",
           "measurements": [
             {
               "name": "effective_period",
@@ -137,14 +143,15 @@
         {
           "index": 1,
           "seed": 1,
+          "applied_seed": 1,
           "repeat": 1,
           "job": "job-cal-t4-s1-r1",
           "state": "succeeded",
           "usable": true,
-          "run": "run-1",
+          "run": "run-t4-1",
           "threads": 4,
           "wall_seconds": 50.0,
-          "report": "sha256:7c944636f2da5c2382c70eee4cead8a5767311c396f16131bd48b6708de7400c",
+          "report": "sha256:51a778985082c2f136fb53d86fe6796aff62eb923bf0573c5f9be8a164ae6b1a",
           "measurements": [
             {
               "name": "effective_period",
@@ -171,14 +178,15 @@
         {
           "index": 2,
           "seed": 1,
+          "applied_seed": 1,
           "repeat": 2,
           "job": "job-cal-t4-s1-r2",
           "state": "succeeded",
           "usable": true,
-          "run": "run-2",
+          "run": "run-t4-2",
           "threads": 4,
           "wall_seconds": 51.0,
-          "report": "sha256:9da46b594fc1b0851a8358a3b92dd9f5f663088af8942e9a7d601fc325f66973",
+          "report": "sha256:774526de0daf9176c4561ee52816247d488f36aaba5ac43bd8a40d9f9106fcf1",
           "measurements": [
             {
               "name": "effective_period",
@@ -205,14 +213,15 @@
         {
           "index": 3,
           "seed": 1,
+          "applied_seed": 1,
           "repeat": 3,
           "job": "job-cal-t4-s1-r3",
           "state": "succeeded",
           "usable": true,
-          "run": "run-3",
+          "run": "run-t4-3",
           "threads": 8,
           "wall_seconds": 52.0,
-          "report": "sha256:f4a5bd8de8d1cf367b9099ec88e8fca6c3f67a549e8542f0865cf9d7d84a5659",
+          "report": "sha256:a84d5dd43064d12e8a69111010a97b15a0d5adee6acbfe7ec8e1cbe201001b0a",
           "measurements": [
             {
               "name": "effective_period",
@@ -239,14 +248,15 @@
         {
           "index": 4,
           "seed": 1,
+          "applied_seed": 1,
           "repeat": 4,
           "job": "job-cal-t4-s1-r4",
           "state": "succeeded",
           "usable": true,
-          "run": "run-4",
+          "run": "run-t4-4",
           "threads": 4,
           "wall_seconds": 53.0,
-          "report": "sha256:1afaabebc44e5ee19afc3cfb78228247425b1af24668515a0fb9a1ba150ddd23",
+          "report": "sha256:7b89aae12a6d0c72831ea8f403659f60e29624d6c53c2eed5f0cfbc8596b8cb7",
           "measurements": [
             {
               "name": "effective_period",
@@ -273,14 +283,15 @@
         {
           "index": 5,
           "seed": 2,
+          "applied_seed": 2,
           "repeat": 0,
           "job": "job-cal-t4-s2-r0",
           "state": "succeeded",
           "usable": true,
-          "run": "run-5",
+          "run": "run-t4-5",
           "threads": 4,
           "wall_seconds": 54.0,
-          "report": "sha256:0d3b6f996dba84b2001824b783f78dfd35667271e25dd4b95c9e08cf4dd2a72c",
+          "report": "sha256:8a414da400cac7c5018d2e53dbc56fb09cfcaa717868e495ec46be4f6611530e",
           "measurements": [
             {
               "name": "effective_period",
@@ -307,14 +318,15 @@
         {
           "index": 6,
           "seed": 3,
+          "applied_seed": 3,
           "repeat": 0,
           "job": "job-cal-t4-s3-r0",
           "state": "succeeded",
           "usable": true,
-          "run": "run-6",
+          "run": "run-t4-6",
           "threads": 4,
           "wall_seconds": 55.0,
-          "report": "sha256:34903eeb05460df6b64af7967b62856ce121eb13f5d2d6a73b4cfbe1dfff3a60",
+          "report": "sha256:5f56a2f0fa141a6abc9d17649957ac47cdfe18f7c729c646fbafac07d61d229a",
           "measurements": [
             {
               "name": "effective_period",
@@ -341,14 +353,15 @@
         {
           "index": 7,
           "seed": 4,
+          "applied_seed": 4,
           "repeat": 0,
           "job": "job-cal-t4-s4-r0",
           "state": "succeeded",
           "usable": true,
-          "run": "run-7",
+          "run": "run-t4-7",
           "threads": 4,
           "wall_seconds": 56.0,
-          "report": "sha256:0169faa58637e66ec01e78e21fbd6d3e2f4bebffd8afeea84cec18589cb85137",
+          "report": "sha256:5231e25f3068f4acc4b9bd60ae04f47a6d556f109a7cc83479ee4e38c5a1777b",
           "measurements": [
             {
               "name": "effective_period",
@@ -375,14 +388,15 @@
         {
           "index": 8,
           "seed": 5,
+          "applied_seed": 5,
           "repeat": 0,
           "job": "job-cal-t4-s5-r0",
           "state": "succeeded",
           "usable": true,
-          "run": "run-8",
+          "run": "run-t4-8",
           "threads": 4,
           "wall_seconds": 57.0,
-          "report": "sha256:ba48c0dc741fc4b167bcd3df85d1feef29911c51ac23a6dc447d23bdbee66466",
+          "report": "sha256:0cd47faae5006c38d08413af875024179d1cd541b3712643bf76fd282f934444",
           "measurements": [
             {
               "name": "effective_period",
@@ -477,7 +491,7 @@
       },
       "reference": {
         "index": 0,
-        "run": "run-0",
+        "run": "run-t2-0",
         "costs": [
           {
             "metric": "effective_period",
@@ -497,14 +511,15 @@
         {
           "index": 0,
           "seed": 1,
+          "applied_seed": 1,
           "repeat": 0,
           "job": "job-cal-t2-s1-r0",
           "state": "succeeded",
           "usable": true,
-          "run": "run-0",
+          "run": "run-t2-0",
           "threads": 2,
           "wall_seconds": 49.0,
-          "report": "sha256:ef733ba617dc3792e094b7f64f2d8ee04bef364d0e1ce390a01b346ea16a4c1d",
+          "report": "sha256:d33476995aa63611428fd27eda6e247a5051c0f4f2e31e6379e0de62d368fbf7",
           "measurements": [
             {
               "name": "effective_period",
@@ -531,14 +546,15 @@
         {
           "index": 1,
           "seed": 1,
+          "applied_seed": 1,
           "repeat": 1,
           "job": "job-cal-t2-s1-r1",
           "state": "succeeded",
           "usable": true,
-          "run": "run-1",
+          "run": "run-t2-1",
           "threads": 2,
           "wall_seconds": 50.0,
-          "report": "sha256:246c82cc2e0d1aeb5b6bd1964cf8154cee35d9ad958ecfd2b5108888b2b5d8fa",
+          "report": "sha256:b7ae2d6877f08b07e3f755f5a13482578126aaec2e7428802cc1a0fe90ae9b96",
           "measurements": [
             {
               "name": "effective_period",
@@ -565,14 +581,15 @@
         {
           "index": 2,
           "seed": 1,
+          "applied_seed": 1,
           "repeat": 2,
           "job": "job-cal-t2-s1-r2",
           "state": "succeeded",
           "usable": true,
-          "run": "run-2",
+          "run": "run-t2-2",
           "threads": 2,
           "wall_seconds": 51.0,
-          "report": "sha256:9da46b594fc1b0851a8358a3b92dd9f5f663088af8942e9a7d601fc325f66973",
+          "report": "sha256:daa2efb2629da7c3c5a614c21bc640a9d57ad567ecbe7230d4432ddf7b977d1c",
           "measurements": [
             {
               "name": "effective_period",
@@ -599,14 +616,15 @@
         {
           "index": 3,
           "seed": 1,
+          "applied_seed": 1,
           "repeat": 3,
           "job": "job-cal-t2-s1-r3",
           "state": "succeeded",
           "usable": true,
-          "run": "run-3",
+          "run": "run-t2-3",
           "threads": 2,
           "wall_seconds": 52.0,
-          "report": "sha256:2e3f3cd8191edac0f11f36d90b9e0842437fe38492a0f7f3b61950eeb51e92d1",
+          "report": "sha256:323d32e35fda091b4b8f2ce1633e876bfc37b243d28939e9edfb7376c04126bd",
           "measurements": [
             {
               "name": "effective_period",
@@ -633,14 +651,15 @@
         {
           "index": 4,
           "seed": 1,
+          "applied_seed": 1,
           "repeat": 4,
           "job": "job-cal-t2-s1-r4",
           "state": "succeeded",
           "usable": true,
-          "run": "run-4",
+          "run": "run-t2-4",
           "threads": 2,
           "wall_seconds": 53.0,
-          "report": "sha256:1afaabebc44e5ee19afc3cfb78228247425b1af24668515a0fb9a1ba150ddd23",
+          "report": "sha256:166ff0be5497b79ac47484fa3c57fe975dbf6a03383df9c85749969fd42d82e7",
           "measurements": [
             {
               "name": "effective_period",
@@ -667,14 +686,15 @@
         {
           "index": 5,
           "seed": 2,
+          "applied_seed": 2,
           "repeat": 0,
           "job": "job-cal-t2-s2-r0",
           "state": "succeeded",
           "usable": true,
-          "run": "run-5",
+          "run": "run-t2-5",
           "threads": 2,
           "wall_seconds": 54.0,
-          "report": "sha256:7863fb807edec7abbd31f9ac48c514877d3fd56bbbb608afb029757a5e7c23ee",
+          "report": "sha256:41a6cceafbd440682e4a2e9e422c11c8dfc5d30444a5ca7ce5eed1d9d8347790",
           "measurements": [
             {
               "name": "effective_period",
@@ -701,14 +721,15 @@
         {
           "index": 6,
           "seed": 3,
+          "applied_seed": 3,
           "repeat": 0,
           "job": "job-cal-t2-s3-r0",
           "state": "succeeded",
           "usable": true,
-          "run": "run-6",
+          "run": "run-t2-6",
           "threads": 2,
           "wall_seconds": 55.0,
-          "report": "sha256:f9e52bf5cd6a48489b519e3132d86583cffe6497145031b25eee0d87cd58acf3",
+          "report": "sha256:c66e5dfa21d778d01cbd6b153d5294a29794da31da6329917282efbd482af013",
           "measurements": [
             {
               "name": "effective_period",
@@ -735,14 +756,15 @@
         {
           "index": 7,
           "seed": 4,
+          "applied_seed": 4,
           "repeat": 0,
           "job": "job-cal-t2-s4-r0",
           "state": "succeeded",
           "usable": true,
-          "run": "run-7",
+          "run": "run-t2-7",
           "threads": 2,
           "wall_seconds": 56.0,
-          "report": "sha256:b47c3e62d4cb1aec39ecc66adc920fd3894040b2dce22b0d0d5946590e3682ec",
+          "report": "sha256:0ade04e8ae042ed37eb0e16fa4ebe43bb5b68a3dc9bc9dd2aad08e6c10c8ba5d",
           "measurements": [
             {
               "name": "effective_period",
@@ -769,14 +791,15 @@
         {
           "index": 8,
           "seed": 5,
+          "applied_seed": 5,
           "repeat": 0,
           "job": "job-cal-t2-s5-r0",
           "state": "succeeded",
           "usable": true,
-          "run": "run-8",
+          "run": "run-t2-8",
           "threads": 2,
           "wall_seconds": 57.0,
-          "report": "sha256:c5b2fd7fdd31b5edf8baa1b37c9d5ec53e299c6bfc4dfa1e7e26bf5ca6e29655",
+          "report": "sha256:df15dbc4633e4c845bd73df7463cf18d977269408ad5981ed8d21a0797d96d56",
           "measurements": [
             {
               "name": "effective_period",

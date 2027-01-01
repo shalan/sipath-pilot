@@ -35,6 +35,12 @@
     "code": "required",
     "pointer": ""
   },
+  "calibration-between-profiles-not-the-references.json": {
+    "base": "calibration",
+    "stage": "semantic",
+    "code": "semantic.between_mismatch",
+    "pointer": "/between_profiles/0/log_gain"
+  },
   "calibration-calibrated-with-a-failed-run.json": {
     "base": "calibration-uncalibrated-profile",
     "stage": "semantic",
@@ -46,6 +52,12 @@
     "stage": "semantic",
     "code": "semantic.declared_environment",
     "pointer": "/profiles/0/execution"
+  },
+  "calibration-gain-withheld.json": {
+    "base": "calibration",
+    "stage": "semantic",
+    "code": "semantic.gain_mismatch",
+    "pointer": "/profiles/0/runs/5/log_gain"
   },
   "calibration-gating-not-the-profile.json": {
     "base": "calibration",
@@ -59,6 +71,12 @@
     "code": "minimum",
     "pointer": "/profiles/0/log_gain/seed_range"
   },
+  "calibration-one-job-counted-twice.json": {
+    "base": "calibration",
+    "stage": "semantic",
+    "code": "semantic.duplicate_run",
+    "pointer": "/profiles/1/runs/0/job"
+  },
   "calibration-profile-at-other-threads.json": {
     "base": "calibration",
     "stage": "semantic",
@@ -71,11 +89,23 @@
     "code": "semantic.profile_mismatch",
     "pointer": "/profiles"
   },
+  "calibration-reference-names-another-run.json": {
+    "base": "calibration",
+    "stage": "semantic",
+    "code": "semantic.reference_mismatch",
+    "pointer": "/profiles/0/reference/run"
+  },
   "calibration-reference-not-the-first-run.json": {
     "base": "calibration",
     "stage": "semantic",
     "code": "semantic.reference_mismatch",
     "pointer": "/profiles/0/reference"
+  },
+  "calibration-run-at-another-seed.json": {
+    "base": "calibration",
+    "stage": "semantic",
+    "code": "semantic.seed_not_applied",
+    "pointer": "/profiles/0/runs/6/applied_seed"
   },
   "calibration-run-at-other-threads.json": {
     "base": "calibration",
@@ -83,11 +113,23 @@
     "code": "semantic.thread_mismatch",
     "pointer": "/profiles/0/runs/3/threads"
   },
+  "calibration-run-without-its-measurements.json": {
+    "base": "calibration",
+    "stage": "semantic",
+    "code": "semantic.gain_mismatch",
+    "pointer": "/profiles/0/runs/5/log_gain"
+  },
   "calibration-runs-out-of-schedule.json": {
     "base": "calibration",
     "stage": "semantic",
     "code": "semantic.schedule_mismatch",
     "pointer": "/profiles/0/runs"
+  },
+  "calibration-seed-range-not-the-samples.json": {
+    "base": "calibration",
+    "stage": "semantic",
+    "code": "semantic.noise_mismatch",
+    "pointer": "/profiles/0/log_gain"
   },
   "calibration-tolerance-below-the-ranges.json": {
     "base": "calibration",
@@ -100,6 +142,12 @@
     "stage": "schema",
     "code": "minItems",
     "pointer": "/profiles"
+  },
+  "calibration-without-scorer.json": {
+    "base": "calibration",
+    "stage": "schema",
+    "code": "type",
+    "pointer": "/fixture/scorer"
   },
   "campaign-broker-without-endpoints.json": {
     "base": "campaign-model-backed",

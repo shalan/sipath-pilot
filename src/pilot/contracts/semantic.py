@@ -14,6 +14,7 @@ from datetime import datetime
 from typing import Any
 
 from pilot.canonical import MAX_SAFE_INTEGER, FormatError
+from pilot.contracts import noise
 from pilot.contracts.evidence import GENESIS, event_digest, inventory_digest
 from pilot.contracts.registry import Issue, pointer
 
@@ -537,12 +538,24 @@ def check_job_report(report: Mapping[str, Any]) -> list[Issue]:
     return out
 
 
-def _noise(noise: Mapping[str, Any], base: tuple[Any, ...]) -> list[Issue]:
-    """A tolerance is the larger of the two ranges and the resolution, or nothing at all."""
+def _noise(noise: Mapping[str, Any], base: tuple[Any, ...], composite: bool) -> list[Issue]:
+    """A tolerance is the larger of the two ranges and the resolution, or nothing at all.
+
+    The composite needs its resolution as well: without one there is no
+    bound on what a reporting step amounts to, and so no tolerance.
+    """
     ranges = (noise["repeat_range"], noise["seed_range"])
     measured = all(value is not None for value in ranges)
+    if composite:
+        measured = measured and noise["resolution"] is not None
     if noise["calibrated"] != measured:
-        return [_issue("calibrated_mismatch", (*base, "calibrated"), "disagrees with the ranges")]
+        return [
+            _issue(
+                "calibrated_mismatch",
+                (*base, "calibrated"),
+                "disagrees with the ranges and the resolution",
+            )
+        ]
     expected = max(*ranges, noise["resolution"] or 0.0) if measured else None
     if noise["tolerance"] != expected:
         return [
@@ -555,15 +568,70 @@ def _noise(noise: Mapping[str, Any], base: tuple[Any, ...]) -> list[Issue]:
     return []
 
 
+def _same_number(stated: Any, derived: Any) -> bool:
+    """Whether a stated value is the derived one. Nothing equals only nothing.
+
+    The derivation takes logarithms, which two machines may round one step
+    apart, so the comparison is not exact. It is far tighter than any
+    difference that could move a tolerance.
+    """
+    if stated is None or derived is None:
+        return stated is None and derived is None
+    return math.isclose(stated, derived, rel_tol=_RELATIVE_TOLERANCE, abs_tol=1e-12)
+
+
+_RANGES = ("repeat_range", "seed_range", "resolution", "tolerance")
+
+
+def _same_noise(stated: Mapping[str, Any], derived: Mapping[str, Any]) -> bool:
+    return stated["calibrated"] == derived["calibrated"] and all(
+        _same_number(stated[member], derived[member]) for member in _RANGES
+    )
+
+
+def _same_metrics(stated: Any, derived: Any) -> bool:
+    if len(stated) != len(derived):
+        return False
+    for ours, theirs in zip(stated, derived, strict=True):
+        names = {key: value for key, value in ours.items() if key not in (*_RANGES, "calibrated")}
+        if names != {k: v for k, v in theirs.items() if k not in (*_RANGES, "calibrated")}:
+            return False
+        if not _same_noise(ours, theirs):
+            return False
+    return True
+
+
+def _same_costs(stated: Any, derived: Any) -> bool:
+    if len(stated) != len(derived):
+        return False
+    for ours, theirs in zip(stated, derived, strict=True):
+        if {k: v for k, v in ours.items() if k != "value"} != {
+            k: v for k, v in theirs.items() if k != "value"
+        }:
+            return False
+        if not _same_number(ours["value"], theirs["value"]):
+            return False
+    return True
+
+
 def check_calibration(report: Mapping[str, Any]) -> list[Issue]:
+    """Hold a calibration report to its plan and to the runs it lists.
+
+    The conclusions of a report are derived again from its own observations
+    (``pilot.contracts.noise``): the reference and its costs, the gain of
+    every run, the ranges, the resolution, the tolerances and what the
+    profiles differ by. A report that states anything else is not a report
+    of those runs.
+    """
     out = _timestamps(report, ("created",))
     plan, profiles = report["plan"], report["profiles"]
     if [profile["threads"] for profile in profiles] != plan["threads"]:
         out.append(_issue("profile_mismatch", ("profiles",), "are not the planned thread profiles"))
     if plan["repeated_seed"] in plan["other_seeds"]:
         out.append(_issue("duplicate_seed", ("plan", "other_seeds"), "repeat the repeated seed"))
-    scheduled = [(plan["repeated_seed"], n) for n in range(int(plan["repeats"]))]
-    scheduled += [(seed, 0) for seed in plan["other_seeds"]]
+    scheduled = noise.scheduled(plan)
+    jobs: set[str] = set()
+    references: list[Any] = []
     for index, profile in enumerate(profiles):
         base: tuple[Any, ...] = ("profiles", index)
         if profile["execution"]["threads_per_trial"] != profile["threads"]:
@@ -580,18 +648,41 @@ def check_calibration(report: Mapping[str, Any]) -> list[Issue]:
         ]:
             out.append(_issue("schedule_mismatch", (*base, "runs"), "are not the planned runs"))
         for number, run in enumerate(runs):
-            if run["usable"] and (run["state"] != "succeeded" or run["report"] is None):
+            where = (*base, "runs", number)
+            if run["usable"] and (
+                run["state"] != "succeeded" or run["report"] is None or run["run"] is None
+            ):
+                out.append(_issue("unusable_run", (*where, "usable"), "has no result"))
+            if run["usable"] and run["applied_seed"] != run["seed"]:
                 out.append(
-                    _issue("unusable_run", (*base, "runs", number, "usable"), "has no result")
+                    _issue(
+                        "seed_not_applied",
+                        (*where, "applied_seed"),
+                        "is not the seed the run was scheduled for",
+                    )
+                )
+            if not run["usable"] and run["measurements"]:
+                out.append(
+                    _issue(
+                        "unusable_run",
+                        (*where, "measurements"),
+                        "are listed for a run that is not usable",
+                    )
                 )
             if run["threads"] is not None and run["threads"] != profile["threads"]:
                 out.append(
                     _issue(
                         "thread_mismatch",
-                        (*base, "runs", number, "threads"),
+                        (*where, "threads"),
                         "is not the profile's thread count",
                     )
                 )
+            # One job stands behind one observation, in the whole report. (A run
+            # name says which design state a job produced, and two jobs may
+            # produce the same one.)
+            if run["job"] in jobs:
+                out.append(_issue("duplicate_run", (*where, "job"), "is the job of another run"))
+            jobs.add(run["job"])
         reference = profile["reference"]
         if reference is not None and (reference["index"] != 0 or not runs or not runs[0]["usable"]):
             out.append(
@@ -602,8 +693,8 @@ def check_calibration(report: Mapping[str, Any]) -> list[Issue]:
                 )
             )
         complete = len(runs) == len(scheduled) and all(run["usable"] for run in runs)
-        noise = profile["log_gain"]
-        if noise["calibrated"] and (not complete or reference is None):
+        stated = profile["log_gain"]
+        if stated["calibrated"] and (not complete or reference is None):
             out.append(
                 _issue(
                     "calibrated_without_runs",
@@ -611,7 +702,7 @@ def check_calibration(report: Mapping[str, Any]) -> list[Issue]:
                     "needs every planned run and a reference",
                 )
             )
-        out.extend(_noise(noise, (*base, "log_gain")))
+        out.extend(_noise(stated, (*base, "log_gain"), composite=True))
         for number, metric in enumerate(profile["metrics"]):
             if metric["calibrated"] and not complete:
                 out.append(
@@ -621,7 +712,81 @@ def check_calibration(report: Mapping[str, Any]) -> list[Issue]:
                         "needs every planned run",
                     )
                 )
-            out.extend(_noise(metric, (*base, "metrics", number)))
+            out.extend(_noise(metric, (*base, "metrics", number), composite=False))
+
+        # What the listed runs give, against what the report states.
+        derived = noise.derive(report["objective"], report["resolution"], plan, runs)
+        references.append(runs[0]["measurements"] if derived["reference"] is not None else None)
+        if (reference is None) != (derived["reference"] is None):
+            out.append(
+                _issue(
+                    "reference_mismatch",
+                    (*base, "reference"),
+                    "is not what the first run's measurements give",
+                )
+            )
+        elif reference is not None:
+            if reference["run"] != runs[0]["run"]:
+                out.append(
+                    _issue(
+                        "reference_mismatch",
+                        (*base, "reference", "run"),
+                        "is not the run of the first scheduled run",
+                    )
+                )
+            if not _same_costs(reference["costs"], derived["reference"]):
+                out.append(
+                    _issue(
+                        "reference_mismatch",
+                        (*base, "reference", "costs"),
+                        "are not the costs the first run's measurements give",
+                    )
+                )
+        for number, (run, gain) in enumerate(zip(runs, derived["gains"], strict=True)):
+            if not _same_number(run["log_gain"], gain):
+                out.append(
+                    _issue(
+                        "gain_mismatch",
+                        (*base, "runs", number, "log_gain"),
+                        "is not the gain of the run's measurements against the reference",
+                    )
+                )
+        if not _same_metrics(profile["metrics"], derived["metrics"]):
+            out.append(
+                _issue(
+                    "metrics_mismatch",
+                    (*base, "metrics"),
+                    "are not the ranges of the listed measurements",
+                )
+            )
+        if not _same_noise(stated, derived["log_gain"]):
+            out.append(
+                _issue(
+                    "noise_mismatch",
+                    (*base, "log_gain"),
+                    "is not the noise of the listed runs",
+                )
+            )
+    stated_between = [(entry["threads"], entry["against"]) for entry in report["between_profiles"]]
+    if stated_between != [(p["threads"], profiles[0]["threads"]) for p in profiles[1:]]:
+        out.append(
+            _issue(
+                "between_mismatch",
+                ("between_profiles",),
+                "does not compare every other profile with the first",
+            )
+        )
+    else:
+        for number, entry in enumerate(report["between_profiles"]):
+            expected = noise.between(report["objective"], references[0], references[number + 1])
+            if not _same_number(entry["log_gain"], expected):
+                out.append(
+                    _issue(
+                        "between_mismatch",
+                        ("between_profiles", number, "log_gain"),
+                        "is not the gain between the two reference runs",
+                    )
+                )
     gating = [(entry["threads"], entry["log_gain"]) for entry in report["gating"]]
     if gating != [(p["threads"], p["log_gain"]["tolerance"]) for p in profiles]:
         out.append(_issue("gating_mismatch", ("gating",), "is not the tolerance of each profile"))
