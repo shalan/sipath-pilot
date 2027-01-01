@@ -44,7 +44,7 @@ A job does not fork an earlier run. Each candidate is built from synthesis, so n
 
 **The seed is not a knob.** A parameter listed in `seed_parameters` is set from the campaign seed. A job that tries to set it is refused, and preflight checks that SiPath's step has the parameter and that it takes an integer.
 
-**Knobs are checked against SiPath before anything runs.** Preflight reads SiPath's own description of every step (`describe_step`) and refuses a platform profile that permits a knob SiPath cannot carry: an unknown step or parameter, a type SiPath does not take, a bound outside SiPath's, a choice SiPath does not offer. The profile may be narrower than SiPath. It may not be wider.
+**Knobs are checked against SiPath before anything runs.** Preflight reads SiPath's own description of every step (`describe_step`) and refuses a platform profile that permits a knob SiPath cannot carry: an unknown step or parameter, a type SiPath does not take, a bound outside SiPath's, a choice SiPath does not offer. Every value of a choice is held to the parameter like any other value: its type, its bounds and its enumeration. The profile may be narrower than SiPath. It may not be wider.
 
 ### The worker's own checks
 
@@ -52,9 +52,9 @@ A job does not fork an earlier run. Each candidate is built from synthesis, so n
 | --- | --- |
 | `flow` | A planned step produced no usable attempt. The report then has no measurements: a flow that stopped measured nothing. |
 | `applied` | The run did not use the parameters the job asked for. |
-| `activity_coverage` | A workload-driven power profile annotated less of the design than `min_activity_coverage`. Stated only when the run has such a profile. |
+| `activity_coverage` | A workload-driven power profile annotated less of the design than `min_activity_coverage`, or reported a coverage that is not a share: not a finite number from 0 to 1. Stated only when the run has such a profile. A run that fails it reports none of the workload's measurements. |
 
-`applied` exists because SiPath adjusts a parameter it cannot honour and says so only in a metric. On GCD8 a placement density of 0.45 is raised to 0.46, the lowest the design fits in. The run completes and passes signoff, and it is not the candidate that was proposed. The worker compares every parameter it asked for with what SiPath recorded for the attempt and, where SiPath reports the value a parameter took (`placement_density` for `place.density`), with that value. A run that differs fails `applied`, reports no measurements and says what differed in its summary. So does a run whose flow completed and whose selected chain holds no attempt of a step that was given parameters: nothing then shows what the step ran with. Integers are compared exactly, so a seed one off is another seed.
+`applied` exists because SiPath adjusts a parameter it cannot honour and says so only in a metric. On GCD8 a placement density of 0.45 is raised to 0.46, the lowest the design fits in. The run completes and passes signoff, and it is not the candidate that was proposed. The worker compares every parameter it asked for with what SiPath recorded for the attempt and, where SiPath reports the value a parameter took (`placement_density` for `place.density`), with that value. A run that differs fails `applied`, reports no measurements and says what differed in its summary. So does a run whose flow completed and whose selected chain holds no attempt of a step that was given parameters: nothing then shows what the step ran with. Whole numbers are compared exactly in whichever form they were written, so a seed one off is another seed, also where one side is `2000000001.0`.
 
 SiPath cannot overrule these three: a check SiPath itself names `flow`, `applied` or `activity_coverage` is dropped from its verdict.
 
@@ -123,6 +123,8 @@ A state the worker has written is final. The worker gives a job up, and the runn
 
 A lost job is an infrastructure failure. It is not charged to the candidate, and the engine's retry rule decides whether it runs again under a new lease.
 
+**A job is lost only once its tools are known to be gone.** A retry must never run beside the tools of the job it replaces. Ending a run's tool containers therefore counts only when a later listing shows none left: a stop that failed, a listing that failed and a listing that timed out are all "not known". While it is not known, the worker records nothing, `lookup`, `poll` and `cancel` raise a transient error, and the job stays what it was. The controller stops with that error, and the next `resume` tries again. The same holds at the other ends of a job. A runner that finished but could not see its containers gone says so in its final state (`tools: unknown`), and the worker confirms the cleanup before it hands the result on. A probe whose cleanup is not confirmed admits nothing.
+
 ### Stopping
 
 `cancel` writes the request and returns. The runner sees it at its next poll, asks SiPath to cancel the step (`cancel_job`) and waits `timeouts.cancel` seconds. If SiPath has not stopped by then, the runner ends the server's process group and the tool containers of this run. The job is `cancelled` only after that, so the controller's rule holds: a cancellation is complete when the worker confirms the job stopped.
@@ -137,7 +139,9 @@ Tool containers are ended by label. SiPath labels each container with the direct
 | A signoff check failed | `succeeded`, with that check `fail` | | Yes: `check_failed` |
 | SiPath changed a parameter | `succeeded`, with `applied: fail` | | Yes: `check_failed` |
 | SiPath refused a call, or a step's job failed with no attempt recorded | `failed` | `infrastructure.tool_error` | No |
-| The run's environment differs from the one verified at preflight | `failed` | `infrastructure.tool_error` | No |
+| The run's environment or inputs differ from those verified at preflight | `failed` | `infrastructure.tool_error` | No |
+| SiPath's answers are not about this job: a status for another job, run or step, a selected chain that is not the steps that ran, outputs of another attempt | `failed` | `infrastructure.tool_error` | No |
+| A power profile was made from a testbench that is not the task's visible workload | `failed` | `infrastructure.tool_error` | No |
 | The server died or stopped answering | `failed` | `infrastructure.worker_lost`, transient | No |
 | The runner died or was terminated | `failed` | `infrastructure.worker_lost`, transient | No |
 
@@ -157,7 +161,17 @@ The engine refuses to run when the worker's effective environment differs from t
 | `runtimes.openroad`, `runtimes.mcp`, `runtimes.python` | As the server reported them |
 | `hardware_class`, `host_arch`, `cpus_per_worker` | This machine |
 
-Every job is then checked again: the provenance of its own run must equal the probe's in image, platform, thread count, SiPath code, PDK release and runtime. A job that ran under anything else fails with `infrastructure.tool_error` and names what differed. A changed image or thread count can therefore not slip into a campaign between two jobs.
+Every job is then checked again: the provenance of its own run must equal the probe's in image, platform, thread count, CPU allocation, SiPath code, PDK release and runtime, and its PDK must be the release SiPath locks. A job that ran under anything else fails with `infrastructure.tool_error` and names what differed. A changed image, thread count or CPU allocation can therefore not slip into a campaign between two jobs.
+
+### The design is the task's
+
+The manifest freezes the digests of the design source and of the implementation constraints. The `design` setting only says where SiPath finds a design. So the probe also reads what SiPath recorded as the run's inputs, and refuses to go on unless a file with the source's digest and a file with the constraints' digest are among them. A worker pointed at another design, or at an edited file under the same name, is refused at preflight, before a campaign directory exists.
+
+Every job is held to the probe's inputs in the same way: the design name, SiPath's digest of the resolved design description and the digest of every input file must be the ones the probe saw. A description edited between two jobs fails the next job.
+
+Where a job has a workload-driven power profile, the power step's own record names the testbench it simulated and that file's digest. It must be the digest of the task's visible workload, and the `workload` setting must be that workload's identifier. Power measured with another stimulus is not reported under the task's workload.
+
+SiPath records a file by the first 16 hexadecimal digits of its SHA-256 digest. The comparison is therefore of 64 bits, not 256. The testbench is recorded in full.
 
 The server does not inherit the operator's environment. It gets `PATH`, `HOME`, what Docker needs, the `env` setting and the thread count. A `SIPATH_*` variable in the operator's shell cannot change a result unnoticed.
 
@@ -171,7 +185,7 @@ The worker reports wall time: the runner's elapsed time for the job. It reports 
 
 `pilot calibrate` measures a fixture's noise floor as plan §4 A5 describes. In the manifest's thread profile and in each alternative it runs the baseline `--repeats` times at the first seed and once at every other seed. With five seeds, five repeats and one alternative that is 18 runs. Every run is a new lease, so a new run directory: nothing is reused.
 
-The report (`pilot.calibration/v1`) keeps every run with its state, the thread count the run itself recorded, the digest of its job report and its raw values. Per profile it states, for each metric and for the composite log gain:
+The report (`pilot.calibration/v1`) keeps every run with its state, the thread count and the seed the run itself recorded, the digest of its job report and its raw values. Per profile it states, for each metric and for the composite log gain:
 
 - the **repeat range**, over the runs at the repeated seed;
 - the **seed range**, over the first run of each seed;
@@ -180,15 +194,33 @@ The report (`pilot.calibration/v1`) keeps every run with its state, the thread c
 
 Every log gain is measured against one reference, the first scheduled run of the repeated seed. Profiles are never pooled. How they differ is reported apart, as the log gain between their references.
 
-A run that fails, or fails a required check, stays in the report and leaves the profile's composite uncalibrated. No value is estimated around it. `pilot calibrate` exits 1 in that case and still writes the report.
+The resolution of the log gain exists only where one reporting step is smaller than every reference cost. A step as large as the cost it is reported in has no logarithm to give, and a cost with no stated resolution has no step at all. The composite is then uncalibrated, however still the runs were. `pilot calibrate` refuses at the start a manifest that states no resolution for a cost.
 
-Interrupted, the same command continues: a lease is a function of profile, seed and repeat, so runs already made are found and not repeated. A lease is also a function of what the runs are made with: the manifest, the worker's settings and the environment the worker reports. The same command in the same directory after a setting or the tool image changed therefore starts afresh, and old runs are never mixed into a report about the new environment.
+A run is **usable** when its job succeeded with a clean exit, its report is a valid record, no required check failed, and the run recorded the seed it was asked to run at. Any other run stays in the report, lists no measurements, and leaves the profile's composite uncalibrated. No value is estimated around it. `pilot calibrate` exits 1 in that case and still writes the report.
+
+**The seed must be shown, not assumed.** A worker that applies no seed (`seed_parameters` empty) would run every "seed" as the same run and measure a seed range of zero. Calibration refuses it before any job is started. For every run the worker reports the seed its selected chain recorded, and a run whose recorded seed is not the scheduled one, or cannot be established, is unusable.
+
+**A worker's answers are held as the engine holds them.** Every answer to `lookup`, `submit`, `poll` and `cancel` must be about the lease, the specification and the job that were asked about. An answer that is not is recorded as a `quarantined` run with the reason, under the job that was asked about, and nothing in it is used. A job that reports success with an exit status that is not clean is recorded as failed with `infrastructure.tool_error`.
+
+**A run is not waited for without end.** A run that is not finished after the manifest's `measurement.timeouts.step_seconds` is cancelled and recorded with `infrastructure.step_timeout`, and the schedule goes on. If the job has not confirmed that it stopped after a further 120 seconds, the command ends with an error and starts nothing more. The same command later asks again, and makes a stopped run anew.
+
+**The report is held to the runs it lists.** The derivation is one function (`pilot.contracts.noise`), used to write the report and to check it. A report is valid only if every run's log gain, the reference, each metric's ranges, the composite's ranges, resolution and tolerance, the gating tolerances and the gains between profiles are the ones its listed runs give. No job may stand behind two runs. A report that states a smaller tolerance than its runs support is not a valid record, so it cannot be bound to a manifest.
+
+Nothing is started for input that cannot be calibrated: a manifest with no objective, with fewer than two seeds or with a cost that has no resolution, a `--repeats` below two, an alternative profile that is not a positive thread count, a poll interval that is not positive, unusable worker settings and an `--out` whose directory does not exist are all refused with exit status 2 before a directory is made. The report is written whole: to a temporary file beside its destination, then moved into place. If that fails the command exits 4, says that the report was not written, and the same command later reuses every run.
+
+Interrupted, the same command continues: a lease is a function of profile, seed and repeat, so runs already made are found and not repeated. A lease is also a function of what the runs are made with: the manifest, the worker's settings, the setup the worker states, the environment the worker reports and the specification of the run itself, so also its configuration. The same command in the same directory after a setting, the baseline configuration, the design or the tool image changed therefore starts afresh, and old runs are never mixed into a report about the new environment.
 
 A run lost to a transient infrastructure fault is made again under a lease of its own, at most twice in one invocation. A later invocation walks past the lost runs and tries again, so an outage that has ended does not leave a profile that can never be completed.
 
 ### Binding
 
-A task cites its calibration report by digest. `pilot run --calibration FILE` checks that the report is the one cited, that it was measured with the same kind of worker the campaign runs on, that it measured this task, platform, objective and resolution over the manifest's own seeds, that one of its profiles ran in exactly the environment the manifest declares, that this profile is calibrated, and that the objective's tolerance is not below the profile's gating tolerance. The report is copied into the campaign directory and checked again at every `resume`.
+A task cites its calibration report by digest. `pilot run --calibration FILE` checks that the report is the one cited, that it was measured with the same kind of worker the campaign runs on, that it measured this task, platform, objective, scorer and resolution over the manifest's own seeds, that the worker's setup is the one the report records, that one of its profiles ran in exactly the environment the manifest declares, that this profile is calibrated, and that the objective's tolerance is not below the profile's gating tolerance. The report is copied into the campaign directory and checked again at every `resume`.
+
+**Setup.** A worker states what its results depend on beyond the manifest, and the report records it under `fixture.setup`. For the SiPath worker that is the settings that change a result (`through`, `seed_parameters`, `mode`, `workload`, `power_corner`, `min_activity_coverage`) and an identity of the inputs SiPath resolved: the design name, SiPath's digest of the design description and a digest over the name and content of every input file. It holds no path and no environment value. `pilot run` and `pilot resume` probe the campaign's worker and refuse a report measured with another setup, naming the members that differ. A report for one design, one coverage bar or one flow length therefore does not back a campaign with another. SiPath's digest of the design description covers resolved paths, so a report is bound to the checkout it was measured in, as it already is to the machine through the environment.
+
+**Scorer.** The report records the scorer's name and revision. A tolerance measured for one scorer revision says nothing about the gains another computes.
+
+**Resume.** The campaign's copy of the report is part of the campaign. `pilot resume` of a campaign on a real worker whose task cites a report stops with exit status 3 when that copy is gone, before it asks the worker anything or appends an event. Putting the report back lets the same command go on.
 
 The kind of worker matters because the simulated worker reports whatever environment the manifest declares. A report measured with it would otherwise pass as evidence about a real tool.
 
@@ -222,6 +254,8 @@ An unknown setting is refused.
 
 The worker is tested without any EDA tool against `tests/support/fake_sipath.py`, a stand-in MCP server that speaks the same protocol with the answer shapes recorded from SiPath. It runs nothing, and it can misbehave on request: hang, ignore a cancellation, die mid-step, fail a step, refuse a tool, change its flow or its provenance, raise a density. That is what CI runs.
 
+The worker lists and stops tool containers through the Docker CLI. Every test except the live ones runs with a stand-in `docker` first on `PATH` (`tests/conftest.py`), which lists nothing unless a test says otherwise. The tests need no Docker daemon, cannot stop a real container, and can script a listing or a stop that fails.
+
 The same behaviour is then shown against real SiPath by `tests/test_sipath_live.py`, which is skipped unless `PILOT_SIPATH_PYTHON` names an interpreter that imports SiPath, and by the runs recorded under [`benchmarks/evidence`](../benchmarks/evidence).
 
 ## Decisions made in A3
@@ -240,7 +274,12 @@ The same behaviour is then shown against real SiPath by `tests/test_sipath_live.
 | With a real worker, a cited tolerance report must be shown and must fit. | Otherwise the tolerance is an unverified number. |
 | A state the worker wrote is final, enforced by a lock and an ownership check in the runner. | Telling that a process is gone can go wrong. Being wrong must not let a lost job come back or run beside its retry. |
 | Not knowing whether a runner lives is an error, not a loss. | Giving up a live job costs a run. Waiting costs a poll. |
-| The calibration report states ranges and tolerances, and the schema's rules recompute the tolerance from the ranges. | A report that states a tolerance its own ranges do not support is refused. |
+| The calibration report states ranges and tolerances, and the contract's rules recompute all of them from the listed runs with the function that wrote them. | A report that states anything its own runs do not support is refused. |
+| A report records the worker's setup and the scorer, and a campaign's worker is probed for the same setup. | A tolerance is evidence about one design, one flow and one scorer. Nothing else may borrow it. |
+| The task's source, constraints and workload digests are looked for in what SiPath recorded, at preflight and in every job. | The manifest's digests are claims until a run is shown to have read those files. |
+| Cleanup counts only when a listing shows no container left, and a job is not lost before that. | A retry beside the tools of the job it replaces would be two runs on one lease's behalf. |
+| Evidence that is not about the job fails the job as a tool error. | Measuring another job's attempt would be worse than measuring nothing. |
+| Calibration refuses a worker that applies no seed and checks the seed every run recorded. | A seed range over runs that did not vary the seed is zero and means nothing. |
 
 ## Upstream gaps
 
@@ -265,6 +304,9 @@ None of these blocks Phase A. Each is recorded as an issue labelled `upstream-ga
 - **The `applied` check knows one echo metric.** A parameter SiPath adjusts without recording the change, other than placement density, is not caught.
 - **A failed attempt is assumed to be the design's failure.** See the upstream gap.
 - **The probe costs a synthesis** at every `run` and `resume`.
+- **Input files are matched on 64 bits.** SiPath records the first 16 hexadecimal digits of a file's digest. Only the workload's testbench is recorded in full.
+- **A calibration report is bound to its checkout.** SiPath's digest of the design description covers resolved paths, so the same design under another path is another setup and needs its own calibration.
+- **The other corroboration is by name and content, not by role.** The worker shows that files with the task's digests were among the run's inputs. SiPath does not say which input was the RTL and which the constraints.
 - **Job directories are kept.** About 26 MB per GCD8 job. Nothing is cleaned up, because a campaign's evidence must not depend on a cleanup having been correct.
 - **Readable reports are filtered by location only.** Paths of this machine are replaced. Nothing else in a tool report is redacted. Phase A runs public designs.
 - **No independent regrade.** The checks are SiPath's own verdict. Regrading them independently is PR A4.
