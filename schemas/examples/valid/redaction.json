@@ -1,0 +1,20 @@
+{
+  "schema": "pilot.redaction/v1",
+  "campaign": "demo-01",
+  "original_inventory": "sha256:3b61a02808585d552d87dc5ba1794d91f1a0b26d42fc58592af7c4dd092a117b",
+  "redacted_inventory": "sha256:a685976f32f3d218d348653c8a305ab6fd4538140addea05106d205523b66bdb",
+  "entries": [
+    {
+      "target": "artifact",
+      "digest": "sha256:e7267337c6498773daa9fb4c3270f1283429851bb40bff53d28b2381d07078eb",
+      "reason": "private"
+    },
+    {
+      "target": "field",
+      "record": "manifest.json",
+      "pointer": "/task/constraints/grading_reference",
+      "replacement": "ref-redacted-01",
+      "reason": "private"
+    }
+  ]
+}

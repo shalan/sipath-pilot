@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sipath-pilot:v1:bundle",
+  "title": "pilot.bundle/v1",
+  "description": "Index of an offline evidence bundle (plan section 18). Every object the bundle cites is listed with its digest and length, whether it is included or withheld.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "campaign",
+    "created",
+    "scope",
+    "manifest",
+    "ledger",
+    "candidate",
+    "verdicts",
+    "artifacts",
+    "inventory"
+  ],
+  "properties": {
+    "schema": { "const": "pilot.bundle/v1" },
+    "campaign": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "created": { "$ref": "urn:sipath-pilot:v1:common#/$defs/timestamp" },
+    "scope": { "enum": ["candidate", "phase", "release"] },
+    "manifest": { "$ref": "#/$defs/file" },
+    "ledger": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "interval",
+        "first_sequence",
+        "last_sequence",
+        "count",
+        "start_prev",
+        "head"
+      ],
+      "properties": {
+        "path": { "$ref": "urn:sipath-pilot:v1:common#/$defs/relpath" },
+        "interval": {
+          "description": "A full interval starts at the first event of the campaign. Claims about total cost, discarded attempts or winner selection need a full interval.",
+          "enum": ["full", "segment"]
+        },
+        "first_sequence": { "$ref": "urn:sipath-pilot:v1:common#/$defs/count" },
+        "last_sequence": { "$ref": "urn:sipath-pilot:v1:common#/$defs/count" },
+        "count": { "$ref": "urn:sipath-pilot:v1:common#/$defs/positive" },
+        "start_prev": {
+          "description": "Digest the first included event chains from.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        },
+        "head": {
+          "description": "Digest of the last included event.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        }
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["attempt", "lineage"],
+      "properties": {
+        "attempt": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+        "lineage": {
+          "description": "Sequence numbers of the events that produced the selected candidate.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/count" }
+        }
+      }
+    },
+    "verdicts": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/file" }
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "digest", "bytes"],
+        "properties": {
+          "role": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+          "digest": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" },
+          "bytes": { "$ref": "urn:sipath-pilot:v1:common#/$defs/count" },
+          "path": { "$ref": "urn:sipath-pilot:v1:common#/$defs/relpath" },
+          "withheld": {
+            "description": "Present when the object is not in the bundle. A withheld object is unverified.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["reason"],
+            "properties": {
+              "reason": { "enum": ["private", "licence", "size", "other"] }
+            }
+          }
+        },
+        "oneOf": [{ "required": ["path"] }, { "required": ["withheld"] }]
+      }
+    },
+    "redaction": {
+      "description": "Digest of the redaction manifest that binds a restricted export to its original.",
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+    },
+    "inventory": {
+      "description": "Canonical digest of this index with the inventory member removed.",
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+    }
+  },
+  "$defs": {
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "digest"],
+      "properties": {
+        "path": { "$ref": "urn:sipath-pilot:v1:common#/$defs/relpath" },
+        "digest": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" }
+      }
+    }
+  }
+}

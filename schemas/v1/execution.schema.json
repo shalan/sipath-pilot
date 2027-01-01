@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sipath-pilot:v1:execution",
+  "title": "pilot.execution/v1",
+  "description": "Execution environment identity. The campaign manifest carries the declared form. A worker records the effective form when it starts, and a mismatch between the two refuses resume.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "id",
+    "recorded",
+    "hardware_class",
+    "host_arch",
+    "container_arch",
+    "emulated",
+    "workers",
+    "cpus_per_worker",
+    "threads_per_trial",
+    "threads_per_tool",
+    "images",
+    "runtimes"
+  ],
+  "properties": {
+    "schema": { "const": "pilot.execution/v1" },
+    "id": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "recorded": {
+      "description": "Whether these are the settings a campaign declared or the ones a worker observed.",
+      "enum": ["declared", "effective"]
+    },
+    "hardware_class": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "host_arch": { "enum": ["x86_64", "arm64", "riscv64", "ppc64le", "s390x"] },
+    "container_arch": { "enum": ["x86_64", "arm64", "riscv64", "ppc64le", "s390x"] },
+    "emulated": { "type": "boolean" },
+    "workers": { "$ref": "urn:sipath-pilot:v1:common#/$defs/positive" },
+    "cpus_per_worker": { "$ref": "urn:sipath-pilot:v1:common#/$defs/positive" },
+    "threads_per_trial": { "$ref": "urn:sipath-pilot:v1:common#/$defs/positive" },
+    "threads_per_tool": {
+      "description": "Thread count per tool, keyed by tool name.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+      "additionalProperties": { "$ref": "urn:sipath-pilot:v1:common#/$defs/positive" }
+    },
+    "images": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "digest"],
+        "properties": {
+          "name": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+          "digest": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" }
+        }
+      }
+    },
+    "runtimes": {
+      "description": "Runtime versions, keyed by runtime name.",
+      "type": "object",
+      "propertyNames": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+      "additionalProperties": { "$ref": "urn:sipath-pilot:v1:common#/$defs/text" }
+    }
+  }
+}

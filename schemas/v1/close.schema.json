@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sipath-pilot:v1:close",
+  "title": "pilot.close/v1",
+  "description": "Last line the controller writes before it closes a policy's input.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "campaign", "reason"],
+  "properties": {
+    "schema": { "const": "pilot.close/v1" },
+    "campaign": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "reason": {
+      "enum": ["completed", "stopped", "budget", "deadline", "cancelled", "protocol_error"]
+    }
+  }
+}

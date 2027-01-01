@@ -1,0 +1,92 @@
+{
+  "schema": "pilot.task/v1",
+  "campaign": "demo-01",
+  "task": "example-block-place",
+  "source": {
+    "id": "example_block",
+    "digest": "sha256:abc",
+    "top": "example_block"
+  },
+  "platform": "sky130hd-example",
+  "execution_profile": "example-arm64-4t",
+  "constraints": {
+    "clocks": [
+      {
+        "name": "clk",
+        "port": "clk",
+        "period_ns": 10.0
+      }
+    ],
+    "reset": {
+      "port": "rst_n",
+      "active": "low"
+    },
+    "modes": [
+      "func"
+    ],
+    "interface": "sha256:c3b0c41724814ac8f76a9d2100d990863a7033c3ee701a81387a2becbb00f582",
+    "implementation_sdc": "sha256:bd130c38c06bd32b58daed5661e7b9163139f8ea57dfcacf423c7f762283434d",
+    "grading_reference": "ref-example-01"
+  },
+  "workloads": {
+    "visible": {
+      "id": "wl-visible-01",
+      "digest": "sha256:9398aa989ce1a1a22106250a0e8551c64af833f01fdbdd2a3f9524f231a5b0a3"
+    },
+    "held_out": {
+      "id": "wl-heldout-01"
+    }
+  },
+  "checks": [
+    {
+      "name": "sta.setup",
+      "required": true,
+      "min_level": "L1"
+    },
+    {
+      "name": "sta.hold",
+      "required": true,
+      "min_level": "L1"
+    },
+    {
+      "name": "lec.rtl_netlist",
+      "required": true,
+      "min_level": "L1"
+    },
+    {
+      "name": "drc",
+      "required": true,
+      "min_level": "L1"
+    },
+    {
+      "name": "lvs",
+      "required": true,
+      "min_level": "L1"
+    },
+    {
+      "name": "antenna",
+      "required": false,
+      "min_level": "L0"
+    }
+  ],
+  "tolerance_report": "sha256:c24e30feda48c1c148a3016e2e15b06d996f2228b7c884a7031aacebc44a2113",
+  "split": "development",
+  "snapshot": null,
+  "allowed_edits": {
+    "knobs": [
+      "place.density"
+    ],
+    "rtl_paths": []
+  },
+  "budgets": {
+    "max_turns": 24,
+    "max_proposals": 6,
+    "max_promotions": 2
+  },
+  "limits": {
+    "max_reply_bytes": 65536,
+    "reply_deadline_seconds": 30,
+    "max_corrections": 1
+  },
+  "privacy": "public"
+}

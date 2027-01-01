@@ -1,0 +1,25 @@
+{
+  "schema": "pilot.execution/v1",
+  "id": "example-arm64-4t",
+  "recorded": "declared",
+  "hardware_class": "example-host",
+  "host_arch": "arm64",
+  "container_arch": "arm64",
+  "emulated": false,
+  "workers": 1,
+  "cpus_per_worker": 4,
+  "threads_per_trial": 0,
+  "threads_per_tool": {
+    "openroad": 4,
+    "yosys": 1
+  },
+  "images": [
+    {
+      "name": "eda-tools",
+      "digest": "sha256:861d79f85aa23e53f4399c5f64bf22beda7d05396dcbfaf2ea744ff029d2601f"
+    }
+  ],
+  "runtimes": {
+    "python": "3.12"
+  }
+}

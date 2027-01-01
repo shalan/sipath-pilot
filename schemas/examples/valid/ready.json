@@ -1,0 +1,9 @@
+{
+  "schema": "pilot.ready/v1",
+  "campaign": "demo-01",
+  "protocol": "pilot.policy/v1",
+  "policy": {
+    "name": "grid-density",
+    "build": "0.1.0a1"
+  }
+}

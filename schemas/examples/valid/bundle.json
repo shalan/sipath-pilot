@@ -1,0 +1,61 @@
+{
+  "schema": "pilot.bundle/v1",
+  "campaign": "demo-01",
+  "created": "2027-01-04T10:00:00Z",
+  "scope": "candidate",
+  "manifest": {
+    "path": "manifest.json",
+    "digest": "sha256:71dff79b4bf0497c0ce4f39dd759dca023843336fc32cf1aace1f0da82806eb7"
+  },
+  "ledger": {
+    "path": "ledger.ndjson",
+    "interval": "full",
+    "first_sequence": 0,
+    "last_sequence": 2,
+    "count": 3,
+    "start_prev": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "head": "sha256:f1bbb657e5fe02b1d52ff2f82b7367591d577afd3cb8db0e6e834a83b859ab0b"
+  },
+  "candidate": {
+    "attempt": "place.1",
+    "lineage": [
+      1,
+      2
+    ]
+  },
+  "verdicts": [
+    {
+      "path": "verdicts/v-0001.json",
+      "digest": "sha256:6319edec774586c6c6b52b9ac74d49b4c747f3682defff9892cd4c31ceb001e7"
+    }
+  ],
+  "artifacts": [
+    {
+      "role": "netlist",
+      "digest": "sha256:9560b0bb5c081e90563e8fbee15f5d4bd9b8103371218c92a759fae759d074be",
+      "bytes": 96211,
+      "path": "artifacts/place.1.v"
+    },
+    {
+      "role": "spef",
+      "digest": "sha256:c61a6203de9bb87997083151bcf06150e188d541b50f31e4eef3ded00da7d68c",
+      "bytes": 410877,
+      "path": "artifacts/place.1.spef"
+    },
+    {
+      "role": "gds",
+      "digest": "sha256:e7267337c6498773daa9fb4c3270f1283429851bb40bff53d28b2381d07078eb",
+      "bytes": 2250344,
+      "path": "artifacts/place.1.gds"
+    },
+    {
+      "role": "grading_sdc",
+      "digest": "sha256:5301c31df01a1b3b6365f6e853876cd2485cc7196065ac26bf42476b01306914",
+      "bytes": 2048,
+      "withheld": {
+        "reason": "private"
+      }
+    }
+  ],
+  "inventory": "sha256:3b61a02808585d552d87dc5ba1794d91f1a0b26d42fc58592af7c4dd092a117b"
+}

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sipath-pilot:v1:correction",
+  "title": "pilot.correction/v1",
+  "description": "The only feedback a policy receives for a rejected reply. It carries a code and a location, never free text or hidden data.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "campaign", "request", "rejection_class", "code", "corrections_left"],
+  "properties": {
+    "schema": { "const": "pilot.correction/v1" },
+    "campaign": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "request": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "rejection_class": { "enum": ["format", "policy"] },
+    "code": { "$ref": "urn:sipath-pilot:v1:common#/$defs/rejection_code" },
+    "pointer": {
+      "description": "JSON Pointer to the offending field of the reply, when one exists.",
+      "type": "string",
+      "pattern": "^(/[^/]*)*$",
+      "maxLength": 256
+    },
+    "corrections_left": { "type": "integer", "minimum": 0, "maximum": 10 }
+  }
+}

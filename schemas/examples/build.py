@@ -1,0 +1,932 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Build the example records under ``schemas/examples``.
+
+The examples are generated so that every digest in them is consistent: the
+manifest digest an event cites is the digest of the example manifest, the
+ledger events chain, and the bundle inventory matches its index. Each invalid
+example is one explicit change to a valid one, which documents exactly what
+the validator must refuse.
+
+    python schemas/examples/build.py           rewrite the examples
+    python schemas/examples/build.py --check   fail if the files are out of date
+
+Digests of things that do not exist here (a cell library, a rule deck) are
+the SHA-256 of a descriptive label. They are placeholders, not real files.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import math
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from pilot.canonical import digest, digest_bytes
+from pilot.contracts.evidence import GENESIS, inventory_digest, seal
+
+HERE = Path(__file__).resolve().parent
+CAMPAIGN = "demo-01"
+CORNER = "tt_025C_1v80"
+Record = dict[str, Any]
+
+
+def label(text: str) -> str:
+    """Placeholder digest for an object that is not part of the examples."""
+    return digest_bytes(f"example:{text}".encode())
+
+
+# --------------------------------------------------------------------------
+# Valid records
+# --------------------------------------------------------------------------
+
+DENSITY_KNOB = {"name": "place.density", "type": "number", "min": 0.3, "max": 0.9}
+LIMITS = {"max_reply_bytes": 65536, "reply_deadline_seconds": 30, "max_corrections": 1}
+PARENT = {"run": "run-1", "graph": "g-42", "attempt": "place.0"}
+
+PLATFORM: Record = {
+    "schema": "pilot.platform/v1",
+    "id": "sky130hd-example",
+    "version": "1",
+    "pdk": {"name": "sky130A", "revision": "example-revision"},
+    "libraries": [
+        {
+            "name": "sky130_fd_sc_hd",
+            "kind": "standard_cell",
+            "digest": label("sky130_fd_sc_hd timing and physical views"),
+        }
+    ],
+    "corners": [
+        {"name": CORNER, "process": "tt", "voltage_v": 1.8, "temperature_c": 25, "rc": "nom"}
+    ],
+    "extraction": {"rules": label("extraction rules")},
+    "decks": {
+        "drc": label("DRC deck"),
+        "lvs": label("LVS deck"),
+        "antenna": label("antenna deck"),
+    },
+    "units": {"time": "ns", "area": "um^2", "power": "mW", "energy": "pJ"},
+    "knobs": [
+        DENSITY_KNOB,
+        {"name": "synth.strategy", "type": "choice", "values": ["area", "delay"]},
+        {"name": "route.antenna_repair", "type": "boolean"},
+    ],
+}
+
+EXECUTION: Record = {
+    "schema": "pilot.execution/v1",
+    "id": "example-arm64-4t",
+    "recorded": "declared",
+    "hardware_class": "example-host",
+    "host_arch": "arm64",
+    "container_arch": "arm64",
+    "emulated": False,
+    "workers": 1,
+    "cpus_per_worker": 4,
+    "threads_per_trial": 4,
+    "threads_per_tool": {"openroad": 4, "yosys": 1},
+    "images": [{"name": "eda-tools", "digest": label("EDA tool image")}],
+    "runtimes": {"python": "3.12"},
+}
+
+TASK: Record = {
+    "schema": "pilot.task/v1",
+    "campaign": CAMPAIGN,
+    "task": "example-block-place",
+    "source": {"id": "example_block", "digest": label("example_block RTL"), "top": "example_block"},
+    "platform": PLATFORM["id"],
+    "execution_profile": EXECUTION["id"],
+    "constraints": {
+        "clocks": [{"name": "clk", "port": "clk", "period_ns": 10.0}],
+        "reset": {"port": "rst_n", "active": "low"},
+        "modes": ["func"],
+        "interface": label("example_block port list"),
+        "implementation_sdc": label("example_block implementation SDC"),
+        "grading_reference": "ref-example-01",
+    },
+    "workloads": {
+        "visible": {"id": "wl-visible-01", "digest": label("visible workload")},
+        "held_out": {"id": "wl-heldout-01"},
+    },
+    "checks": [
+        {"name": "sta.setup", "required": True, "min_level": "L1"},
+        {"name": "sta.hold", "required": True, "min_level": "L1"},
+        {"name": "lec.rtl_netlist", "required": True, "min_level": "L1"},
+        {"name": "drc", "required": True, "min_level": "L1"},
+        {"name": "lvs", "required": True, "min_level": "L1"},
+        {"name": "antenna", "required": False, "min_level": "L0"},
+    ],
+    "tolerance_report": label("calibration report"),
+    "split": "development",
+    "snapshot": None,
+    "allowed_edits": {"knobs": ["place.density"], "rtl_paths": []},
+    "budgets": {"max_turns": 24, "max_proposals": 6, "max_promotions": 2},
+    "limits": LIMITS,
+    "privacy": "public",
+}
+
+MANIFEST: Record = {
+    "schema": "pilot.campaign/v1",
+    "campaign": CAMPAIGN,
+    "created": "2027-01-04T09:00:00Z",
+    "task": TASK,
+    "platform": PLATFORM,
+    "execution": EXECUTION,
+    "measurement": {
+        "seeds": [1, 2],
+        "scorer": {"name": "pilot-scorer", "revision": "example"},
+        "resolution": {"setup_slack": 0.001, "cell_area": 0.01, "energy_per_op": 0.001},
+        "timeouts": {"step_seconds": 1800, "episode_seconds": 14400},
+        "verification_scope": ["development"],
+    },
+    "policy": {
+        "name": "grid-density",
+        "kind": "grid",
+        "build": "0.1.0a1",
+        "protocols": ["pilot.policy/v1"],
+    },
+    "permissions": {"network": "none"},
+}
+MANIFEST_DIGEST = digest(MANIFEST)
+
+HELLO: Record = {
+    "schema": "pilot.hello/v1",
+    "campaign": CAMPAIGN,
+    "manifest": MANIFEST_DIGEST,
+    "protocols": ["pilot.policy/v1"],
+    "roles": ["placement"],
+    "limits": LIMITS,
+}
+
+READY: Record = {
+    "schema": "pilot.ready/v1",
+    "campaign": CAMPAIGN,
+    "protocol": "pilot.policy/v1",
+    "policy": {"name": "grid-density", "build": "0.1.0a1"},
+}
+
+OBSERVATION: Record = {
+    "schema": "pilot.observation/v1",
+    "campaign": CAMPAIGN,
+    "request": "req-07",
+    "role": "placement",
+    "parent": PARENT,
+    "metrics": [
+        {
+            "name": "setup_slack",
+            "value": 0.0,
+            "unit": "ns",
+            "corner": CORNER,
+            "mode": "func",
+            "source": "obs-07/sta/setup",
+        },
+        {"name": "rudy_peak", "value": 0.92, "unit": "ratio", "source": "obs-07/rudy/peak"},
+    ],
+    "reports": ["obs-07/rudy/peak", "obs-07/sta/setup"],
+    "legal_actions": {"kinds": ["variant", "read", "stop", "abstain"], "knobs": [DENSITY_KNOB]},
+    "deadline": "2027-01-04T09:30:00Z",
+    "remaining": {"turns": 20, "proposals": 4, "promotions": 2},
+}
+
+# The example reply from section 5 of the plan, member for member.
+PROPOSAL: Record = {
+    "schema": "pilot.proposal/v1",
+    "campaign": CAMPAIGN,
+    "request": "req-07",
+    "idempotency_key": "req-07-a",
+    "role": "placement",
+    "parent": PARENT,
+    "action": {"kind": "variant", "knob": "place.density", "value": 0.55},
+    "evidence": ["obs-07/rudy/peak", "obs-07/sta/setup"],
+    "hypothesis": "More whitespace may ease congestion near the bus.",
+    "stop_if": "no_route_improvement",
+    "max_trials": 1,
+}
+
+
+def _other_proposal(key: str, action: Record) -> Record:
+    return {
+        "schema": "pilot.proposal/v1",
+        "campaign": CAMPAIGN,
+        "request": "req-07",
+        "idempotency_key": key,
+        "role": "placement",
+        "parent": PARENT,
+        "action": action,
+    }
+
+
+PROPOSAL_READ = _other_proposal("req-07-b", {"kind": "read", "target": "obs-07/sta/setup"})
+PROPOSAL_STOP = _other_proposal("req-07-c", {"kind": "stop", "reason": "goal_reached"})
+PROPOSAL_ABSTAIN = _other_proposal(
+    "req-07-d", {"kind": "abstain", "reason": "insufficient_evidence"}
+)
+
+CORRECTION: Record = {
+    "schema": "pilot.correction/v1",
+    "campaign": CAMPAIGN,
+    "request": "req-07",
+    "rejection_class": "format",
+    "code": "format.schema_violation",
+    "pointer": "/action/value",
+    "corrections_left": 0,
+}
+
+CLOSE: Record = {"schema": "pilot.close/v1", "campaign": CAMPAIGN, "reason": "completed"}
+
+ODB = {"role": "odb", "digest": label("place.1 routed database"), "bytes": 1843200}
+NETLIST = {"role": "netlist", "digest": label("place.1 netlist"), "bytes": 96211}
+SPEF = {"role": "spef", "digest": label("place.1 parasitics"), "bytes": 410877}
+GDS = {"role": "gds", "digest": label("place.1 layout"), "bytes": 2250344}
+
+RESULT_IMPROVED: Record = {
+    "schema": "pilot.result/v1",
+    "campaign": CAMPAIGN,
+    "request": "req-07",
+    "idempotency_key": "req-07-a",
+    "attempt": "place.1",
+    "outcome": "improved",
+    "artifacts": [ODB],
+    "measurements": [
+        {"name": "setup_slack", "value": 0.5, "unit": "ns", "corner": CORNER, "mode": "func"}
+    ],
+    "revisions": {"policy": "0.1.0a1", "harness": "0.1.0a1"},
+    "costs": {
+        "turns": 1,
+        "proposals": 1,
+        "promotions": 1,
+        "trials": 1,
+        "cpu_seconds": 812.5,
+        "wall_seconds": 240.25,
+    },
+    "retry_of": None,
+    "started": "2027-01-04T09:10:00Z",
+    "finished": "2027-01-04T09:14:00.250Z",
+}
+
+RESULT_REGRESSED: Record = {
+    **RESULT_IMPROVED,
+    "request": "req-09",
+    "idempotency_key": "req-09-a",
+    "attempt": "place.2",
+    "outcome": "regressed",
+    "rejection_class": "engineering",
+    "rejection_code": "engineering.regression",
+    "artifacts": [],
+    "measurements": [
+        {"name": "setup_slack", "value": -0.12, "unit": "ns", "corner": CORNER, "mode": "func"}
+    ],
+}
+
+RESULT_REJECTED_FORMAT: Record = {
+    "schema": "pilot.result/v1",
+    "campaign": CAMPAIGN,
+    "request": "req-08",
+    "attempt": "req-08.reply.0",
+    "outcome": "rejected_format",
+    "rejection_class": "format",
+    "rejection_code": "format.not_json",
+    "artifacts": [],
+    "measurements": [],
+    "revisions": {"policy": "0.1.0a1", "harness": "0.1.0a1"},
+    "costs": {"turns": 1},
+    "retry_of": None,
+    "started": "2027-01-04T09:15:00Z",
+    "finished": "2027-01-04T09:15:01Z",
+}
+
+
+def _check(name: str, required: bool, level: str | None, status: str, requested: str) -> Record:
+    return {
+        "name": name,
+        "required": required,
+        "requested": requested,
+        "achieved": level,
+        "status": status,
+        "evidence": [label(f"{name} report")] if level else [],
+    }
+
+
+def _checks(level: str, requested: str = "L1", **override: tuple[str | None, str]) -> list[Record]:
+    out = []
+    for check in TASK["checks"]:
+        name = check["name"]
+        achieved, status = override.get(name.replace(".", "_"), (level, "pass"))
+        asked = requested if check["required"] else "L0"
+        out.append(_check(name, check["required"], achieved, status, asked))
+    return out
+
+
+def _term(baseline: float, candidate: float, unit: str) -> Record:
+    return {
+        "baseline": baseline,
+        "candidate": candidate,
+        "unit": unit,
+        "log_ratio": math.log(baseline / candidate),
+    }
+
+
+def _score() -> Record:
+    """The 10 ns example from section 15: 0.50 ns of slack against none."""
+    terms = {
+        "energy": _term(1.25, 1.25, "pJ"),
+        "performance": _term(10.0, 9.5, "ns"),
+        "area": _term(1500.0, 1500.0, "um^2"),
+    }
+    log_gain = sum(term["log_ratio"] for term in terms.values()) / 3
+    return {**terms, "log_gain": log_gain, "gain": math.exp(log_gain)}
+
+
+def _verdict(name: str, scope: str, checks: list[Record], **rest: Any) -> Record:
+    return {
+        "schema": "pilot.verdict/v1",
+        "campaign": CAMPAIGN,
+        "verdict": name,
+        "manifest": MANIFEST_DIGEST,
+        "candidate": {
+            "run": "run-1",
+            "graph": "g-43",
+            "attempt": "place.1",
+            "artifacts": [NETLIST, SPEF, GDS],
+        },
+        "evaluator": {"name": "pilot-grader", "revision": "0.1.0a1"},
+        "scope": scope,
+        "checks": checks,
+        "exclusions": [],
+        "graded": "2027-01-04T09:20:00Z",
+        **rest,
+    }
+
+
+VERDICT_RANKED = _verdict(
+    "v-0001", "development", _checks("L1"), level="L1", eligible=True, score=_score()
+)
+VERDICT_SCREENING = _verdict(
+    "v-0002", "development", _checks("L0", requested="L0"), level="L0", eligible=True, score=None
+)
+VERDICT_FAILED = _verdict(
+    "v-0003",
+    "final",
+    _checks("L1", sta_setup=("L1", "fail")),
+    level="L1",
+    eligible=False,
+    score=None,
+)
+VERDICT_EXCLUDED = _verdict(
+    "v-0004",
+    "development",
+    _checks("L1", lvs=(None, "excluded")),
+    level=None,
+    eligible=False,
+    score=None,
+    exclusions=[{"check": "lvs", "reason": "No LVS view exists for the macro in this fixture."}],
+)
+
+
+def _event(sequence: int, kind: str, prev: str, **rest: Any) -> Record:
+    return seal(
+        {
+            "schema": "pilot.ledger-event/v1",
+            "campaign": CAMPAIGN,
+            "manifest": MANIFEST_DIGEST,
+            "sequence": sequence,
+            "event": f"ev-{sequence:04d}",
+            "kind": kind,
+            "at": f"2027-01-04T09:{sequence:02d}:00Z",
+            "prev": prev,
+            **rest,
+        }
+    )
+
+
+EVENT_0 = _event(0, "campaign_frozen", GENESIS, payload={"manifest": MANIFEST_DIGEST})
+EVENT_1 = _event(
+    1,
+    "reservation",
+    EVENT_0["digest"],
+    attempt="place.1",
+    parent_attempt="place.0",
+    idempotency_key="req-07-a",
+    reservation={"promotions": 1, "trials": 1},
+    payload={"proposal": digest(PROPOSAL)},
+)
+EVENT_2 = _event(
+    2,
+    "completion",
+    EVENT_1["digest"],
+    attempt="place.1",
+    charge=RESULT_IMPROVED["costs"],
+    payload={"result": digest(RESULT_IMPROVED)},
+)
+
+
+def _bundle() -> Record:
+    index: Record = {
+        "schema": "pilot.bundle/v1",
+        "campaign": CAMPAIGN,
+        "created": "2027-01-04T10:00:00Z",
+        "scope": "candidate",
+        "manifest": {"path": "manifest.json", "digest": MANIFEST_DIGEST},
+        "ledger": {
+            "path": "ledger.ndjson",
+            "interval": "full",
+            "first_sequence": 0,
+            "last_sequence": 2,
+            "count": 3,
+            "start_prev": GENESIS,
+            "head": EVENT_2["digest"],
+        },
+        "candidate": {"attempt": "place.1", "lineage": [1, 2]},
+        "verdicts": [{"path": "verdicts/v-0001.json", "digest": digest(VERDICT_RANKED)}],
+        "artifacts": [
+            {**NETLIST, "path": "artifacts/place.1.v"},
+            {**SPEF, "path": "artifacts/place.1.spef"},
+            {**GDS, "path": "artifacts/place.1.gds"},
+            {
+                "role": "grading_sdc",
+                "digest": label("grading SDC"),
+                "bytes": 2048,
+                "withheld": {"reason": "private"},
+            },
+        ],
+    }
+    index["inventory"] = inventory_digest(index)
+    return index
+
+
+BUNDLE = _bundle()
+
+REVIEW_RECORD: Record = {
+    "schema": "pilot.review-record/v1",
+    "campaign": CAMPAIGN,
+    "manifest": MANIFEST_DIGEST,
+    "ledger": {
+        key: value for key, value in BUNDLE["ledger"].items() if key not in {"path", "interval"}
+    },
+    "inventory": BUNDLE["inventory"],
+    "recorded": "2027-01-04T10:05:00Z",
+}
+
+REDACTION: Record = {
+    "schema": "pilot.redaction/v1",
+    "campaign": CAMPAIGN,
+    "original_inventory": BUNDLE["inventory"],
+    "redacted_inventory": label("inventory of the restricted export"),
+    "entries": [
+        {"target": "artifact", "digest": GDS["digest"], "reason": "private"},
+        {
+            "target": "field",
+            "record": "manifest.json",
+            "pointer": "/task/constraints/grading_reference",
+            "replacement": "ref-redacted-01",
+            "reason": "private",
+        },
+    ],
+}
+
+VALID: dict[str, Record] = {
+    "platform": PLATFORM,
+    "execution-declared": EXECUTION,
+    "execution-effective": {**EXECUTION, "recorded": "effective"},
+    "task": TASK,
+    "campaign": MANIFEST,
+    "hello": HELLO,
+    "ready": READY,
+    "observation": OBSERVATION,
+    "proposal-variant": PROPOSAL,
+    "proposal-read": PROPOSAL_READ,
+    "proposal-stop": PROPOSAL_STOP,
+    "proposal-abstain": PROPOSAL_ABSTAIN,
+    "correction": CORRECTION,
+    "close": CLOSE,
+    "result-improved": RESULT_IMPROVED,
+    "result-regressed": RESULT_REGRESSED,
+    "result-rejected-format": RESULT_REJECTED_FORMAT,
+    "verdict-ranked-l1": VERDICT_RANKED,
+    "verdict-screening-l0": VERDICT_SCREENING,
+    "verdict-failed-check": VERDICT_FAILED,
+    "verdict-excluded-scope": VERDICT_EXCLUDED,
+    "ledger-event-0": EVENT_0,
+    "ledger-event-1": EVENT_1,
+    "ledger-event-2": EVENT_2,
+    "bundle": BUNDLE,
+    "review-record": REVIEW_RECORD,
+    "redaction": REDACTION,
+}
+
+
+# --------------------------------------------------------------------------
+# Invalid records: one change each
+# --------------------------------------------------------------------------
+
+
+def put(path: str, value: Any) -> Callable[[Record], None]:
+    """Set the member at a slash-separated path."""
+
+    def change(record: Record) -> None:
+        *parents, last = path.split("/")
+        target: Any = record
+        for part in parents:
+            target = target[int(part)] if isinstance(target, list) else target[part]
+        if isinstance(target, list):
+            target[int(last)] = value
+        else:
+            target[last] = value
+
+    return change
+
+
+def drop(path: str) -> Callable[[Record], None]:
+    """Remove the member at a slash-separated path."""
+
+    def change(record: Record) -> None:
+        *parents, last = path.split("/")
+        target: Any = record
+        for part in parents:
+            target = target[int(part)] if isinstance(target, list) else target[part]
+        del target[last]
+
+    return change
+
+
+def both(*changes: Callable[[Record], None]) -> Callable[[Record], None]:
+    def change(record: Record) -> None:
+        for one in changes:
+            one(record)
+
+    return change
+
+
+def resealed(change: Callable[[Record], None]) -> Callable[[Record], None]:
+    """Apply a change to a bundle index, then recompute its inventory."""
+
+    def apply(record: Record) -> None:
+        change(record)
+        record["inventory"] = inventory_digest(record)
+
+    return apply
+
+
+# name: (base example, change, stage, code, pointer)
+Case = tuple[str, Callable[[Record], None], str, str, str]
+INVALID: dict[str, Case] = {
+    # Schema: shape and vocabulary.
+    "proposal-extra-member": (
+        "proposal-variant",
+        put("priority", "high"),
+        "schema",
+        "additionalProperties",
+        "",
+    ),
+    "proposal-unknown-version": (
+        "proposal-variant",
+        put("schema", "pilot.proposal/v9"),
+        "schema",
+        "format.unknown_schema",
+        "/schema",
+    ),
+    "proposal-missing-key": (
+        "proposal-variant",
+        drop("idempotency_key"),
+        "schema",
+        "required",
+        "",
+    ),
+    "proposal-variant-without-cost": (
+        "proposal-variant",
+        drop("max_trials"),
+        "schema",
+        "required",
+        "",
+    ),
+    "proposal-stop-with-cost": (
+        "proposal-stop",
+        put("max_trials", 1),
+        "schema",
+        "not",
+        "",
+    ),
+    "proposal-unknown-action": (
+        "proposal-variant",
+        put("action", {"kind": "shell", "command": "make"}),
+        "schema",
+        "oneOf",
+        "/action",
+    ),
+    "proposal-action-extra-member": (
+        "proposal-variant",
+        put("action/second_knob", "place.padding"),
+        "schema",
+        "additionalProperties",
+        "/action",
+    ),
+    "observation-metric-without-unit": (
+        "observation",
+        drop("metrics/0/unit"),
+        "schema",
+        "required",
+        "/metrics/0",
+    ),
+    "result-success-with-rejection": (
+        "result-improved",
+        put("rejection_class", "engineering"),
+        "schema",
+        "not",
+        "",
+    ),
+    "result-rejection-without-class": (
+        "result-rejected-format",
+        both(drop("rejection_class"), drop("rejection_code")),
+        "schema",
+        "required",
+        "",
+    ),
+    "result-rejection-wrong-class": (
+        "result-rejected-format",
+        put("rejection_class", "policy"),
+        "schema",
+        "const",
+        "/rejection_class",
+    ),
+    "execution-zero-threads": (
+        "execution-declared",
+        put("threads_per_trial", 0),
+        "schema",
+        "minimum",
+        "/threads_per_trial",
+    ),
+    "task-malformed-digest": (
+        "task",
+        put("source/digest", "sha256:abc"),
+        "schema",
+        "pattern",
+        "/source/digest",
+    ),
+    "task-path-escapes-root": (
+        "task",
+        put("allowed_edits/rtl_paths", ["../grader/grading.sdc"]),
+        "schema",
+        "pattern",
+        "/allowed_edits/rtl_paths/0",
+    ),
+    "platform-knob-without-bounds": (
+        "platform",
+        drop("knobs/0/max"),
+        "schema",
+        "required",
+        "/knobs/0",
+    ),
+    "correction-with-free-text": (
+        "correction",
+        put("message", "the hidden slack was -0.2 ns"),
+        "schema",
+        "additionalProperties",
+        "",
+    ),
+    "bundle-artifact-included-and-withheld": (
+        "bundle",
+        put("artifacts/0/withheld", {"reason": "private"}),
+        "schema",
+        "oneOf",
+        "/artifacts/0",
+    ),
+    "verdict-unknown-level": (
+        "verdict-ranked-l1",
+        put("checks/0/achieved", "L3"),
+        "schema",
+        "enum",
+        "/checks/0/achieved",
+    ),
+    # Semantic: rules across members.
+    "campaign-knob-not-in-platform": (
+        "campaign",
+        put("task/allowed_edits/knobs", ["place.density", "cts.skew_target"]),
+        "semantic",
+        "semantic.knob_not_in_platform",
+        "/task/allowed_edits/knobs/1",
+    ),
+    "campaign-budget-order": (
+        "campaign",
+        put("task/budgets/max_proposals", 1),
+        "semantic",
+        "semantic.budget_order",
+        "/task/budgets",
+    ),
+    "campaign-task-of-another-campaign": (
+        "campaign",
+        put("task/campaign", "demo-02"),
+        "semantic",
+        "semantic.campaign_mismatch",
+        "/task/campaign",
+    ),
+    "campaign-effective-execution": (
+        "campaign",
+        put("execution/recorded", "effective"),
+        "semantic",
+        "semantic.execution_not_declared",
+        "/execution/recorded",
+    ),
+    "campaign-impossible-date": (
+        "campaign",
+        put("created", "2027-02-30T09:00:00Z"),
+        "semantic",
+        "semantic.invalid_timestamp",
+        "/created",
+    ),
+    "execution-unflagged-emulation": (
+        "execution-declared",
+        put("container_arch", "x86_64"),
+        "semantic",
+        "semantic.emulation_flag",
+        "/emulated",
+    ),
+    "platform-inverted-bounds": (
+        "platform",
+        put("knobs/0/min", 0.95),
+        "semantic",
+        "semantic.knob_bounds",
+        "/knobs/0",
+    ),
+    "result-code-of-another-class": (
+        "result-regressed",
+        put("rejection_code", "policy.stale_parent"),
+        "semantic",
+        "semantic.rejection_code_class",
+        "/rejection_code",
+    ),
+    "result-finished-before-started": (
+        "result-improved",
+        put("finished", "2027-01-04T09:09:59Z"),
+        "semantic",
+        "semantic.time_order",
+        "/finished",
+    ),
+    "verdict-eligible-with-failed-check": (
+        "verdict-failed-check",
+        put("eligible", True),
+        "semantic",
+        "semantic.eligible_with_open_check",
+        "/eligible",
+    ),
+    "verdict-level-overstated": (
+        "verdict-screening-l0",
+        put("level", "L1"),
+        "semantic",
+        "semantic.level_mismatch",
+        "/level",
+    ),
+    "verdict-ranked-at-l0": (
+        "verdict-screening-l0",
+        put("score", _score()),
+        "semantic",
+        "semantic.score_below_l1",
+        "/score",
+    ),
+    "verdict-wrong-gain": (
+        "verdict-ranked-l1",
+        put("score/gain", 1.05),
+        "semantic",
+        "semantic.score_arithmetic",
+        "/score/gain",
+    ),
+    "verdict-exclusion-not-declared": (
+        "verdict-excluded-scope",
+        put("exclusions", []),
+        "semantic",
+        "semantic.exclusion_missing",
+        "/checks/4/status",
+    ),
+    "ledger-event-altered-payload": (
+        "ledger-event-1",
+        put("payload", {"proposal": label("another proposal")}),
+        "semantic",
+        "semantic.digest_mismatch",
+        "/digest",
+    ),
+    "ledger-event-first-without-genesis": (
+        "ledger-event-1",
+        put("sequence", 0),
+        "semantic",
+        "semantic.genesis_prev",
+        "/prev",
+    ),
+    "bundle-altered-after-export": (
+        "bundle",
+        put("artifacts/0/bytes", 1),
+        "semantic",
+        "semantic.inventory_mismatch",
+        "/inventory",
+    ),
+    "bundle-lineage-outside-interval": (
+        "bundle",
+        resealed(put("candidate/lineage", [1, 7])),
+        "semantic",
+        "semantic.lineage_out_of_bounds",
+        "/candidate/lineage/1",
+    ),
+    "bundle-segment-called-full": (
+        "bundle",
+        resealed(both(put("ledger/first_sequence", 1), put("ledger/count", 2))),
+        "semantic",
+        "semantic.interval_not_full",
+        "/ledger/interval",
+    ),
+    "review-record-wrong-count": (
+        "review-record",
+        put("ledger/count", 2),
+        "semantic",
+        "semantic.ledger_count",
+        "/ledger/count",
+    ),
+    "redaction-unchanged-inventory": (
+        "redaction",
+        put("redacted_inventory", BUNDLE["inventory"]),
+        "semantic",
+        "semantic.redaction_unchanged",
+        "/redacted_inventory",
+    ),
+}
+
+# Parse: text that is refused before any schema is consulted.
+_PROPOSAL_TEXT = json.dumps(PROPOSAL, indent=2)
+INVALID_TEXT: dict[str, tuple[str, str]] = {
+    "parse-duplicate-key": (
+        _PROPOSAL_TEXT.replace('"max_trials": 1', '"max_trials": 1,\n  "max_trials": 64'),
+        "format.duplicate_key",
+    ),
+    "parse-not-a-number": (
+        _PROPOSAL_TEXT.replace('"value": 0.55', '"value": NaN'),
+        "format.non_finite_number",
+    ),
+    "parse-integer-out-of-range": (
+        _PROPOSAL_TEXT.replace('"max_trials": 1', '"max_trials": 9007199254740993'),
+        "format.integer_out_of_range",
+    ),
+    "parse-truncated": (_PROPOSAL_TEXT[: len(_PROPOSAL_TEXT) // 2], "format.not_json"),
+    "parse-not-an-object": ('["pilot.proposal/v1"]\n', "format.not_object"),
+}
+
+
+# --------------------------------------------------------------------------
+# Output
+# --------------------------------------------------------------------------
+
+
+def _dump(record: Any) -> str:
+    return json.dumps(record, indent=2, ensure_ascii=False) + "\n"
+
+
+def render() -> dict[str, str]:
+    """Relative path -> file content for every generated example."""
+    files = {f"valid/{name}.json": _dump(record) for name, record in VALID.items()}
+    expected: dict[str, dict[str, str]] = {}
+    for name, (base, change, stage, code, where) in INVALID.items():
+        record = copy.deepcopy(VALID[base])
+        change(record)
+        files[f"invalid/{name}.json"] = _dump(record)
+        expected[f"{name}.json"] = {"base": base, "stage": stage, "code": code, "pointer": where}
+    for name, (text, code) in INVALID_TEXT.items():
+        files[f"invalid/{name}.json"] = text if text.endswith("\n") else text + "\n"
+        stage = "schema" if code == "format.not_object" else "parse"
+        expected[f"{name}.json"] = {
+            "base": "proposal-variant",
+            "stage": stage,
+            "code": code,
+            "pointer": "",
+        }
+    files["invalid/expected.json"] = _dump(dict(sorted(expected.items())))
+    return files
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--check", action="store_true", help="fail if the files are out of date")
+    args = parser.parse_args()
+    files = render()
+    stale = [
+        path
+        for path, content in files.items()
+        if not (HERE / path).is_file() or (HERE / path).read_text(encoding="utf-8") != content
+    ]
+    known = {str(p.relative_to(HERE)) for p in HERE.glob("*/*.json")}
+    extra = sorted(known - set(files))
+    if args.check:
+        for path in stale:
+            print(f"out of date: {path}", file=sys.stderr)
+        for path in extra:
+            print(f"not generated: {path}", file=sys.stderr)
+        return 1 if stale or extra else 0
+    for path, content in files.items():
+        (HERE / path).parent.mkdir(parents=True, exist_ok=True)
+        (HERE / path).write_text(content, encoding="utf-8")
+    for path in extra:
+        (HERE / path).unlink()
+    print(f"wrote {len(files)} files, removed {len(extra)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,16 @@
+{
+  "schema": "pilot.hello/v1",
+  "campaign": "demo-01",
+  "manifest": "sha256:71dff79b4bf0497c0ce4f39dd759dca023843336fc32cf1aace1f0da82806eb7",
+  "protocols": [
+    "pilot.policy/v1"
+  ],
+  "roles": [
+    "placement"
+  ],
+  "limits": {
+    "max_reply_bytes": 65536,
+    "reply_deadline_seconds": 30,
+    "max_corrections": 1
+  }
+}

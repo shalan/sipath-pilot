@@ -1,0 +1,24 @@
+{
+  "schema": "pilot.proposal/v1",
+  "campaign": "demo-01",
+  "request": "req-07",
+  "idempotency_key": "req-07-a",
+  "role": "placement",
+  "parent": {
+    "run": "run-1",
+    "graph": "g-42",
+    "attempt": "place.0"
+  },
+  "action": {
+    "kind": "variant",
+    "knob": "place.density",
+    "value": NaN
+  },
+  "evidence": [
+    "obs-07/rudy/peak",
+    "obs-07/sta/setup"
+  ],
+  "hypothesis": "More whitespace may ease congestion near the bus.",
+  "stop_if": "no_route_improvement",
+  "max_trials": 1
+}

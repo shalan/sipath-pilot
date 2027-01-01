@@ -1,0 +1,266 @@
+{
+  "bundle-altered-after-export.json": {
+    "base": "bundle",
+    "stage": "semantic",
+    "code": "semantic.inventory_mismatch",
+    "pointer": "/inventory"
+  },
+  "bundle-artifact-included-and-withheld.json": {
+    "base": "bundle",
+    "stage": "schema",
+    "code": "oneOf",
+    "pointer": "/artifacts/0"
+  },
+  "bundle-lineage-outside-interval.json": {
+    "base": "bundle",
+    "stage": "semantic",
+    "code": "semantic.lineage_out_of_bounds",
+    "pointer": "/candidate/lineage/1"
+  },
+  "bundle-segment-called-full.json": {
+    "base": "bundle",
+    "stage": "semantic",
+    "code": "semantic.interval_not_full",
+    "pointer": "/ledger/interval"
+  },
+  "campaign-budget-order.json": {
+    "base": "campaign",
+    "stage": "semantic",
+    "code": "semantic.budget_order",
+    "pointer": "/task/budgets"
+  },
+  "campaign-effective-execution.json": {
+    "base": "campaign",
+    "stage": "semantic",
+    "code": "semantic.execution_not_declared",
+    "pointer": "/execution/recorded"
+  },
+  "campaign-impossible-date.json": {
+    "base": "campaign",
+    "stage": "semantic",
+    "code": "semantic.invalid_timestamp",
+    "pointer": "/created"
+  },
+  "campaign-knob-not-in-platform.json": {
+    "base": "campaign",
+    "stage": "semantic",
+    "code": "semantic.knob_not_in_platform",
+    "pointer": "/task/allowed_edits/knobs/1"
+  },
+  "campaign-task-of-another-campaign.json": {
+    "base": "campaign",
+    "stage": "semantic",
+    "code": "semantic.campaign_mismatch",
+    "pointer": "/task/campaign"
+  },
+  "correction-with-free-text.json": {
+    "base": "correction",
+    "stage": "schema",
+    "code": "additionalProperties",
+    "pointer": ""
+  },
+  "execution-unflagged-emulation.json": {
+    "base": "execution-declared",
+    "stage": "semantic",
+    "code": "semantic.emulation_flag",
+    "pointer": "/emulated"
+  },
+  "execution-zero-threads.json": {
+    "base": "execution-declared",
+    "stage": "schema",
+    "code": "minimum",
+    "pointer": "/threads_per_trial"
+  },
+  "ledger-event-altered-payload.json": {
+    "base": "ledger-event-1",
+    "stage": "semantic",
+    "code": "semantic.digest_mismatch",
+    "pointer": "/digest"
+  },
+  "ledger-event-first-without-genesis.json": {
+    "base": "ledger-event-1",
+    "stage": "semantic",
+    "code": "semantic.genesis_prev",
+    "pointer": "/prev"
+  },
+  "observation-metric-without-unit.json": {
+    "base": "observation",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/metrics/0"
+  },
+  "parse-duplicate-key.json": {
+    "base": "proposal-variant",
+    "stage": "parse",
+    "code": "format.duplicate_key",
+    "pointer": ""
+  },
+  "parse-integer-out-of-range.json": {
+    "base": "proposal-variant",
+    "stage": "parse",
+    "code": "format.integer_out_of_range",
+    "pointer": ""
+  },
+  "parse-not-a-number.json": {
+    "base": "proposal-variant",
+    "stage": "parse",
+    "code": "format.non_finite_number",
+    "pointer": ""
+  },
+  "parse-not-an-object.json": {
+    "base": "proposal-variant",
+    "stage": "schema",
+    "code": "format.not_object",
+    "pointer": ""
+  },
+  "parse-truncated.json": {
+    "base": "proposal-variant",
+    "stage": "parse",
+    "code": "format.not_json",
+    "pointer": ""
+  },
+  "platform-inverted-bounds.json": {
+    "base": "platform",
+    "stage": "semantic",
+    "code": "semantic.knob_bounds",
+    "pointer": "/knobs/0"
+  },
+  "platform-knob-without-bounds.json": {
+    "base": "platform",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/knobs/0"
+  },
+  "proposal-action-extra-member.json": {
+    "base": "proposal-variant",
+    "stage": "schema",
+    "code": "additionalProperties",
+    "pointer": "/action"
+  },
+  "proposal-extra-member.json": {
+    "base": "proposal-variant",
+    "stage": "schema",
+    "code": "additionalProperties",
+    "pointer": ""
+  },
+  "proposal-missing-key.json": {
+    "base": "proposal-variant",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
+  },
+  "proposal-stop-with-cost.json": {
+    "base": "proposal-stop",
+    "stage": "schema",
+    "code": "not",
+    "pointer": ""
+  },
+  "proposal-unknown-action.json": {
+    "base": "proposal-variant",
+    "stage": "schema",
+    "code": "oneOf",
+    "pointer": "/action"
+  },
+  "proposal-unknown-version.json": {
+    "base": "proposal-variant",
+    "stage": "schema",
+    "code": "format.unknown_schema",
+    "pointer": "/schema"
+  },
+  "proposal-variant-without-cost.json": {
+    "base": "proposal-variant",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
+  },
+  "redaction-unchanged-inventory.json": {
+    "base": "redaction",
+    "stage": "semantic",
+    "code": "semantic.redaction_unchanged",
+    "pointer": "/redacted_inventory"
+  },
+  "result-code-of-another-class.json": {
+    "base": "result-regressed",
+    "stage": "semantic",
+    "code": "semantic.rejection_code_class",
+    "pointer": "/rejection_code"
+  },
+  "result-finished-before-started.json": {
+    "base": "result-improved",
+    "stage": "semantic",
+    "code": "semantic.time_order",
+    "pointer": "/finished"
+  },
+  "result-rejection-without-class.json": {
+    "base": "result-rejected-format",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
+  },
+  "result-rejection-wrong-class.json": {
+    "base": "result-rejected-format",
+    "stage": "schema",
+    "code": "const",
+    "pointer": "/rejection_class"
+  },
+  "result-success-with-rejection.json": {
+    "base": "result-improved",
+    "stage": "schema",
+    "code": "not",
+    "pointer": ""
+  },
+  "review-record-wrong-count.json": {
+    "base": "review-record",
+    "stage": "semantic",
+    "code": "semantic.ledger_count",
+    "pointer": "/ledger/count"
+  },
+  "task-malformed-digest.json": {
+    "base": "task",
+    "stage": "schema",
+    "code": "pattern",
+    "pointer": "/source/digest"
+  },
+  "task-path-escapes-root.json": {
+    "base": "task",
+    "stage": "schema",
+    "code": "pattern",
+    "pointer": "/allowed_edits/rtl_paths/0"
+  },
+  "verdict-eligible-with-failed-check.json": {
+    "base": "verdict-failed-check",
+    "stage": "semantic",
+    "code": "semantic.eligible_with_open_check",
+    "pointer": "/eligible"
+  },
+  "verdict-exclusion-not-declared.json": {
+    "base": "verdict-excluded-scope",
+    "stage": "semantic",
+    "code": "semantic.exclusion_missing",
+    "pointer": "/checks/4/status"
+  },
+  "verdict-level-overstated.json": {
+    "base": "verdict-screening-l0",
+    "stage": "semantic",
+    "code": "semantic.level_mismatch",
+    "pointer": "/level"
+  },
+  "verdict-ranked-at-l0.json": {
+    "base": "verdict-screening-l0",
+    "stage": "semantic",
+    "code": "semantic.score_below_l1",
+    "pointer": "/score"
+  },
+  "verdict-unknown-level.json": {
+    "base": "verdict-ranked-l1",
+    "stage": "schema",
+    "code": "enum",
+    "pointer": "/checks/0/achieved"
+  },
+  "verdict-wrong-gain.json": {
+    "base": "verdict-ranked-l1",
+    "stage": "semantic",
+    "code": "semantic.score_arithmetic",
+    "pointer": "/score/gain"
+  }
+}

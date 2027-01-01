@@ -1,0 +1,14 @@
+{
+  "schema": "pilot.review-record/v1",
+  "campaign": "demo-01",
+  "manifest": "sha256:71dff79b4bf0497c0ce4f39dd759dca023843336fc32cf1aace1f0da82806eb7",
+  "ledger": {
+    "first_sequence": 0,
+    "last_sequence": 2,
+    "count": 2,
+    "start_prev": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "head": "sha256:f1bbb657e5fe02b1d52ff2f82b7367591d577afd3cb8db0e6e834a83b859ab0b"
+  },
+  "inventory": "sha256:3b61a02808585d552d87dc5ba1794d91f1a0b26d42fc58592af7c4dd092a117b",
+  "recorded": "2027-01-04T10:05:00Z"
+}

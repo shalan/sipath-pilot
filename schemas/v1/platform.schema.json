@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sipath-pilot:v1:platform",
+  "title": "pilot.platform/v1",
+  "description": "Target platform identity. Everything PDK-specific that can change a result is named here and bound into the campaign manifest.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "id",
+    "version",
+    "pdk",
+    "libraries",
+    "corners",
+    "extraction",
+    "decks",
+    "units",
+    "knobs"
+  ],
+  "properties": {
+    "schema": { "const": "pilot.platform/v1" },
+    "id": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "version": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "pdk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "revision"],
+      "properties": {
+        "name": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+        "revision": { "$ref": "urn:sipath-pilot:v1:common#/$defs/text" }
+      }
+    },
+    "libraries": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "kind", "digest"],
+        "properties": {
+          "name": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+          "kind": { "enum": ["standard_cell", "macro", "io"] },
+          "digest": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" }
+        }
+      }
+    },
+    "corners": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "process", "voltage_v", "temperature_c", "rc"],
+        "properties": {
+          "name": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+          "process": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+          "voltage_v": { "type": "number", "exclusiveMinimum": 0 },
+          "temperature_c": { "type": "number", "minimum": -273.15 },
+          "rc": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" }
+        }
+      }
+    },
+    "extraction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rules"],
+      "properties": {
+        "rules": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" }
+      }
+    },
+    "decks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["drc", "lvs"],
+      "properties": {
+        "drc": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" },
+        "lvs": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" },
+        "antenna": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" }
+      }
+    },
+    "units": {
+      "description": "Units every metric on this platform is reported in.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["time", "area", "power", "energy"],
+      "properties": {
+        "time": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "area": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "power": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "energy": { "type": "string", "minLength": 1, "maxLength": 16 }
+      }
+    },
+    "knobs": {
+      "description": "Permitted knobs and their bounds on this platform.",
+      "type": "array",
+      "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/knob" }
+    }
+  }
+}

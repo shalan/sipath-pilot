@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sipath-pilot:v1:redaction",
+  "title": "pilot.redaction/v1",
+  "description": "Binds a restricted export to the original bundle (plan section 18). It lists every field and artifact that was replaced, without carrying the private value.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "campaign", "original_inventory", "redacted_inventory", "entries"],
+  "properties": {
+    "schema": { "const": "pilot.redaction/v1" },
+    "campaign": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "original_inventory": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" },
+    "redacted_inventory": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" },
+    "entries": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          {
+            "title": "field",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["target", "record", "pointer", "replacement", "reason"],
+            "properties": {
+              "target": { "const": "field" },
+              "record": {
+                "description": "Bundle path of the record that held the field.",
+                "$ref": "urn:sipath-pilot:v1:common#/$defs/relpath"
+              },
+              "pointer": { "type": "string", "pattern": "^(/[^/]*)+$", "maxLength": 256 },
+              "replacement": {
+                "description": "The approved opaque reference or digest written in its place.",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "reason": { "enum": ["private", "licence", "other"] }
+            }
+          },
+          {
+            "title": "artifact",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["target", "digest", "reason"],
+            "properties": {
+              "target": { "const": "artifact" },
+              "digest": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" },
+              "reason": { "enum": ["private", "licence", "size", "other"] }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

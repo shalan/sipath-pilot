@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sipath-pilot:v1:observation",
+  "title": "pilot.observation/v1",
+  "description": "What the controller releases to a policy for one request. Only approved, visible evidence appears here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "campaign",
+    "request",
+    "role",
+    "parent",
+    "metrics",
+    "reports",
+    "legal_actions",
+    "deadline",
+    "remaining"
+  ],
+  "properties": {
+    "schema": { "const": "pilot.observation/v1" },
+    "campaign": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "request": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "role": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "parent": { "$ref": "urn:sipath-pilot:v1:common#/$defs/parent" },
+    "metrics": {
+      "type": "array",
+      "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/metric" }
+    },
+    "reports": {
+      "description": "Report references the policy may cite as evidence or ask to read.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/ref" }
+    },
+    "legal_actions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kinds", "knobs"],
+      "properties": {
+        "kinds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["variant", "read", "stop", "abstain"] }
+        },
+        "knobs": {
+          "description": "Knobs a variant may set on this request, with their bounds.",
+          "type": "array",
+          "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/knob" }
+        }
+      }
+    },
+    "deadline": { "$ref": "urn:sipath-pilot:v1:common#/$defs/timestamp" },
+    "remaining": { "$ref": "urn:sipath-pilot:v1:common#/$defs/resources" }
+  }
+}

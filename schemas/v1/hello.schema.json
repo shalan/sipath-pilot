@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sipath-pilot:v1:hello",
+  "title": "pilot.hello/v1",
+  "description": "First line the controller writes to a policy process. It offers protocol versions and states the reply limits.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "campaign", "manifest", "protocols", "roles", "limits"],
+  "properties": {
+    "schema": { "const": "pilot.hello/v1" },
+    "campaign": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "manifest": {
+      "description": "Digest of the frozen campaign manifest.",
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+    },
+    "protocols": {
+      "description": "Protocol versions the controller accepts, most preferred first.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/protocol" }
+    },
+    "roles": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" }
+    },
+    "limits": { "$ref": "urn:sipath-pilot:v1:common#/$defs/limits" }
+  }
+}

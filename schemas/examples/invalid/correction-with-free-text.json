@@ -1,0 +1,10 @@
+{
+  "schema": "pilot.correction/v1",
+  "campaign": "demo-01",
+  "request": "req-07",
+  "rejection_class": "format",
+  "code": "format.schema_violation",
+  "pointer": "/action/value",
+  "corrections_left": 0,
+  "message": "the hidden slack was -0.2 ns"
+}

@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sipath-pilot:v1:ledger-event",
+  "title": "pilot.ledger-event/v1",
+  "description": "One transition in the hash-chained ledger (plan section 18). The digest covers the previous digest and every other field of the event.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "campaign",
+    "manifest",
+    "sequence",
+    "event",
+    "kind",
+    "at",
+    "prev",
+    "payload",
+    "digest"
+  ],
+  "properties": {
+    "schema": { "const": "pilot.ledger-event/v1" },
+    "campaign": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "manifest": {
+      "description": "Digest of the frozen campaign manifest in force for this transition.",
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+    },
+    "sequence": { "$ref": "urn:sipath-pilot:v1:common#/$defs/count" },
+    "event": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "kind": {
+      "enum": [
+        "campaign_frozen",
+        "preflight",
+        "baseline",
+        "observation",
+        "proposal",
+        "rejection",
+        "reservation",
+        "dispatch",
+        "completion",
+        "charge",
+        "visible_grade",
+        "nomination",
+        "final_grade",
+        "cancellation",
+        "reconciliation",
+        "export"
+      ]
+    },
+    "at": { "$ref": "urn:sipath-pilot:v1:common#/$defs/timestamp" },
+    "prev": {
+      "description": "Digest of the previous event. The first event of a campaign uses 32 zero bytes.",
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+    },
+    "attempt": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "parent_attempt": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "idempotency_key": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "reservation": { "$ref": "urn:sipath-pilot:v1:common#/$defs/resources" },
+    "charge": { "$ref": "urn:sipath-pilot:v1:common#/$defs/resources" },
+    "payload": {
+      "description": "Kind-specific detail. Usually a record digest rather than the record.",
+      "type": "object"
+    },
+    "digest": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" }
+  }
+}
