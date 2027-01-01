@@ -1196,6 +1196,43 @@ INVALID: dict[str, Case] = {
         "semantic.timeout_with_job",
         "/rejection_code",
     ),
+    # A reply that gave no proposal caused no accepted work, whatever else it states.
+    **{
+        f"result-{kind}-charged-{name}": (
+            f"result-{base}",
+            put(f"costs/{name}", 1),
+            "semantic",
+            "semantic.no_proposal_charged",
+            f"/costs/{name}",
+        )
+        for kind, base in (("unanswered", "policy-timeout"), ("unparsed", "rejected-format"))
+        for name in ("proposals", "trials", "promotions")
+    },
+    "result-unanswered-as-a-retry": (
+        "result-policy-timeout",
+        put("retry_of", "place.1"),
+        "semantic",
+        "semantic.no_proposal_retry",
+        "/retry_of",
+    ),
+    "result-unparsed-as-a-retry": (
+        "result-rejected-format",
+        put("retry_of", "place.1"),
+        "semantic",
+        "semantic.no_proposal_retry",
+        "/retry_of",
+    ),
+    "result-policy-lost-with-job": (
+        "result-policy-lost",
+        # With a key, as a dispatched job must have: what is wrong is the job itself.
+        both(
+            put("execution", {"status": "failed", "exit_code": None}),
+            put("idempotency_key", "req-14-a"),
+        ),
+        "semantic",
+        "semantic.no_proposal_with_job",
+        "/execution/status",
+    ),
     "campaign-endpoint-not-approved": (
         "campaign-model-backed",
         put("permissions/endpoints", ["https://elsewhere.example/v1"]),

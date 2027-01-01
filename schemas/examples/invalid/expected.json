@@ -413,6 +413,12 @@
     "code": "required",
     "pointer": "/costs"
   },
+  "result-policy-lost-with-job.json": {
+    "base": "result-policy-lost",
+    "stage": "semantic",
+    "code": "semantic.no_proposal_with_job",
+    "pointer": "/execution/status"
+  },
   "result-policy-timeout-with-job.json": {
     "base": "result-policy-timeout",
     "stage": "semantic",
@@ -473,6 +479,30 @@
     "code": "required",
     "pointer": ""
   },
+  "result-unanswered-as-a-retry.json": {
+    "base": "result-policy-timeout",
+    "stage": "semantic",
+    "code": "semantic.no_proposal_retry",
+    "pointer": "/retry_of"
+  },
+  "result-unanswered-charged-promotions.json": {
+    "base": "result-policy-timeout",
+    "stage": "semantic",
+    "code": "semantic.no_proposal_charged",
+    "pointer": "/costs/promotions"
+  },
+  "result-unanswered-charged-proposals.json": {
+    "base": "result-policy-timeout",
+    "stage": "semantic",
+    "code": "semantic.no_proposal_charged",
+    "pointer": "/costs/proposals"
+  },
+  "result-unanswered-charged-trials.json": {
+    "base": "result-policy-timeout",
+    "stage": "semantic",
+    "code": "semantic.no_proposal_charged",
+    "pointer": "/costs/trials"
+  },
   "result-unanswered-without-code.json": {
     "base": "result-policy-timeout",
     "stage": "schema",
@@ -484,6 +514,30 @@
     "stage": "schema",
     "code": "required",
     "pointer": ""
+  },
+  "result-unparsed-as-a-retry.json": {
+    "base": "result-rejected-format",
+    "stage": "semantic",
+    "code": "semantic.no_proposal_retry",
+    "pointer": "/retry_of"
+  },
+  "result-unparsed-charged-promotions.json": {
+    "base": "result-rejected-format",
+    "stage": "semantic",
+    "code": "semantic.no_proposal_charged",
+    "pointer": "/costs/promotions"
+  },
+  "result-unparsed-charged-proposals.json": {
+    "base": "result-rejected-format",
+    "stage": "semantic",
+    "code": "semantic.no_proposal_charged",
+    "pointer": "/costs/proposals"
+  },
+  "result-unparsed-charged-trials.json": {
+    "base": "result-rejected-format",
+    "stage": "semantic",
+    "code": "semantic.no_proposal_charged",
+    "pointer": "/costs/trials"
   },
   "result-withdrawn-without-key.json": {
     "base": "result-withdrawn",

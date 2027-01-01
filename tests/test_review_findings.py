@@ -616,6 +616,10 @@ def test_06_the_outcome_and_the_execution_status_agree(example, outcome):
         if outcome in CLASS_OF:
             result["rejection_class"] = CLASS_OF[outcome]
         result["execution"] = {"status": status, "exit_code": None}
+        if outcome == "rejected_format":
+            # A reply that could not be parsed caused no accepted work, and the
+            # record may not charge any: only the execution status is varied here.
+            result["costs"].update(proposals=0, trials=0, promotions=0)
         accepted = check_record(result) == []
         assert accepted is (status in ALLOWED_STATUS[outcome]), (outcome, status)
 
@@ -677,8 +681,16 @@ def test_07_a_result_code_agrees_with_its_outcome(example, outcome):
         result.update(outcome=outcome, rejection_class=CLASS_OF[outcome], rejection_code=code)
         result["execution"] = {"status": status, "exit_code": None}
         issues = check_record(result)
-        timeouts = {"semantic.timeout_with_job", "semantic.timeout_without_job"}
-        accepted = all(issue.code in timeouts for issue in issues)
+        # Rules about what else such a record may state, which this test does not vary:
+        # whether a job stands behind a timeout, and what a reply that gave no proposal
+        # may be charged.
+        elsewhere = {
+            "semantic.timeout_with_job",
+            "semantic.timeout_without_job",
+            "semantic.no_proposal_with_job",
+            "semantic.no_proposal_charged",
+        }
+        accepted = all(issue.code in elsewhere for issue in issues)
         assert accepted is (code in CODES_FOR[outcome]), (outcome, code)
 
 

@@ -1,0 +1,32 @@
+{
+  "schema": "pilot.result/v1",
+  "campaign": "demo-01",
+  "origin": "proposal",
+  "request": "req-14",
+  "attempt": "req-14.reply.0",
+  "outcome": "infrastructure_error",
+  "rejection_class": "infrastructure",
+  "rejection_code": "infrastructure.policy_lost",
+  "artifacts": [],
+  "measurements": [],
+  "revisions": {
+    "policy": "0.1.0a1",
+    "harness": "0.1.0a1"
+  },
+  "execution": {
+    "status": "failed",
+    "exit_code": null
+  },
+  "costs": {
+    "turns": 1,
+    "proposals": 0,
+    "promotions": 0,
+    "trials": 0,
+    "cpu_seconds": 0,
+    "wall_seconds": 0
+  },
+  "retry_of": null,
+  "started": "2027-01-04T09:50:00Z",
+  "finished": "2027-01-04T09:50:05Z",
+  "idempotency_key": "req-14-a"
+}

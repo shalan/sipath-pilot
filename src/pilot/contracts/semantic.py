@@ -274,6 +274,49 @@ def check_result(result: Mapping[str, Any]) -> list[Issue]:
                 "a reply that never arrived dispatched nothing",
             )
         )
+    if result["outcome"] == "rejected_format" or code in _UNANSWERED:
+        out += _no_proposal(result, code, dispatched)
+    return out
+
+
+_UNANSWERED = ("infrastructure.policy_timeout", "infrastructure.policy_lost")
+"""The codes of a request the policy never answered."""
+_ACCEPTED_WORK = ("proposals", "trials", "promotions")
+"""The charges that only follow a proposal that was read and accepted."""
+
+
+def _no_proposal(result: Mapping[str, Any], code: str | None, dispatched: bool) -> list[Issue]:
+    """Hold a result that says no proposal was read to everything that follows from it.
+
+    A reply that could not be parsed and a request that was never answered
+    gave the controller no proposal. So nothing was accepted, nothing was
+    sent to a worker and nothing was promoted, and the attempt is not a
+    worker's retry of another. The turn is charged all the same, and so are
+    tokens a model spent on a reply that could not be used. (A job under a
+    reply that timed out is reported by the rule above, under its own code.)
+    """
+    out: list[Issue] = []
+    if dispatched and code != "infrastructure.policy_timeout":
+        out.append(
+            _issue(
+                "no_proposal_with_job",
+                ("execution", "status"),
+                "a reply that gave no proposal dispatched nothing",
+            )
+        )
+    for name in _ACCEPTED_WORK:
+        if result["costs"].get(name):
+            out.append(
+                _issue(
+                    "no_proposal_charged",
+                    ("costs", name),
+                    "a reply that gave no proposal is not charged for accepted work",
+                )
+            )
+    if result["retry_of"] is not None:
+        out.append(
+            _issue("no_proposal_retry", ("retry_of",), "only a job a worker ran is run again")
+        )
     return out
 
 
