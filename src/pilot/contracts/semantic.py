@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import math
 import sys
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
+from fractions import Fraction
 from typing import Any
 
 from pilot.canonical import MAX_SAFE_INTEGER, FormatError
@@ -286,14 +287,27 @@ def _close(actual: float, expected: float) -> bool:
 
 
 _SMALLEST_NORMAL = sys.float_info.min
-_STEP_BITS = 1074
-"""Below the normal range doubles are a fixed step of 2**-1074 apart."""
-_STEP_SLACK = 1 / 16
-"""Allowance, in steps, for how an exponential is computed, beside the half step of rounding."""
+_STEP = Fraction(1, 2**1074)
+"""Below the normal range doubles are this fixed step apart."""
+_HALF = Fraction(1, 2)
+_RELATIVE = Fraction(1, 10**9)
+"""``_RELATIVE_TOLERANCE`` as an exact number."""
+_ARITHMETIC = Fraction(1, 2**38)
+"""How far a gain computed in doubles can lie from the exact one, as a share of it.
+
+A log gain is a mean of differences of logarithms. Where the gain is below
+the normal range those logarithms are as large as 745, and a double of that
+size is known to about 1.1e-13. A few such errors add up in the mean, so the
+exponent is known to about 1e-12 and the gain to about one part in 10**12.
+Two to the power of -38 is 3.6e-12.
+"""
 
 
-def _close_gain(actual: float, log_gain: float) -> bool:
+def _close_gain(actual: float, log_gain: float, ratios: Sequence[Fraction]) -> bool:
     """Whether a stated gain is exp(``log_gain``), at the scale of the gain itself.
+
+    ``ratios`` are the cost ratios the log gain is the mean logarithm of, as
+    exact numbers. The gain is their geometric mean.
 
     A gain is strictly positive and can be any size: 1e-15 is a gain, and
     5e-10 is not that gain. So the comparison is relative only. An absolute
@@ -304,27 +318,36 @@ def _close_gain(actual: float, log_gain: float) -> bool:
     records, because doubles there are a fixed step apart: the double
     nearest to a value can be further from it than one part in a billion,
     up to a factor of two at the very bottom. So there the double nearest to
-    the exponential, which is the correctly rounded gain, is accepted as
-    well. Its neighbours are not. A neighbouring double is a different
-    ratio, however few steps away it is.
+    the gain, which is the correctly rounded gain, is accepted as well. Its
+    neighbours are not. A neighbouring double is a different ratio, however
+    few steps away it is. A gain that lies exactly halfway between two
+    doubles has two nearest doubles, and either is accepted.
 
-    That comparison is made in units of the step, where the numbers are
-    ordinary ones. It then depends neither on how the platform rounds a
-    result it cannot represent, nor on products that are themselves rounded
-    to whole steps.
+    Which double is nearest is decided on exact numbers, not on a computed
+    exponential: the stated gain is nearest when the product of the ratios
+    lies between the cubes (for three ratios) of the two midpoints beside it.
+    Nothing is rounded in that test, so it has no allowance of its own. The
+    one allowance is for whoever wrote the record with ordinary doubles: a
+    gain computed that way can miss the exact one by ``_ARITHMETIC`` of
+    itself, and can therefore fall on the other side of a midpoint it is
+    that close to. Only there are two doubles accepted for a gain that is
+    not a tie.
     """
     if not actual > 0:
         return False
     expected = math.exp(log_gain)
     if max(actual, expected) >= _SMALLEST_NORMAL:
         return abs(actual - expected) <= _RELATIVE_TOLERANCE * max(actual, expected)
-    # Half a step is the rounding. The rest covers the arithmetic of this
-    # test and of the library that produced the gain, and is far from
-    # reaching the next double.
-    steps = math.ldexp(actual, _STEP_BITS)
-    exact = math.exp(log_gain + _STEP_BITS * math.log(2.0))
-    allowed = max(_RELATIVE_TOLERANCE * max(steps, exact), 0.5 + _STEP_SLACK)
-    return abs(steps - exact) <= allowed
+    # Everything from here on is exact. In units of the step, the stated gain
+    # is a whole number and the true gain is the root of ``product``.
+    steps = Fraction(actual) / _STEP
+    power = len(ratios)
+    product = Fraction(1)
+    for ratio in ratios:
+        product *= ratio / _STEP
+    lowest = min((steps - _HALF) / (1 + _ARITHMETIC), steps * (1 - _RELATIVE))
+    highest = max((steps + _HALF) / (1 - _ARITHMETIC), steps / (1 - _RELATIVE))
+    return lowest**power <= product <= highest**power
 
 
 _MAX_LOG_GAIN = math.log(MAX_SAFE_INTEGER)
@@ -344,10 +367,12 @@ def log_ratio(baseline: float, candidate: float) -> float:
 def _score(score: Mapping[str, Any]) -> list[Issue]:
     out: list[Issue] = []
     total = 0.0
+    ratios = []
     for name in ("energy", "performance", "area"):
         term = score[name]
         expected = log_ratio(term["baseline"], term["candidate"])
         total += expected
+        ratios.append(Fraction(term["baseline"]) / Fraction(term["candidate"]))
         if not _close(term["log_ratio"], expected):
             out.append(
                 _issue(
@@ -372,7 +397,7 @@ def _score(score: Mapping[str, Any]) -> list[Issue]:
                 "the costs differ by more than a gain can express",
             )
         )
-    elif not _close_gain(score["gain"], mean):
+    elif not _close_gain(score["gain"], mean, ratios):
         out.append(_issue("score_arithmetic", ("score", "gain"), "must equal exp(log_gain)"))
     return out
 
