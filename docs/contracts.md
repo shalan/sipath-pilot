@@ -136,7 +136,8 @@ Building the controller showed what the contracts lacked. Each change is additiv
 | `pilot.result/v1` | **Changed:** a result that names `revisions.model` requires `sampling`, and so `sampling.constrained`: `true`, `false`, or `null` when it could not be confirmed. Revision 4 let a model-backed result leave the member out, which made "not recorded" look like "unknown". A result without `revisions.model` is unaffected. |
 | `pilot.ledger-event/v1` | `reconciliation`: new quarantine reason `lease_refused`, for a lease the worker would not accept because it holds other work under it. It replaces the use of `spec_mismatch` for that case, so the ledger alone says that nothing was started and no trial is due. |
 | `pilot.campaign/v1` | Semantic rule only, no schema change: a metric named in `measurement.objective.costs` has at most 118 characters (`semantic.cost_name_too_long`). A missing cost is reported as `objective.<metric>`, and that name must itself be an identifier of at most 128. A longer name validated under revision 4 and then left the baseline ungradeable. |
-| `pilot.verdict/v1` | Semantic rule only, no schema change: `score.gain` is compared with `exp(log_gain)` at the scale of the gain, and below the normal range of a double with the double nearest to it. See [Score arithmetic](#score-arithmetic-revision-5). |
+| `pilot.verdict/v1` | Semantic rule only, no schema change: `score.gain` is compared with `exp(log_gain)` at the scale of the gain, and below the normal range of a double with the double nearest to it, decided in exact arithmetic. See [Score arithmetic](#score-arithmetic-revision-5). |
+| `pilot.result/v1` | Semantic rule only, no schema change: a result that says no proposal was read (`rejected_format`, `infrastructure.policy_timeout`, `infrastructure.policy_lost`) dispatched nothing, charges no proposal, trial or promotion, and is no retry (`semantic.no_proposal_with_job`, `semantic.no_proposal_charged`, `semantic.no_proposal_retry`). See [A reply that gave no proposal](#a-reply-that-gave-no-proposal-revision-5). |
 
 ### Compatibility between revisions
 
@@ -373,6 +374,18 @@ The schema ties it to the outcome:
 
 A `succeeded` job has exit code 0 or null, a `failed` one anything but 0, and an attempt that dispatched nothing has none. A step-timeout code needs a job; a reply-timeout code needs there to be none.
 
+### A reply that gave no proposal (revision 5)
+
+Three results say that the controller got no proposal to act on: outcome `rejected_format` (the reply could not be parsed), and the codes `infrastructure.policy_timeout` and `infrastructure.policy_lost` (the request was never answered). The rest of such a record must agree with that:
+
+| Member | Rule | Code |
+| --- | --- | --- |
+| `execution.status` | `not_dispatched`. Nothing was sent to a worker. | The schema for `rejected_format`, `semantic.timeout_with_job` for a reply timeout, `semantic.no_proposal_with_job` for a lost policy |
+| `costs.proposals`, `costs.trials`, `costs.promotions` | Zero. Those are charged for a proposal that was accepted, a job that was started and a candidate that was promoted. | `semantic.no_proposal_charged` |
+| `retry_of` | `null`. Only a job a worker ran is run again. | `semantic.no_proposal_retry` |
+
+The turn is still charged, and so are the tokens of a reply that could not be used. The rule is about the record agreeing with itself and holds with or without an `idempotency_key`. It does not reach results that followed an accepted proposal: a withdrawn reservation, a read, and a worker's retry keep their charges and their lineage.
+
 ### Costs (revision 2)
 
 `costs` records everything the attempt was charged, including a rejected or stale reply. Six members are always present: `turns`, `proposals`, `promotions`, `trials`, `cpu_seconds` and `wall_seconds`. A zero is therefore stated and never implied by absence.
@@ -414,7 +427,11 @@ The stated values are compared with the recomputed ones under these allowances:
 | --- | --- | --- |
 | `log_ratio`, `log_gain` | Relative 1e-9, or absolute 1e-9 | A logarithm may be zero, where a relative allowance is no allowance. |
 | `gain` | Relative 1e-9 of the larger of the two values. | A gain is strictly positive and can be any size. An absolute allowance would accept every value below it as equal to every other: under revision 4, a stated gain of 5e-10 passed where the computed one was 1e-15. |
-| `gain`, below the normal range of a double (about 2.2e-308) | The larger of relative 1e-9 and 9/16 of one step of the smallest spacing (2^-1074, about 4.9e-324). | Doubles there are a fixed step apart, so the correctly rounded gain can be further than one part in a billion from the exponential: at the very bottom one step is a factor of two. Half a step is that rounding, and the sixteenth beside it covers how an exponential is computed. It never reaches a neighbouring double, so only the double nearest to `exp(log_gain)` is accepted, or either of two when the exponential lies halfway between them. |
+| `gain`, below the normal range of a double (about 2.2e-308) | Relative 1e-9, or the double nearest to the gain. | Doubles there are a fixed step apart (2^-1074, about 4.9e-324), so the correctly rounded gain can be further than one part in a billion from the gain itself: at the very bottom one step is a factor of two. The nearest double is therefore accepted, and its neighbours are not. |
+
+**Nearest is decided exactly.** Below the normal range the comparison uses no computed exponential. The gain is the geometric mean of the three cost ratios, and the costs are exact numbers. A stated gain of `k` steps is nearest when the product of the three ratios lies between the cubes of `k - 1/2` and `k + 1/2` steps, and that is tested in rational arithmetic with nothing rounded. So 1.45 steps is 1 step and not 2, and 1.55 steps is 2 and not 1. A gain exactly halfway between two doubles has two nearest doubles, and either is accepted: that is the only tie.
+
+One allowance remains, for the writer. A gain computed in doubles as `exp(log_gain)` can miss the exact gain by a few parts in 10^12, because logarithms of numbers this small are as large as 745 and are themselves rounded. Such a gain can land on the other side of a midpoint it is that close to. The two midpoints are therefore moved outwards by 2^-38 (3.6e-12) of the gain, and a second double is accepted for a gain that is not a tie only within that distance of a midpoint.
 
 A stated `gain` that is not positive is refused. There is no absolute allowance at any size: at the bottom of the range, a stated gain of 2, 3, 4 or 5 steps where the computed one is 1 step is refused like any other wrong ratio.
 - The arithmetic is checked as a difference of logarithms, which is finite for any two positive costs. Costs so far apart that no gain can express them are reported as `semantic.score_out_of_range` (revision 2).

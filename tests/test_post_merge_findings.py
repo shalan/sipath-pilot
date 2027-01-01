@@ -13,6 +13,7 @@ review opened (32 and 33).
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 import math
@@ -24,6 +25,7 @@ import pytest
 
 from conftest import ROOT
 from pilot.contracts import check_record, qualify_verdict
+from pilot.controller.engine import EngineError
 from pilot.controller.grade import failed_checks, qualifies, unmeasured
 from pilot.controller.state import LedgerError, replay
 from pilot.workers.base import JobStatus, LeaseConflict, WorkerError, exit_kind, identity_problem
@@ -1844,3 +1846,598 @@ def test_33_every_proposal_result_of_a_campaign_is_keyed_or_says_why_not(tmp_pat
             assert check_record(result) == []
             if result["origin"] == "proposal":
                 assert result["idempotency_key"], result["attempt"]
+
+
+# == R2-01 == below the normal range the nearest double is decided exactly ====================
+
+ARITHMETIC = {("semantic.score_arithmetic", "/score/gain")}
+
+
+def steps_of(baseline, candidate, stated: int) -> dict:
+    """A verdict whose three costs are ``baseline`` steps over ``candidate``."""
+    return scored(baseline * STEP, candidate, stated * STEP)
+
+
+def refused_both_ways(verdict: dict) -> bool:
+    qualified = [issue.code for issue in qualify_verdict(verdict, load("campaign"))]
+    return found(verdict) == ARITHMETIC and qualified == ["semantic.score_arithmetic"]
+
+
+def accepted_both_ways(verdict: dict) -> bool:
+    return check_record(verdict) == [] and qualify_verdict(verdict, load("campaign")) == []
+
+
+def test_r2_01_the_reproduction_of_the_finding():
+    u = math.ulp(0.0)
+    for n, nearest, other in [(29, 1, 2), (31, 2, 1)]:
+        assert n * u / 20 == nearest * u
+        assert not check_record(scored(n * u, 20, nearest * u))
+        v = scored(n * u, 20, other * u)
+        assert check_record(v) and qualify_verdict(v, load("campaign"))
+
+
+@pytest.mark.parametrize(
+    ("below", "above", "denominator", "low", "high"),
+    [
+        # 1.45 and 1.55 steps, as in the finding, then ever closer to one and a half.
+        (29, 31, 20, 1, 2),
+        (1499, 1501, 1000, 1, 2),
+        (1499999, 1500001, 10**6, 1, 2),
+        (1499999999, 1500000001, 10**9, 1, 2),
+        (3 * 2**32 - 1, 3 * 2**32 + 1, 2**33, 1, 2),
+        # Other midpoints: two and a half, seven and a half, and one far up.
+        (2499, 2501, 1000, 2, 3),
+        (7499999, 7500001, 10**6, 7, 8),
+        (2 * 10**6 + 999, 2 * 10**6 + 1001, 2000, 1000, 1001),
+    ],
+)
+def test_r2_01_each_side_of_a_midpoint_has_one_nearest_double(below, above, denominator, low, high):
+    assert accepted_both_ways(steps_of(below, denominator, low))
+    assert refused_both_ways(steps_of(below, denominator, high))
+    assert accepted_both_ways(steps_of(above, denominator, high))
+    assert refused_both_ways(steps_of(above, denominator, low))
+    # Neither side reaches the doubles beyond its two neighbours.
+    for numerator in (below, above):
+        assert refused_both_ways(steps_of(numerator, denominator, high + 1))
+        if low > 1:
+            assert refused_both_ways(steps_of(numerator, denominator, low - 1))
+
+
+@pytest.mark.parametrize(
+    ("numerator", "denominator", "low"),
+    [(3, 2, 1), (5, 2, 2), (15, 2, 7), (2001, 2, 1000), (3 * 2**40, 2**41, 1)],
+)
+def test_r2_01_an_exact_tie_has_two_nearest_doubles(numerator, denominator, low):
+    assert accepted_both_ways(steps_of(numerator, denominator, low))
+    assert accepted_both_ways(steps_of(numerator, denominator, low + 1))
+    assert refused_both_ways(steps_of(numerator, denominator, low + 2))
+    if low > 1:
+        assert refused_both_ways(steps_of(numerator, denominator, low - 1))
+
+
+def three(ratios, stated: int) -> dict:
+    """A verdict with a different cost ratio for each term, each a count of steps."""
+    verdict = load("verdict-ranked-l1")
+    total = 0.0
+    for term, count in zip(("energy", "performance", "area"), ratios, strict=True):
+        ratio = math.log(count * STEP) - math.log(1.0)
+        total += ratio
+        verdict["score"][term].update(baseline=count * STEP, candidate=1.0, log_ratio=ratio)
+    verdict["score"].update(log_gain=total / 3, gain=stated * STEP)
+    return verdict
+
+
+@pytest.mark.parametrize(
+    ("ratios", "right", "wrong"),
+    [
+        # The gain is the geometric mean. 1, 2 and 4 steps give exactly 2 steps.
+        ((1, 2, 4), (2,), (1, 3)),
+        # 1, 1 and 3 steps give the cube root of 3: 1.44 steps.
+        ((1, 1, 3), (1,), (2,)),
+        # 1, 1 and 4 steps give 1.59 steps.
+        ((1, 1, 4), (2,), (1, 3)),
+        # 1, 3 and 9 steps give exactly 3 steps.
+        ((1, 3, 9), (3,), (2, 4)),
+        # 3, 3 and 3375 steps over 8 would be a tie; these are not steps, so see below.
+        ((5, 25, 125), (25,), (24, 26)),
+    ],
+)
+def test_r2_01_the_nearest_double_of_three_different_ratios(ratios, right, wrong):
+    for stated in right:
+        assert accepted_both_ways(three(ratios, stated)), stated
+    for stated in wrong:
+        assert refused_both_ways(three(ratios, stated)), stated
+
+
+def test_r2_01_a_tie_of_three_different_ratios():
+    """27/8 of a step, a step and a step have a geometric mean of exactly 1.5 steps."""
+    verdict = load("verdict-ranked-l1")
+    terms = {"energy": (27 * STEP, 8.0), "performance": (STEP, 1.0), "area": (STEP, 1.0)}
+    total = 0.0
+    for term, (baseline, candidate) in terms.items():
+        ratio = math.log(baseline) - math.log(candidate)
+        total += ratio
+        verdict["score"][term].update(baseline=baseline, candidate=candidate, log_ratio=ratio)
+    verdict["score"]["log_gain"] = total / 3
+    for stated, accepted in ((1, True), (2, True), (3, False)):
+        verdict["score"]["gain"] = stated * STEP
+        assert (check_record(verdict) == []) is accepted, stated
+        assert (qualify_verdict(verdict, load("campaign")) == []) is accepted, stated
+
+
+def test_r2_01_the_one_allowance_is_the_arithmetic_of_a_double():
+    """Two doubles are accepted for a gain that is not a tie only next to a midpoint.
+
+    A gain computed as exp(log_gain) in doubles can miss the exact one by a
+    few parts in 10**12, and so land across a midpoint it is that close to.
+    The allowance is 2**-38 of the gain, and nothing beyond it.
+    """
+    # One and a half steps less one part in 2**42: nearer to one step, and within
+    # the allowance of the midpoint.
+    inside = (3 * 2**42 - 3, 2**43)
+    assert accepted_both_ways(steps_of(*inside, 1))
+    assert accepted_both_ways(steps_of(*inside, 2))
+    # Less one part in 2**34: outside it. The further double is another gain.
+    outside = (3 * 2**34 - 3, 2**35)
+    assert accepted_both_ways(steps_of(*outside, 1))
+    assert refused_both_ways(steps_of(*outside, 2))
+    # And from above.
+    assert accepted_both_ways(steps_of(3 * 2**42 + 3, 2**43, 1))
+    assert refused_both_ways(steps_of(3 * 2**34 + 3, 2**35, 1))
+
+
+@pytest.mark.parametrize("denominator", [1, 2, 3, 7, 20, 1000, 2**20 + 1])
+def test_r2_01_a_gain_computed_in_doubles_is_always_accepted(denominator):
+    """What a writer gets from exp(log_gain) is never refused, ties and midpoints included."""
+    for numerator in range(1, 400):
+        baseline = numerator * STEP
+        gain = math.exp(math.log(baseline) - math.log(denominator))
+        if gain > 0:
+            verdict = scored(baseline, denominator, gain)
+            assert check_record(verdict) == [], (numerator, denominator)
+
+
+def test_r2_01_the_exact_step_controls_still_hold():
+    assert accepted_both_ways(steps_of(1, 1.0, 1))
+    for factor in (2, 3, 4, 5):
+        assert refused_both_ways(steps_of(1, 1.0, factor)), factor
+    # Ordinary gains keep the relative allowance and nothing else.
+    assert check_record(scored(1e-15, 1, 1e-15)) == []
+    assert check_record(scored(1e-15, 1, 1e-15 * (1 + 5e-10))) == []
+    assert found(scored(1e-15, 1, 1e-15 * (1 + 5e-9))) == ARITHMETIC
+    # Far enough up in the subnormal range one step is within one part in a billion.
+    high = 2**40
+    assert check_record(steps_of(high, 1.0, high + 1)) == []
+    assert found(steps_of(high, 1.0, high + 2**12)) == ARITHMETIC
+
+
+def test_r2_01_the_contract_notes_state_the_rule():
+    text = (DOCS / "contracts.md").read_text(encoding="utf-8")
+    section = text.split("### Score arithmetic", 1)[1].split("\n### ", 1)[0]
+    assert "9/16" not in text and "sixteenth" not in text
+    assert "**Nearest is decided exactly.**" in section
+    assert "2^-38" in section and "that is the only tie" in section
+
+
+# == R2-02 == the exit of a job is judged before its report ====================================
+
+
+def reporting(change, transient=None, attempts=("var.1",)):
+    """A worker that changes the report of the ended jobs of ``attempts``."""
+
+    class Changed(SimWorker):
+        def _changed(self, status):
+            if status is None or not status.finished:
+                return status
+            if self._load(status.lease)["record"]["attempt"] not in attempts:
+                return status
+            status = replace(status, report=change(status.report))
+            return status if transient is None else replace(status, transient=transient)
+
+        def poll(self, job):
+            return self._changed(super().poll(job))
+
+        def lookup(self, lease):
+            return self._changed(super().lookup(lease))
+
+    return Changed
+
+
+def nothing(report):
+    return None
+
+
+def without(member):
+    def change(report):
+        return {key: value for key, value in report.items() if key != member}
+
+    return change
+
+
+def with_worker(run, kind):
+    """Give a campaign this kind of worker, now and after every restart."""
+    run.new_worker = lambda: kind(run.root / "worker", run.record, run.sim)
+    run.worker = run.new_worker()
+    return run
+
+
+def interrupted_with(tmp_path, kind, nth, mode, worker, settings, **changes):
+    """As ``interrupted``, for a campaign with a worker of its own kind."""
+    probe = with_worker(campaign(tmp_path / "probe", settings=settings, **changes), worker)
+    with contextlib.suppress(EngineError):
+        probe.run()
+    at = [index for index, name in enumerate(probe.kinds()) if name == kind][nth]
+    run = with_worker(campaign(tmp_path / "run", settings=settings, **changes), worker)
+    assert crash(run, at, mode) == kind
+    return run
+
+
+def test_r2_02_the_reproduction_of_the_finding(tmp_path):
+    class NoReport(SimWorker):
+        def poll(self, job):
+            s = super().poll(job)
+            return replace(s, report=None) if s.exit_code == -9 else s
+
+    r = campaign(tmp_path, settings=sim(bad_exit(-9, transient=True)))
+    r.worker = NoReport(r.root / "worker", r.record, r.sim)
+    r.run()
+    assert completion_of(r, "var.1")["payload"]["transient"] is True
+    assert "var.1.r1" in started(r)
+
+
+@pytest.mark.parametrize("code", [-9, -64, 1, 255])
+@pytest.mark.parametrize(
+    "change", [nothing, without("checks"), without("measurements"), lambda report: "no report"]
+)
+def test_r2_02_a_failing_exit_is_retried_whatever_became_of_the_report(tmp_path, code, change):
+    run = with_worker(campaign(tmp_path, settings=sim(bad_exit(code))), reporting(change))
+    state = run.run()
+    done = completion_of(run, "var.1")["payload"]
+    assert (done["status"], done["code"]) == ("failed", "infrastructure.tool_error")
+    assert done["transient"] is True and "no_retry" not in done
+    assert retries_of(run, "var.1") == ["var.1.r1"]
+    result = result_of(run, "var.1")
+    assert result["execution"] == {"status": "failed", "exit_code": code if code > 0 else None}
+    assert (result["measurements"], result["artifacts"]) == ([], [])
+    # The trial and the time the job used are charged as for any failed job.
+    intact = campaign(tmp_path / "intact", settings=sim(bad_exit(code)))
+    intact.run()
+    assert result["costs"] == result_of(intact, "var.1")["costs"]
+    assert result_of(run, "var.1.r1")["outcome"] == "improved"
+    assert state.nomination["attempt"] == "var.1.r1"
+    assert not [e for e in run.of("visible_grade") if e["attempt"] == "var.1"]
+    check_invariants(run)
+
+
+def test_r2_02_a_failing_exit_the_worker_did_not_call_transient_is_final(tmp_path):
+    settings = sim(bad_exit(-9, transient=False))
+    run = with_worker(campaign(tmp_path, settings=settings), reporting(nothing))
+    run.run()
+    done = completion_of(run, "var.1")["payload"]
+    assert (done["status"], done["transient"]) == ("failed", False)
+    assert retries_of(run, "var.1") == []
+    assert result_of(run, "var.1")["execution"]["status"] == "failed"
+
+
+def test_r2_02_the_retry_is_bounded_and_subject_to_the_budget(tmp_path):
+    # Both the attempt and its retry are killed and report nothing: one retry, no more.
+    twice = sim(bad_exit(-9), bad_exit(-9, attempt="var.1.r1"))
+    both = reporting(nothing, attempts=("var.1", "var.1.r1"))
+    run = with_worker(campaign(tmp_path / "twice", settings=twice), both)
+    run.run()
+    assert retries_of(run, "var.1") == ["var.1.r1"]
+    assert retries_of(run, "var.1.r1") == []
+    assert completion_of(run, "var.1.r1")["payload"]["transient"] is True
+    # With no trial left there is no retry, and the completion says why.
+    tight = campaign(
+        tmp_path / "tight", settings=sim(bad_exit(-9)), **{"task/budgets/max_trials": 2}
+    )
+    with_worker(tight, reporting(nothing)).run()
+    done = completion_of(tight, "var.1")["payload"]
+    assert done["transient"] is True and done["no_retry"] == "max_trials"
+    assert retries_of(tight, "var.1") == []
+
+
+@pytest.mark.parametrize("mode", ["after the failure", "after the retry is reserved"])
+def test_r2_02_the_retry_happens_once_across_a_restart(tmp_path, mode):
+    settings = sim(bad_exit(-9), duration_polls=3)
+    kind = reporting(nothing)
+    if mode == "after the failure":
+        run = interrupted_with(tmp_path, "completion", 1, "after", kind, settings)
+        assert completion_of(run, "var.1")["payload"]["transient"] is True
+        assert retries_of(run, "var.1") == []
+    else:
+        run = interrupted_with(tmp_path, "reservation", 2, "after", kind, settings)
+        assert retries_of(run, "var.1") == ["var.1.r1"]
+    resume(run)
+    assert retries_of(run, "var.1") == ["var.1.r1"]
+    assert result_of(run, "var.1.r1")["outcome"] == "improved"
+    assert retries_of(run, "var.1.r1") == []
+    check_invariants(run)
+
+
+def test_r2_02_a_killed_job_found_by_a_restarted_controller_is_settled_the_same(tmp_path):
+    """The lookup of a new process finds the job ended by a signal, with no report."""
+    settings = sim(bad_exit(-9), duration_polls=1)
+    run = interrupted_with(tmp_path, "dispatch", 1, "after", reporting(nothing), settings)
+    held = run.worker.lookup(job_of(run, "var.1")["lease"])
+    while not held.finished:
+        run.worker.poll(held.job)
+        held = run.worker.lookup(job_of(run, "var.1")["lease"])
+    assert (held.exit_code, held.report) == (-9, None)
+    resume(run)
+    done = completion_of(run, "var.1")["payload"]
+    assert (done["status"], done["transient"]) == ("failed", True)
+    assert retries_of(run, "var.1") == ["var.1.r1"]
+    check_invariants(run)
+
+
+@pytest.mark.parametrize("exit_code", [0, None])
+@pytest.mark.parametrize("change", [nothing, without("checks")])
+def test_r2_02_a_clean_or_unknown_exit_still_needs_a_usable_report(tmp_path, exit_code, change):
+    """Running the job again would report the same, whatever the worker says of it."""
+    settings = sim(bad_exit(exit_code, transient=True))
+    kind = reporting(change, transient=True)
+    run = with_worker(campaign(tmp_path, settings=settings), kind)
+    run.run()
+    done = completion_of(run, "var.1")["payload"]
+    assert (done["status"], done["code"]) == ("failed", "infrastructure.tool_error")
+    assert done["transient"] is False
+    assert retries_of(run, "var.1") == []
+    assert result_of(run, "var.1")["execution"] == {"status": "succeeded", "exit_code": exit_code}
+    assert result_of(run, "var.1")["outcome"] == "infrastructure_error"
+
+
+@pytest.mark.parametrize("code", [256, -65, "1", 1.5, True])
+def test_r2_02_a_malformed_exit_stays_a_quarantine_with_or_without_a_report(tmp_path, code):
+    run = with_worker(campaign(tmp_path, settings=sim(bad_exit(code))), reporting(nothing))
+    run.run()
+    found_ = [e["payload"] for e in run.of("reconciliation") if e["attempt"] == "var.1"]
+    assert [p["reason"] for p in found_ if p["finding"] == "quarantined"] == ["malformed_status"]
+    assert result_of(run, "var.1")["execution"] == {"status": "quarantined", "exit_code": None}
+    assert retries_of(run, "var.1") == []
+
+
+def test_r2_02_an_intact_report_with_a_clean_exit_is_still_graded(tmp_path):
+    run = with_worker(campaign(tmp_path), reporting(lambda report: report))
+    state = run.run()
+    assert result_of(run, "var.1")["outcome"] == "improved"
+    assert state.nomination["attempt"] == "var.1"
+
+
+# == 34 == a reply that gave no proposal caused no accepted work ===============================
+
+NO_PROPOSAL = ("result-policy-timeout", "result-policy-lost", "result-rejected-format")
+ACCEPTED_WORK = ("proposals", "trials", "promotions")
+
+
+def test_34_the_reproduction_of_the_issue():
+    for name in ("result-policy-timeout", "result-rejected-format"):
+        valid = load(name)
+        assert not check_record(valid)
+        for member in (*ACCEPTED_WORK, "retry_of"):
+            changed = json.loads(json.dumps(valid))
+            if member == "retry_of":
+                changed[member] = "var.1"
+            else:
+                changed["costs"][member] = 1
+            assert check_record(changed), (name, member)
+    lost = load("result-policy-timeout")
+    lost.update(
+        outcome="infrastructure_error",
+        rejection_code="infrastructure.policy_lost",
+        idempotency_key="already-keyed",
+    )
+    lost["execution"]["status"] = "failed"
+    lost["costs"].update(proposals=1, trials=1)
+    assert check_record(lost)
+
+
+@pytest.mark.parametrize("name", NO_PROPOSAL)
+@pytest.mark.parametrize("member", ACCEPTED_WORK)
+@pytest.mark.parametrize("charge", [1, 2, 7])
+def test_34_no_accepted_work_is_charged_to_a_reply_that_gave_no_proposal(name, member, charge):
+    record = load(name)
+    assert check_record(record) == []
+    record["costs"][member] = charge
+    assert found(record) == {("semantic.no_proposal_charged", f"/costs/{member}")}
+    # Adding a key does not make the statement true.
+    record["idempotency_key"] = "already-keyed"
+    assert ("semantic.no_proposal_charged", f"/costs/{member}") in found(record)
+
+
+@pytest.mark.parametrize("name", NO_PROPOSAL)
+def test_34_a_reply_that_gave_no_proposal_is_no_retry(name):
+    record = load(name)
+    record["retry_of"] = "var.1"
+    assert found(record) == {("semantic.no_proposal_retry", "/retry_of")}
+
+
+@pytest.mark.parametrize("status", ["failed", "succeeded", "cancelled", "lost", "quarantined"])
+def test_34_a_lost_policy_dispatched_nothing(status):
+    record = load("result-policy-lost")
+    record["execution"] = {"status": status, "exit_code": None}
+    # A dispatched job needs a key, so the record is given one: the job itself is the fault.
+    record["idempotency_key"] = "already-keyed"
+    assert found(record) == {("semantic.no_proposal_with_job", "/execution/status")}
+    # Without the key the schema refuses it first, as it did before.
+    del record["idempotency_key"]
+    assert found(record) == {("required", "")}
+
+
+def test_34_the_other_two_already_refused_a_job_and_still_do():
+    timeout = load("result-policy-timeout")
+    timeout["execution"] = {"status": "timed_out", "exit_code": None}
+    timeout["idempotency_key"] = "already-keyed"
+    assert found(timeout) == {("semantic.timeout_with_job", "/rejection_code")}
+    unparsed = load("result-rejected-format")
+    unparsed["execution"] = {"status": "failed", "exit_code": None}
+    unparsed["idempotency_key"] = "already-keyed"
+    assert found(unparsed) == {("const", "/execution/status")}
+
+
+def test_34_every_contradiction_is_reported_on_its_own_member():
+    record = load("result-policy-lost")
+    record["costs"].update(proposals=1, trials=1, promotions=1)
+    record["retry_of"] = "var.1"
+    record["execution"] = {"status": "failed", "exit_code": None}
+    record["idempotency_key"] = "already-keyed"
+    assert found(record) == {
+        ("semantic.no_proposal_with_job", "/execution/status"),
+        ("semantic.no_proposal_charged", "/costs/proposals"),
+        ("semantic.no_proposal_charged", "/costs/trials"),
+        ("semantic.no_proposal_charged", "/costs/promotions"),
+        ("semantic.no_proposal_retry", "/retry_of"),
+    }
+
+
+@pytest.mark.parametrize("name", NO_PROPOSAL)
+def test_34_the_turn_and_the_tokens_of_a_lost_reply_are_still_charged(name):
+    record = load(name)
+    record["costs"].update(turns=1, tokens_in=1840, tokens_out=212, wall_seconds=30.0)
+    record["revisions"]["model"] = "model-2027-01"
+    record["sampling"] = {"constrained": None}
+    issues = found(record)
+    assert not {code for code, _ in issues if code.startswith("semantic.no_proposal")}, issues
+
+
+def test_34_accepted_work_keeps_its_charges_and_its_lineage():
+    """Retries, withdrawn reservations and reads followed a proposal that was read."""
+    for name in ("result-withdrawn", "result-read-undelivered", "result-improved"):
+        assert check_record(load(name)) == [], name
+    retry = load("result-improved")
+    retry.update(attempt="place.1.r1", retry_of="place.1")
+    assert check_record(retry) == []
+    failed = load("result-improved")
+    failed.update(
+        outcome="infrastructure_error",
+        rejection_class="infrastructure",
+        rejection_code="infrastructure.tool_error",
+        retry_of="place.0",
+        measurements=[],
+        artifacts=[],
+    )
+    failed["execution"] = {"status": "failed", "exit_code": 1}
+    assert check_record(failed) == []
+    withdrawn = load("result-withdrawn")
+    withdrawn["costs"]["proposals"] = 1
+    assert check_record(withdrawn) == []
+
+
+def test_34_what_the_controller_writes_for_an_unusable_reply_is_valid(tmp_path):
+    """A reply that is not JSON, a policy that is silent and one that dies: a turn each."""
+    runs = [
+        campaign(tmp_path / "raw", [{"raw": "not json"}], driver=fault_policy),
+        campaign(
+            tmp_path / "silent", [{"hang": True}], driver=fault_policy, **{"task/limits": QUICK}
+        ),
+        campaign(tmp_path / "gone", [{"exit": 0}], driver=fault_policy),
+    ]
+    seen = set()
+    for run in runs:
+        run.run()
+        for result in run.results():
+            assert check_record(result) == [], result["attempt"]
+            code = result.get("rejection_code")
+            if result["outcome"] != "rejected_format" and code not in (
+                "infrastructure.policy_timeout",
+                "infrastructure.policy_lost",
+            ):
+                continue
+            seen.add(code if result["outcome"] != "rejected_format" else "rejected_format")
+            costs = result["costs"]
+            assert (costs["turns"], costs["proposals"], costs["trials"]) == (1, 0, 0)
+            assert costs["promotions"] == 0 and result["retry_of"] is None
+            assert result["execution"]["status"] == "not_dispatched"
+    assert seen == {
+        "rejected_format",
+        "infrastructure.policy_timeout",
+        "infrastructure.policy_lost",
+    }
+
+
+def test_34_a_campaign_with_retries_and_reads_still_writes_valid_results(tmp_path):
+    """The rule reaches no result that followed an accepted proposal."""
+    retried = campaign(tmp_path / "retried", settings=sim(bad_exit(-9)))
+    retried.run()
+    assert result_of(retried, "var.1.r1")["retry_of"] == "var.1"
+    read = campaign(tmp_path / "read", [READ, variant(0.6), STOP])
+    read.run()
+    assert "read" in {result["outcome"] for result in read.results()}
+    for run in (retried, read):
+        for result in run.results():
+            assert check_record(result) == [], result["attempt"]
+
+
+def test_34_the_examples_show_each_contradiction():
+    expected = json.loads((ROOT / "schemas/examples/invalid/expected.json").read_text())
+    for kind in ("unanswered", "unparsed"):
+        for member in ACCEPTED_WORK:
+            entry = expected[f"result-{kind}-charged-{member}.json"]
+            assert entry["code"] == "semantic.no_proposal_charged"
+        assert expected[f"result-{kind}-as-a-retry.json"]["code"] == "semantic.no_proposal_retry"
+    lost = expected["result-policy-lost-with-job.json"]
+    assert lost["code"] == "semantic.no_proposal_with_job"
+
+
+# == 35 == a quarantined result never carries the worker's exit status =========================
+
+
+def test_35_the_reproduction_of_the_issue(tmp_path):
+    fault = {"attempt": "var.1", "kind": "wrong_identity", "where": "lookup"}
+    run = interrupted(
+        tmp_path, "dispatch", 1, "after", settings=sim(fault), **{"task/budgets/max_trials": 2}
+    )
+    job = job_of(run, "var.1")
+    status = run.worker.poll(job["job"])
+    while not status.finished:
+        status = run.worker.poll(job["job"])
+    seen = run.worker.lookup(job["lease"])
+    # The answer reports a clean exit, under another identity.
+    assert (seen.state, seen.exit_code) == ("succeeded", 0)
+    assert seen.job != job["job"]
+    resume(run)
+    assert result_of(run, "var.1")["execution"] == {"status": "quarantined", "exit_code": None}
+
+
+@pytest.mark.parametrize("where", ["submit", "lookup", "poll", "cancel"])
+def test_35_no_quarantine_records_an_exit_status(tmp_path, where):
+    """Whichever call the foreign answer came from, and whatever exit status it carried."""
+    fault = {"attempt": "var.1", "kind": "wrong_identity", "where": where, "exit_code": 0}
+    if where == "lookup":
+        run = interrupted(tmp_path, "dispatch", 1, "after", settings=sim(fault))
+        resume(run)
+    elif where == "cancel":
+        run = campaign(tmp_path, settings=sim({**fault, "hang": True}), **SHORT_STEP)
+        run.run()
+    else:
+        run = campaign(tmp_path, settings=sim(fault))
+        run.run()
+    assert result_of(run, "var.1")["execution"] == {"status": "quarantined", "exit_code": None}
+    assert "exit_code" not in completion_of(run, "var.1")["payload"]
+
+
+@pytest.mark.parametrize("code", [256, -65, "0"])
+def test_35_a_malformed_status_is_quarantined_without_an_exit_status(tmp_path, code):
+    run = campaign(tmp_path, settings=sim(bad_exit(code)))
+    run.run()
+    assert result_of(run, "var.1")["execution"] == {"status": "quarantined", "exit_code": None}
+
+
+def test_35_the_two_tables_of_the_engine_document_agree():
+    text = (DOCS / "engine.md").read_text(encoding="utf-8")
+    first = text.split("Each result records what became of its job in `execution`:", 1)[1]
+    first = first.split("**Exit status.**", 1)[0]
+    row = next(line for line in first.splitlines() if "`quarantined`" in line and "|" in line)
+    assert "`null`, always" in row and "As reported" not in row
+    assert "As reported, else `null`" not in first
+    second = text.split("What is recorded of an exit status depends", 1)[1].split("\n**", 1)[0]
+    row = next(line for line in second.splitlines() if line.startswith("| `quarantined`"))
+    assert "`null`" in row
+
+
+def test_r2_the_recovery_notes_say_what_the_ledger_cannot_bring_back():
+    text = (DOCS / "engine.md").read_text(encoding="utf-8")
+    recovery = text.split("\n## Recovery", 1)[1].split("\n## ", 1)[0]
+    assert "**What recovery cannot bring back.**" in recovery
+    assert "did not live to record" in recovery

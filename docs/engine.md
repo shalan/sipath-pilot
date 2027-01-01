@@ -180,8 +180,8 @@ A baseline that fails a required check, or lacks a rankable cost, ends the episo
 | Job runs past `timeouts.step_seconds` | The job is cancelled. The result is `timed_out`. No retry. |
 | The worker ends the job on a limit of its own and reports `infrastructure.step_timeout` | The result is `timed_out` with that code and `execution.status` `timed_out`, as if the controller had cancelled it. No retry. |
 | The worker reports a failure with no code, or with a code other than `infrastructure.tool_error` and `infrastructure.worker_lost` | The job failed all the same. The result is `infrastructure_error` with `infrastructure.tool_error`. Whether it is retried depends, as for any failure, on whether the worker said it was transient. The trial and the reported times are charged. |
-| The worker returns a malformed report, or one from which no valid result or observation can be built | `infrastructure.tool_error`. Nothing in it is used. This is decided before success is recorded, so such a report can never leave the campaign unable to continue. |
-| The worker reports success and a process exit status from 1 to 255, or a negative one that names a signal (-1 to -64) | `infrastructure.tool_error`. The report is not graded. It is a failed job like any other: if the worker called it transient, it gets the one retry, under the same budget rule. |
+| The worker reports success with a clean exit, or with no exit status, and a report that is malformed or from which no valid result or observation can be built | `infrastructure.tool_error`, final. Nothing in it is used, and it is not retried, because running the job again would give the same report. This is decided before success is recorded, so such a report can never leave the campaign unable to continue. |
+| The worker reports success and a process exit status from 1 to 255, or a negative one that names a signal (-1 to -64) | `infrastructure.tool_error`. The report is not graded and not looked at: the exit is judged first, so it makes no difference whether a report came with it, or a usable one. A process that was killed owes none. It is a failed job like any other: if the worker called it transient, it gets the one retry, under the same budget rule. |
 | The worker reports success and an exit status that is none: not an integer, above 255 or below -64 | The answer is malformed, and the attempt is quarantined with reason `malformed_status`. See [Worker identity](#worker-identity). |
 | The worker no longer knows a job it was given | `infrastructure.worker_lost`, then the one retry. |
 | The worker cannot be reached | The run stops and leaves the ledger as it is. Resume continues from there. The engine does not guess. |
@@ -195,13 +195,15 @@ Each result records what became of its job in `execution`:
 | Situation | `execution.status` | `exit_code` |
 | --- | --- | --- |
 | A reply was settled without a job, or the work was never handed over | `not_dispatched` | `null` |
-| The job finished and its report was graded | `succeeded` | As reported, else `null` |
+| The job finished and its report was graded | `succeeded` | `0` if reported, else `null` |
 | The job failed | `failed` | A reported status from 1 to 255, else `null` |
-| The job finished and its report could not be used | `succeeded` | As reported, else `null` |
-| The job ran past the step timeout | `timed_out` | As reported, else `null` |
-| The job was cancelled | `cancelled` | As reported, else `null` |
+| The job reported success with a clean or unreported exit, and its report could not be used | `succeeded`, under the outcome `infrastructure_error` | `0` if reported, else `null` |
+| The job ran past the step timeout | `timed_out` | A reported status from 0 to 255, else `null` |
+| The job was cancelled | `cancelled` | A reported status from 0 to 255, else `null` |
 | The worker no longer knows the job | `lost` | `null` |
-| The work was set aside on recovery | `quarantined` | As reported, else `null` |
+| The work was set aside because the worker's answer could not be attributed to the attempt | `quarantined` | `null`, always, also when the answer carried an exit status |
+
+The table says what a result holds. How each reported value becomes the recorded one is under [Exit status](#failures) below, and the two agree: a quarantined attempt has no exit status because nothing the worker said is used for it, and that includes a status the answer carried.
 
 A reply timeout and a step timeout are separate codes: `infrastructure.policy_timeout` has no job, `infrastructure.step_timeout` has one.
 
@@ -290,6 +292,8 @@ Nothing from such an answer is used: no report, no measurement, no cost. The tri
 | The policy was lost for good and nothing was nominated yet | Nominate. No request is sent. | `nomination` `protocol_error` |
 | A proposal was recorded and not yet decided | Decide it now, under its key, from the stored copy. | `reservation`, `completion` or `rejection` |
 | A job completed and was not yet graded | Grade it before anything else, including a pending cancellation. | `visible_grade` |
+
+**What recovery cannot bring back.** State is a function of the ledger, and the controller writes nothing between a `dispatch` and the `completion` that settles it. An answer that a controller received and did not live to record is therefore gone with that process. The next process does not know it was given. It asks the worker again with `lookup` and settles the attempt from that answer, whatever the first one said. For a worker that answers the same question the same way this changes nothing. For one that does not, the recorded outcome is the later answer, and the ledger alone cannot show that an earlier one existed.
 
 `tests/test_recovery.py` interrupts a reference campaign at every event, once before the event is written and once after, and requires each run to recover with no attempt reaching the worker twice. It also kills a real controller process mid-job and resumes it from the command line. `tests/test_engine_review_findings.py` adds interruptions at the transitions the A2 review examined: a cancellation pending over a reserved attempt, a cancellation the worker did not confirm, a retry decision, a terminal policy loss, an accepted read and an ungraded candidate.
 
