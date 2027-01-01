@@ -75,6 +75,18 @@ WORKER_FAILURES = ("infrastructure.tool_error", "infrastructure.worker_lost")
 CANCEL_POLLS = 20
 """Polls granted to a job to stop after the worker accepted its cancellation."""
 
+WAKE_GRACE = 0.25
+"""Seconds past a step deadline at which a poll may still be sent.
+
+The wait before the last poll of a step is cut to end on the deadline, and no
+real clock returns from a wait at the instant it was asked to: a sleep ends a
+little late, by microseconds as a rule and by more on a busy machine. With no
+allowance the poll meant for the deadline would never be sent, and a job
+that ended in its last interval would always time out. A quarter of a second
+is far above that lateness and a bound, not a window: a controller that wakes
+later than this sends no poll, and the step is overdue whatever the job did.
+"""
+
 READ_LIMIT = 65536
 """Characters of a report delivered for one read."""
 
@@ -594,13 +606,20 @@ class Engine:
         about another one, settles the attempt here.
 
         ``deadline`` is the moment, on the controller's clock, at which the
-        step deadline of the job is reached. A poll that failed is repeated
-        only while that moment lies ahead, and the wait before it is cut to
-        end there. Once it has come, ``_Overdue`` is raised: the job has no
-        answer that arrived in time.
+        step deadline of the job is reached. The clock is read before every
+        poll, the first and each repeat: a poll is sent only while it reads
+        no more than ``WAKE_GRACE`` past that moment. It is what the clock
+        says on waking that counts, not how long a wait was asked for. A
+        poll that failed is repeated only while the deadline lies ahead, and
+        the wait before it is cut to end there. Otherwise ``_Overdue`` is
+        raised: the job has no answer to a question asked in time.
         """
         errors = 0
         while True:
+            if deadline is not None and self.clock.monotonic() > deadline + WAKE_GRACE:
+                # Woken too late to ask. Whatever the job did meanwhile, the
+                # controller did not learn it in time.
+                raise _Overdue
             try:
                 status = self.worker.poll(attempt.job)
             except WorkerError as exc:
@@ -644,10 +663,12 @@ class Engine:
         if held is not None and held.finished:
             return self._settle(attempt, held)
         # The step deadline is a moment on the controller's clock. No wait
-        # below runs past it, so a poll is always sent when it is reached,
+        # below is asked to run past it, so a poll is due when it is reached,
         # whatever the poll interval. That poll is the last one whose answer
-        # can end the job in time. After it the cancellation is recorded, and
-        # a recorded cancellation decides the outcome whatever is heard later.
+        # can end the job in time, and it is sent only if the controller is
+        # awake for it: ``_poll`` reads the clock first. After it the
+        # cancellation is recorded, and a recorded cancellation decides the
+        # outcome whatever is heard later.
         deadline = self.clock.monotonic() + self.manifest["measurement"]["timeouts"]["step_seconds"]
         while True:
             if self._cancelled():

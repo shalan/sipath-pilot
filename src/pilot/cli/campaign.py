@@ -74,31 +74,43 @@ def _worker(root: Path, store: CampaignStore, binding: dict[str, Any]) -> Worker
 
 
 def _execute(root: Path, store: CampaignStore, binding: dict[str, Any]) -> int:
+    """Run the campaign in ``store`` as ``binding`` says, and close the store.
+
+    ``binding`` is the one the caller checked. It is not read again from the
+    directory, so what was checked is what runs. The store is closed however
+    this ends, also when the worker or the engine cannot be made.
+    """
     try:
-        worker = _worker(root, store, binding)
-    except (ValueError, TypeError, KeyError, AttributeError) as exc:
-        store.close()
-        return _fail(f"the worker's settings cannot be used: {exc}", EXIT_USAGE)
-    kept = root / CALIBRATION
-    if kept.exists():
-        # The worker that is about to run the campaign is the one held to the
-        # report, not another made for the purpose: what it states here is
-        # what every job of it is then compared with.
-        kind = binding["worker"].get("kind", "sim")
-        report, fault = _report(kept, store.manifest, kind)
-        if report is not None and fault is None:
-            fault = _setup_fault(store.manifest, report, kind, worker)
-        if fault:
-            store.close()
-            return _fail(f"{kept}: {fault}", EXIT_PREFLIGHT)
-    engine = Engine(
-        store,
-        worker,
-        binding["policy"],
-        cancelled=(root / CANCEL).exists,
-        poll_interval=binding.get("poll_interval", 0.5),
-    )
-    try:
+        problem = interval_problem(binding.get("poll_interval", 0.5))
+        if problem:
+            # Whoever called: nothing is run at an interval that cannot be
+            # slept, and the worker is not made to find that out.
+            return _fail(f'{root}: "poll_interval" {problem}', EXIT_USAGE)
+        try:
+            worker = _worker(root, store, binding)
+            engine = Engine(
+                store,
+                worker,
+                binding["policy"],
+                cancelled=(root / CANCEL).exists,
+                poll_interval=binding.get("poll_interval", 0.5),
+            )
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            return _fail(f"the worker's settings cannot be used: {exc}", EXIT_USAGE)
+        except EngineError as exc:
+            # Refused by the engine before it read or wrote anything.
+            return _fail(f"{root}: the campaign cannot be run as it was started: {exc}", EXIT_USAGE)
+        kept = root / CALIBRATION
+        if kept.exists():
+            # The worker that is about to run the campaign is the one held to
+            # the report, not another made for the purpose: what it states
+            # here is what every job of it is then compared with.
+            kind = binding["worker"].get("kind", "sim")
+            report, fault = _report(kept, store.manifest, kind)
+            if report is not None and fault is None:
+                fault = _setup_fault(store.manifest, report, kind, worker)
+            if fault:
+                return _fail(f"{kept}: {fault}", EXIT_PREFLIGHT)
         state = engine.run()
         _summary(state, store, sys.stdout)
     except PreflightFailed as exc:
@@ -211,6 +223,9 @@ def _open(directory: str) -> tuple[Path, CampaignStore, dict[str, Any]]:
 
 def _resume(args: argparse.Namespace) -> int:
     root = Path(args.dir)
+    # run.json is read once, here. This copy is the one that is checked and
+    # the one the campaign runs with: a file that changes while the ledger is
+    # opened changes nothing about this run.
     binding = _binding(root)
     # The saved interval is checked before the ledger is opened, the worker
     # made or the policy started. A directory that holds no ledger is
@@ -223,13 +238,15 @@ def _resume(args: argparse.Namespace) -> int:
             EXIT_USAGE,
         )
     try:
-        root, store, binding = _open(args.dir)
+        store = CampaignStore.open(root)
     except StoreError as exc:
         return _fail(f"{args.dir}: {exc}", EXIT_INVALID)
     if "policy" not in binding:
         store.close()
         return _fail(f"{args.dir}: no {BINDING}; the campaign was not started here", EXIT_USAGE)
-    kind = binding.get("worker", {}).get("kind", "sim")
+    held = binding.get("worker")
+    # A binding whose worker is not an object is refused where the worker is made.
+    kind = held.get("kind", "sim") if isinstance(held, dict) else "sim"
     cited = store.manifest["task"]["tolerance_report"] is not None
     kept = root / CALIBRATION
     if kept.exists() or (kind != "sim" and cited):

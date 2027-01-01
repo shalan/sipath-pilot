@@ -10,7 +10,8 @@ The sections after 25 come from the review of those fixes: one per finding of
 its first round (R1-01 to R1-04), and one for each of the two issues that
 review opened (32 and 33). Its second round adds R2-01, R2-02 and issues 34
 and 35. Issues 36 and 37 were opened against the same merged commit while
-PR A3 was retested, and their sections close the file.
+PR A3 was retested. The third round adds R3-01 to R3-03 and issue 38, and
+their sections close the file.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import json
 import math
 import subprocess
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -28,9 +30,10 @@ import pytest
 
 from conftest import ROOT
 from pilot.canonical import canonical_bytes
+from pilot.cli import campaign as cli
 from pilot.cli.main import main
 from pilot.contracts import check_record, qualify_verdict
-from pilot.controller.clock import ManualClock
+from pilot.controller.clock import ManualClock, SystemClock
 from pilot.controller.engine import Engine, EngineError, freeze
 from pilot.controller.grade import failed_checks, qualifies, unmeasured
 from pilot.controller.state import LedgerError, replay
@@ -2676,7 +2679,7 @@ STEP_OF_ONE = {"measurement/timeouts": {"step_seconds": 1, "episode_seconds": 10
 CADENCES = [0.25, 0.5, 1.0, 30.0, 3600.0]
 
 
-def on_a_clock(run, seconds, deaf=lambda elapsed: False, obeys=True):
+def on_a_clock(run, seconds, deaf=lambda elapsed: False, obeys=True, clock=None):
     """Make each job of ``run`` end ``seconds`` after its start on the controller's clock.
 
     How often the job is polled changes nothing about when it ends, which is
@@ -2684,9 +2687,10 @@ def on_a_clock(run, seconds, deaf=lambda elapsed: False, obeys=True):
     controller waits. Returned is every poll and cancel the worker received,
     with the time since the job was submitted. ``deaf`` says at which of
     those times a poll goes unanswered, and a worker that does not obey
-    leaves a job running when asked to cancel it.
+    leaves a job running when asked to cancel it. Another ``clock`` than a
+    manual one makes the waits real.
     """
-    clock = run.clock = ManualClock()
+    clock = run.clock = clock or ManualClock()
     began: dict[str, float] = {}
     calls: list[tuple[str, float]] = []
 
@@ -2961,3 +2965,434 @@ def test_37_the_engine_document_says_what_in_time_means():
         assert phrase in rule, phrase
     clocks = text.split("### Two clocks", 1)[1].split("\n### ", 1)[0]
     assert "**In time.**" in clocks
+
+
+# == R3-01 == a poll is sent only if the controller is awake for it ========================
+
+
+def waking_late(run, late, when=lambda asked: True):
+    """Make the controller of ``run`` wake ``late`` seconds after it asked to."""
+    sleep = run.clock.sleep
+    run.clock.sleep = lambda seconds: sleep(seconds + (late if when(seconds) else 0))
+
+
+@pytest.mark.parametrize("lose_first", [False, True])
+def test_r3_01_the_reproduction_of_the_finding(tmp_path, lose_first):
+    """A step of one second, a job of two, and a controller that sleeps two seconds too long."""
+    run, calls = timed(tmp_path, 2, deaf=lambda elapsed: lose_first and elapsed == 0)
+    waking_late(run, 2)
+    state = run.run(poll_interval=0.25)
+    assert timed_out(run), (of_the_baseline(calls), result_of(run, "base.0")["outcome"])
+    assert calls == [("poll", 0.0), ("cancel", 2.25)], "no poll was sent on waking"
+    assert run.of("cancellation")[0]["payload"]["reason"] == "deadline"
+    assert state.baseline is None and state.closed
+    check_invariants(run)
+
+
+@pytest.mark.parametrize("interval", [0.25, 30.0])
+def test_r3_01_a_late_wake_is_a_timeout_even_if_the_job_is_found_done(tmp_path, interval):
+    """The cancel call is what finds the finished job. It finishes a timeout."""
+    run, calls = timed(tmp_path, 0.5, obeys=False)
+    waking_late(run, 2)
+    state = run.run(poll_interval=interval)
+    assert [call for call, _at in calls] == ["poll", "cancel"]
+    assert job_of(run, "base.0")["state"] == "succeeded"
+    assert timed_out(run) and state.baseline is None
+    assert not [e for e in run.of("grade") if e.get("attempt") == "base.0"]
+    check_invariants(run)
+
+
+@pytest.mark.parametrize(
+    ("late", "sent"),
+    [(0.0, True), (0.001, True), (0.125, True), (0.25, True), (0.2500001, False), (0.5, False)],
+)
+def test_r3_01_the_allowance_for_waking_late_is_a_bound(tmp_path, late, sent):
+    """The poll due at the deadline is sent up to a quarter second late, and not later."""
+    run, calls = timed(tmp_path, 0.5)
+    waking_late(run, late)
+    run.run(poll_interval=30)
+    first = of_the_baseline(calls)
+    if sent:
+        assert first == [("poll", 0.0), ("poll", 1.0 + late)]
+        assert result_of(run, "base.0")["outcome"] == "baseline"
+    else:
+        assert first[:2] == [("poll", 0.0), ("cancel", 1.0 + late)] and timed_out(run)
+
+
+def test_r3_01_a_poll_sent_within_the_allowance_is_the_last(tmp_path):
+    """Still running when asked a little late: no second question, whatever the interval."""
+    run, calls = timed(tmp_path, 1.2)
+    waking_late(run, 0.125)
+    run.run(poll_interval=0.0625)
+    asked = [at for call, at in calls if call == "poll"]
+    assert max(asked) <= 1.25 and len([at for at in asked if at >= 1.0]) == 1
+    assert calls[-1][0] == "cancel" and timed_out(run)
+
+
+def test_r3_01_an_ordinary_wait_that_overruns_the_deadline_is_overdue_too(tmp_path):
+    """Not only the wait that was cut: any wake past the deadline sends no poll."""
+    run, calls = timed(tmp_path, 0.6)
+    waking_late(run, 0.75, when=lambda asked: run.clock.monotonic() == 0.5)
+    run.run(poll_interval=0.25)
+    assert calls == [("poll", 0.0), ("poll", 0.25), ("poll", 0.5), ("cancel", 1.5)]
+    assert timed_out(run)
+
+    # Late, and still before the deadline: nothing is lost.
+    run, calls = timed(tmp_path / "early", 0.6)
+    waking_late(run, 0.4, when=lambda asked: run.clock.monotonic() == 0.25)
+    run.run(poll_interval=0.25)
+    assert of_the_baseline(calls) == [("poll", 0.0), ("poll", 0.25), ("poll", 0.9)]
+    assert result_of(run, "base.0")["outcome"] == "baseline"
+
+
+def test_r3_01_a_failed_poll_is_not_repeated_on_waking_late(tmp_path):
+    """The wait before a repeat is a wait like any other."""
+    run, calls = timed(tmp_path, 0.6, deaf=lambda elapsed: elapsed == 0.75)
+    waking_late(run, 2, when=lambda asked: run.clock.monotonic() == 0.75)
+    run.run(poll_interval=0.75)
+    assert calls == [("poll", 0.0), ("poll", 0.75), ("cancel", 3.0)]
+    assert timed_out(run)
+
+
+@pytest.mark.parametrize("interval", [0.25, 30.0])
+def test_r3_01_a_restart_after_a_late_wake_keeps_the_timeout(tmp_path, interval):
+    """The cancellation the late wake recorded decides, whoever finishes it."""
+    probe, _calls = timed(tmp_path / "probe", 2)
+    waking_late(probe, 2)
+    probe.run(poll_interval=interval)
+    at = probe.kinds().index("cancellation")
+    run, calls = timed(tmp_path / "run", 2)
+    waking_late(run, 2)
+    store = run.store(CrashingStore.open)
+    store.crash_at, store.mode = at, "after"
+    try:
+        with pytest.raises(Crash, match="cancellation"):
+            run.engine(store, poll_interval=interval).run()
+    finally:
+        store.close()
+    assert calls == [("poll", 0.0)]
+    run.worker = run.new_worker()
+    state = run.run(poll_interval=interval)
+    assert job_of(run, "base.0")["state"] == "succeeded"
+    assert timed_out(run) and state.baseline is None and state.closed
+    check_invariants(run)
+
+
+REAL_STEP = {"measurement/timeouts": {"step_seconds": 0.5, "episode_seconds": 100}}
+
+
+@pytest.mark.parametrize(("seconds", "outcome"), [(0.2, "baseline"), (30.0, "timed_out")])
+def test_r3_01_on_a_real_clock_the_poll_due_at_the_deadline_is_sent(tmp_path, seconds, outcome):
+    """A real sleep ends after the deadline, never on it. The allowance is what sends the poll."""
+    run = campaign(tmp_path, [STOP], **REAL_STEP)
+    calls = on_a_clock(run, seconds, clock=SystemClock())
+    began = time.monotonic()
+    run.run(poll_interval=30)
+    assert time.monotonic() - began < 10, "the interval of thirty seconds was never slept"
+    assert result_of(run, "base.0")["outcome"] == outcome
+    polls = [at for call, at in calls if call == "poll"]
+    assert len(polls) == 2 and polls[0] < 0.1
+    assert 0.5 <= polls[1] <= 0.5 + 0.25 + 0.1, "sent on waking, just past the deadline"
+    assert [call for call, _at in calls].count("cancel") == (outcome == "timed_out")
+
+
+def test_r3_01_the_engine_document_states_the_allowance():
+    from pilot.controller.engine import WAKE_GRACE
+
+    assert WAKE_GRACE == 0.25
+    text = (DOCS / "engine.md").read_text(encoding="utf-8")
+    rule = text.split("**In time.**", 1)[1].split("\n\n", 1)[0]
+    for phrase in (
+        "reads the clock before every poll",
+        "a quarter of a second",
+        "wakes later than that",
+        "never returns from a wait at the instant",
+    ):
+        assert phrase in rule, phrase
+
+
+# == R3-02, 38 == the smallest gain is decided on the costs too ============================
+
+OUT_OF_RANGE = {("semantic.score_out_of_range", "/score/gain")}
+
+
+def mixed(pairs, stated: int) -> dict:
+    """A verdict whose terms are ``(baseline steps, candidate)`` pairs, stated in steps."""
+    verdict = load("verdict-ranked-l1")
+    total = 0.0
+    for term, (count, candidate) in zip(("energy", "performance", "area"), pairs, strict=True):
+        ratio = math.log(count * STEP) - math.log(candidate)
+        total += ratio
+        verdict["score"][term].update(baseline=count * STEP, candidate=candidate, log_ratio=ratio)
+    verdict["score"].update(log_gain=total / 3, gain=stated * STEP)
+    return verdict
+
+
+def out_of_range_both_ways(verdict: dict) -> bool:
+    qualified = [issue.code for issue in qualify_verdict(verdict, load("campaign"))]
+    return found(verdict) == OUT_OF_RANGE and qualified == ["semantic.score_out_of_range"]
+
+
+def test_r3_02_the_reproduction_of_the_finding():
+    d = math.nextafter(4.0, 0.0)
+    assert (2 * STEP) / d == STEP
+    assert accepted_both_ways(steps_of(2, d, 1))
+    assert accepted_both_ways(steps_of(1, 2, 1))
+    assert accepted_both_ways(steps_of(2, 4, 1))
+    assert check_record(steps_of(1, 3, 1))
+
+
+def test_38_the_reproduction_of_the_issue():
+    """Its four rows: two spellings of half a step, a gain just above it and one below."""
+    above = math.nextafter(4.0, 0.0)
+    for count, candidate in [(1, 2), (2, 4), (2, above)]:
+        assert accepted_both_ways(steps_of(count, candidate, 1)), (count, candidate)
+    assert out_of_range_both_ways(steps_of(1, 3, 1))
+
+
+@pytest.mark.parametrize(
+    ("count", "candidate"),
+    [(1, 2), (2, 4), (3, 6), (5, 10), (1024, 2048), (2**51, 2.0**52), (1, 2.0), (7, 14.0)],
+)
+def test_38_every_spelling_of_half_a_step_is_the_same_tie(count, candidate):
+    """Half a step lies between zero and one step. Zero is no gain, so one step it is."""
+    assert accepted_both_ways(steps_of(count, candidate, 1))
+    assert refused_both_ways(steps_of(count, candidate, 2))
+    assert check_record(steps_of(count, candidate, 0)), "a gain of zero is never stated"
+
+
+@pytest.mark.parametrize(
+    ("count", "candidate", "stated"),
+    [
+        (2, math.nextafter(4.0, 0.0), 1),
+        (1, math.nextafter(2.0, 0.0), 1),
+        (3, 4, 1),
+        (1, 1, 1),
+        (5, 4, 1),
+        (7, 4, 2),
+        (1, 1.5, 1),
+    ],
+)
+def test_38_a_gain_above_half_a_step_has_its_nearest_double(count, candidate, stated):
+    assert accepted_both_ways(steps_of(count, candidate, stated))
+    assert refused_both_ways(steps_of(count, candidate, stated + 1))
+
+
+@pytest.mark.parametrize(
+    ("count", "candidate"),
+    [(1, 3), (1, 2.5), (1, 2.0 + 2.0**-30), (2, 4.0 + 2.0**-28), (1, 1e10), (1, 9e15), (3, 7)],
+)
+def test_38_a_gain_below_half_a_step_still_underflows(count, candidate):
+    """True underflow: zero is the nearest double, and zero is no gain."""
+    for stated in (1, 2):
+        assert out_of_range_both_ways(steps_of(count, candidate, stated)), stated
+
+
+def test_38_the_allowance_at_the_first_midpoint_is_the_one_of_every_midpoint():
+    """A writer's doubles can miss by 2**-38 of the gain, at the bottom as anywhere below."""
+    assert accepted_both_ways(steps_of(1, 2.0 + 2.0**-40, 1)), "inside the allowance"
+    assert out_of_range_both_ways(steps_of(1, 2.0 + 2.0**-34, 1)), "outside it"
+    assert accepted_both_ways(steps_of(1, math.nextafter(2.0, 3.0), 1))
+
+
+@pytest.mark.parametrize(
+    ("pairs", "verdict"),
+    [
+        # Three different ratios whose geometric mean is exactly half a step.
+        ([(1, 1), (1, 2), (1, 4)], "accepted"),
+        ([(2, 1), (1, 4), (1, 4)], "accepted"),
+        ([(4, 1), (1, 8), (1, 4)], "accepted"),
+        # The same, with ratios whose logarithms do not add up to the tie in doubles:
+        # in some order of the terms the exponential of their mean is zero.
+        ([(2, 4), (1, 3), (3, 4)], "accepted"),
+        ([(3, 6), (1, 3), (3, 4)], "accepted"),
+        ([(1, 3), (3, 4), (3, math.nextafter(6.0, 0.0))], "accepted"),
+        # Just above half a step, and well above it.
+        ([(1, 1), (1, 2), (1, math.nextafter(4.0, 0.0))], "accepted"),
+        ([(1, 1), (1, 2), (1, 3)], "accepted"),
+        ([(8, 1), (1, 2), (1, 16)], "accepted"),
+        # Below it: a quarter of a step, and a hair under the half.
+        ([(1, 1), (1, 2), (1, 32)], "out of range"),
+        ([(1, 1), (1, 2), (1, 4.0 + 2.0**-26)], "out of range"),
+        ([(1, 2), (1, 3), (1, 5)], "out of range"),
+    ],
+)
+def test_38_three_different_ratios_are_decided_on_their_product(pairs, verdict):
+    for order in itertools.permutations(pairs):
+        record = mixed(order, 1)
+        if verdict == "accepted":
+            assert accepted_both_ways(record), order
+            assert refused_both_ways(mixed(order, 2)), order
+        else:
+            assert out_of_range_both_ways(record), order
+
+
+def test_38_the_rest_of_the_range_is_as_it_was():
+    """Ordinary gains, the normal range and the upper limit do not go through the new test."""
+    assert accepted_both_ways(scored(2.0, 1.0, 2.0))
+    assert accepted_both_ways(scored(1e-290, 1e10, 1e-300))
+    assert refused_both_ways(scored(1e-290, 1e10, 1.001e-300))
+    assert out_of_range_both_ways(scored(1e15, 1e-15, 1.0)), "above the largest number"
+    assert accepted_both_ways(scored(1e-300, 1e15, 1e-315)), "small, and far above half a step"
+    text = (DOCS / "contracts.md").read_text(encoding="utf-8")
+    assert "below half a step" in text and "is decided on the cost ratios" in text
+
+
+# == R3-03 == resume runs with the binding it checked ======================================
+
+
+def watched(monkeypatch) -> tuple[list, list]:
+    """Every ledger the command opened or created, and every one it closed."""
+    made, closed = [], []
+    init, close = CampaignStore.__init__, CampaignStore.close
+
+    def remember(self, *args, **kwargs):
+        init(self, *args, **kwargs)
+        made.append(self)
+
+    def forget(self):
+        closed.append(self)
+        close(self)
+
+    monkeypatch.setattr(CampaignStore, "__init__", remember)
+    monkeypatch.setattr(CampaignStore, "close", forget)
+    return made, closed
+
+
+def all_closed(stores) -> bool:
+    made, closed = stores
+    return bool(made) and all(any(store is one for one in closed) for store in made)
+
+
+def edited_while_opening(monkeypatch, root, text):
+    """Rewrite the saved interval at the moment the ledger is opened."""
+    original = CampaignStore.open
+
+    def open_after_edit(path):
+        save_interval(root, text)
+        return original(path)
+
+    monkeypatch.setattr(CampaignStore, "open", staticmethod(open_after_edit))
+
+
+def test_r3_03_the_reproduction_of_the_finding(tmp_path, monkeypatch):
+    root = in_flight_on_disk(tmp_path)
+    edited_while_opening(monkeypatch, root, "1e40")
+    assert main(["resume", str(root)]) in (0, 2)
+
+
+@pytest.mark.parametrize("text", ["1e40", "NaN", "-1", "null", '"soon"', "3600.5"])
+def test_r3_03_resume_runs_with_the_binding_it_checked(tmp_path, capsys, monkeypatch, text):
+    """The file changes while the ledger opens. The run uses what it read and checked."""
+    root = in_flight_on_disk(tmp_path)
+    before = on_disk(root)
+    with monkeypatch.context() as patched:
+        edited_while_opening(patched, root, text)
+        stores = watched(patched)
+        assert main(["resume", str(root)]) == 0
+        assert all_closed(stores)
+    output = capsys.readouterr()
+    assert "nominated" in output.out and "Traceback" not in output.err
+    after = on_disk(root)
+    assert [event["kind"] for event in after["events"]].count("dispatch") == 3
+    assert after["events"][: len(before["events"])] == before["events"]
+    # The edit is still in the file, and the next command refuses it on entry.
+    assert main(["resume", str(root)]) == 2
+    assert '"poll_interval" in run.json' in capsys.readouterr().err
+
+
+def test_r3_03_a_binding_that_turns_valid_while_opening_is_still_the_one_refused(
+    tmp_path, capsys, monkeypatch
+):
+    """The other direction: what was read is what is judged."""
+    root = in_flight_on_disk(tmp_path)
+    save_interval(root, "1e40")
+    before = on_disk(root)
+    with monkeypatch.context() as patched:
+        edited_while_opening(patched, root, "0.01")
+        assert main(["resume", str(root)]) == 2
+    assert "must be at most 3600 seconds" in capsys.readouterr().err
+    assert on_disk(root) == before
+
+
+def frozen_on_disk(tmp_path) -> Path:
+    """A campaign directory that was frozen and never run: no worker directory yet."""
+    root = tmp_path / "campaign"
+    store = CampaignStore.create(root, manifest())
+    freeze(store, 1)
+    store.close()
+    return root
+
+
+@pytest.mark.parametrize("interval", [math.inf, 1e40, math.nan, 0, -1, "1", None])
+def test_r3_03_execute_refuses_an_unusable_binding_before_the_worker_is_made(
+    tmp_path, capsys, monkeypatch, interval
+):
+    """Whoever hands it over: a controlled status, a closed ledger and no worker."""
+    root = frozen_on_disk(tmp_path)
+    binding = {
+        "policy": POLICY,
+        "worker": {"kind": "sim", "config": {}},
+        "poll_interval": interval,
+    }
+    stores = watched(monkeypatch)
+    no_worker(monkeypatch)
+    assert cli._execute(root, CampaignStore.open(root), binding) == 2
+    assert all_closed(stores)
+    error = capsys.readouterr().err
+    assert '"poll_interval" must be' in error and "Traceback" not in error
+    assert not (root / "worker").exists() and not (root / "policy").exists()
+
+
+def test_r3_03_a_refusal_of_the_engine_is_a_status_and_not_a_traceback(
+    tmp_path, capsys, monkeypatch
+):
+    """The engine refuses in its constructor. The command reports it and closes the ledger."""
+    root = in_flight_on_disk(tmp_path)
+    before = on_disk(root)
+
+    def refuse(*_args, **_kwargs):
+        raise EngineError("the poll interval must be at most 3600 seconds")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(cli, "Engine", refuse)
+        stores = watched(patched)
+        assert main(["resume", str(root)]) == 2
+        assert all_closed(stores)
+    error = capsys.readouterr().err
+    assert "cannot be run as it was started" in error and "at most 3600" in error
+    assert on_disk(root) == before
+
+
+@pytest.mark.parametrize("worker", [None, "sim", {}, {"kind": "sim"}, []])
+def test_r3_03_a_worker_that_cannot_be_made_is_a_status_and_the_ledger_is_closed(
+    tmp_path, capsys, monkeypatch, worker
+):
+    """A binding without its worker, or with one that is no settings at all."""
+    root = in_flight_on_disk(tmp_path)
+    binding = json.loads((root / "run.json").read_text(encoding="utf-8"))
+    del binding["worker"]
+    if worker is not None:
+        binding["worker"] = worker
+    (root / "run.json").write_text(json.dumps(binding), encoding="utf-8")
+    before = on_disk(root)
+    stores = watched(monkeypatch)
+    assert main(["resume", str(root)]) == 2
+    assert all_closed(stores)
+    error = capsys.readouterr().err
+    assert "the worker's settings cannot be used" in error and "Traceback" not in error
+    assert on_disk(root) == before
+
+
+def test_r3_03_run_closes_the_ledger_it_could_not_freeze(tmp_path, capsys, monkeypatch):
+    command, root = run_command(tmp_path, "0.01")
+    assert not root.exists()
+
+    def refuse(*_args, **_kwargs):
+        raise EngineError("the seed is not one of the manifest's")
+
+    monkeypatch.setattr(cli, "freeze", refuse)
+    stores = watched(monkeypatch)
+    assert main(command) == 2
+    assert all_closed(stores)
+    assert "cannot start the campaign" in capsys.readouterr().err

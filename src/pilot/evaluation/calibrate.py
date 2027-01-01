@@ -36,6 +36,7 @@ from pilot.contracts import noise
 from pilot.contracts.manifest import execution_mismatch
 from pilot.contracts.registry import contract_identity
 from pilot.controller.clock import interval_problem
+from pilot.controller.engine import WAKE_GRACE
 from pilot.controller.grade import failed_checks
 from pilot.workers.base import (
     JobSpec,
@@ -53,11 +54,6 @@ FINAL = ("succeeded", "failed", "cancelled")
 RETRIES = 2  # new runs made for one lost run in one call, after the first
 LEASES = 64  # leases one scheduled run may ever use
 STOP_SECONDS = 120.0  # how long a job that passed its limit may take to stop
-LATE_SECONDS = 1.0
-"""How far past the step limit the wait that was cut to end there may wake and
-still send the poll that belongs to the limit. A process is never woken at the
-exact moment it asked for. Beyond this, the controller was late, not the
-answer, and the run is overdue without being asked."""
 UNSET: Any = object()
 BASELINE: Mapping[str, Any] = {}
 """The knob settings a campaign's baseline runs with: none. A noise floor is the
@@ -402,7 +398,8 @@ def measure(
     to end at the limit, so a poll is sent when it is reached whatever the
     poll interval; an answer to that poll that the run ended is in time, and
     nothing after it is. The clock is read again after every wait: a caller
-    that wakes more than ``LATE_SECONDS`` past the limit sends no poll at all.
+    that wakes more than the engine's ``WAKE_GRACE`` past the limit sends no
+    poll at all. It is the rule the engine times a campaign's jobs by.
     A run that passes the limit is stopped and recorded
     with ``infrastructure.step_timeout`` and no report, however it then ends,
     and the schedule goes on; the profile is then not calibrated. So is a
@@ -492,7 +489,7 @@ def measure(
                     while problem is None and held.state not in FINAL:
                         now = clock()
                         if asked is None and (
-                            last or _overran(held, limit) or now > deadline + LATE_SECONDS
+                            last or _overran(held, limit) or now > deadline + WAKE_GRACE
                         ):
                             timed_out, asked = True, now
                             progress(f"{label}: passed the step limit of {limit:g} s; stopping it")
@@ -509,7 +506,7 @@ def measure(
                             if now < deadline:
                                 sleep(min(poll_seconds, deadline - now))
                                 now = clock()
-                                if now > deadline + LATE_SECONDS:
+                                if now > deadline + WAKE_GRACE:
                                     continue  # woke too late to ask: stopped above
                             last = now >= deadline
                             held = worker.poll(job)
