@@ -79,6 +79,18 @@ def _execute(root: Path, store: CampaignStore, binding: dict[str, Any]) -> int:
     except (ValueError, TypeError, KeyError, AttributeError) as exc:
         store.close()
         return _fail(f"the worker's settings cannot be used: {exc}", EXIT_USAGE)
+    kept = root / CALIBRATION
+    if kept.exists():
+        # The worker that is about to run the campaign is the one held to the
+        # report, not another made for the purpose: what it states here is
+        # what every job of it is then compared with.
+        kind = binding["worker"].get("kind", "sim")
+        report, fault = _report(kept, store.manifest, kind)
+        if report is not None and fault is None:
+            fault = _setup_fault(store.manifest, report, kind, worker)
+        if fault:
+            store.close()
+            return _fail(f"{kept}: {fault}", EXIT_PREFLIGHT)
     engine = Engine(
         store,
         worker,
@@ -230,24 +242,19 @@ def _resume(args: argparse.Namespace) -> int:
                 "put the report back to resume"
             )
         else:
-            config = binding.get("worker", {}).get("config", {})
-            _, fault = _calibration(kept, store.manifest, kind, config)
+            # What can be told without the worker. The worker's own setup is
+            # held to the report by the worker that resumes, before it runs.
+            _, fault = _report(kept, store.manifest, kind)
         if fault:
             store.close()
             return _fail(f"{kept}: {fault}", EXIT_PREFLIGHT)
     return _execute(root, store, binding)
 
 
-def _calibration(
-    path: Path, manifest: dict[str, Any], worker: str, config: Any
+def _report(
+    path: Path, manifest: dict[str, Any], worker: str
 ) -> tuple[dict[str, Any] | None, str | None]:
-    """Read a calibration report and say why it does not stand behind the manifest.
-
-    The worker is asked what its results depend on beyond the manifest: the
-    settings that change a result and the inputs its tool resolves. The
-    report must have been measured with the same. For SiPath that takes a
-    probe run, in a directory of its own that is removed again.
-    """
+    """Read a calibration report and say why it does not stand behind the manifest."""
     try:
         report = strict_loads(path.read_bytes())
     except (OSError, FormatError) as exc:
@@ -256,15 +263,45 @@ def _calibration(
     if issues:
         return None, f"is not a valid report: {issues[0].code} at {issues[0].pointer or '/'}"
     problems = calibrate.binding_problems(manifest, report, worker)
-    if problems:
-        return report, "; ".join(problems)
+    return report, "; ".join(problems) or None
+
+
+def _setup_fault(
+    manifest: dict[str, Any], report: dict[str, Any], kind: str, worker: Worker
+) -> str | None:
+    """Why this worker may not run a campaign that cites this report. None if it may.
+
+    The worker is asked what its results depend on beyond the manifest: the
+    settings that change a result and the inputs its tool resolves. The
+    report must have been measured with the same. For SiPath that takes the
+    worker's probe run.
+    """
+    try:
+        setup = calibrate.setup_of(worker)
+    except (WorkerError, ValueError, TypeError, OSError) as exc:
+        return f"what the worker's results depend on could not be established: {exc}"
+    return "; ".join(calibrate.binding_problems(manifest, report, kind, setup)) or None
+
+
+def _calibration(
+    path: Path, manifest: dict[str, Any], worker: str, config: Any
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Whether a report can stand behind a campaign, told before the campaign exists.
+
+    A worker is made in a directory of its own, which is removed again, and
+    asked for its setup. This is the early refusal that leaves nothing
+    behind. It does not admit the campaign: the worker that runs it is held
+    to the report again when it is made.
+    """
+    report, fault = _report(path, manifest, worker)
+    if report is None or fault:
+        return report, fault
     try:
         with tempfile.TemporaryDirectory() as scratch:
-            setup = calibrate.setup_of(WORKERS[worker](Path(scratch) / "worker", manifest, config))
-    except (WorkerError, ValueError, TypeError, OSError) as exc:
+            made = WORKERS[worker](Path(scratch) / "worker", manifest, config)
+            return report, _setup_fault(manifest, report, worker, made)
+    except (ValueError, TypeError, OSError) as exc:
         return report, f"what the worker's results depend on could not be established: {exc}"
-    problems = calibrate.binding_problems(manifest, report, worker, setup)
-    return report, "; ".join(problems) or None
 
 
 def _write_whole(path: Path, text: str) -> None:
@@ -308,8 +345,9 @@ def _calibrate(args: argparse.Namespace) -> int:
     # Everything that can be refused without running anything is refused
     # here, before a directory exists and before a job is made.
     problems = calibrate.prerequisites(manifest)
-    if not args.poll_interval > 0:
-        problems.append("--poll-interval must be a positive number of seconds")
+    unusable = interval_problem(args.poll_interval)
+    if unusable:
+        problems.append(f"--poll-interval {unusable}")
     plan = None
     try:
         plan = calibrate.plan_of(manifest, threads, args.repeats)
