@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -41,7 +42,10 @@ class Fake:
 
     def set(self, **scenario: Any) -> None:
         self.scenario = {"log": str(self.log), **scenario}
-        self.path.write_text(json.dumps(self.scenario), encoding="utf-8")
+        # The server reads this file on every call, possibly right now: replace it whole.
+        fresh = self.path.with_name(self.path.name + ".new")
+        fresh.write_text(json.dumps(self.scenario), encoding="utf-8")
+        os.replace(fresh, self.path)
 
     def update(self, **scenario: Any) -> None:
         self.set(**{k: v for k, v in {**self.scenario, **scenario}.items() if k != "log"})
