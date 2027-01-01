@@ -60,6 +60,7 @@ from pilot.workers.base import (
     LeaseConflict,
     Worker,
     WorkerError,
+    exit_kind,
     identity_problem,
     is_id,
     report_problem,
@@ -67,6 +68,9 @@ from pilot.workers.base import (
 
 POLL_ERRORS = 3
 """Consecutive transient poll failures after which a job is given up as lost."""
+
+WORKER_FAILURES = ("infrastructure.tool_error", "infrastructure.worker_lost")
+"""Codes a worker may give for a job that failed. Any other is recorded as a tool error."""
 
 CANCEL_POLLS = 20
 """Polls granted to a job to stop after the worker accepted its cancellation."""
@@ -147,7 +151,7 @@ class Engine:
         self.worker = worker
         self.policy = list(policy)
         self.clock = clock or SystemClock()
-        self._cancelled = cancelled
+        self._signal = cancelled
         self.poll_interval = poll_interval
         self.policy_dir = policy_dir or (store.root / "policy")
         self.manifest = store.manifest
@@ -161,16 +165,21 @@ class Engine:
 
     def run(self) -> State:
         """Run the campaign to its nomination, from wherever the ledger stands."""
-        self.state = replay(self.store.events())
-        if self.state.count == 0:
+        events = self.store.events()
+        if not events:
             raise EngineError("the campaign is not frozen")
-        written = self.state.contracts
-        if written != contract_identity():
+        # The revision is compared before the ledger is replayed. Replay holds
+        # a ledger to the rules of this build, and a ledger written under
+        # another revision is to be refused for being that, not for breaking a
+        # rule it was never written under.
+        written = events[0]["payload"].get("contracts")
+        if events[0]["kind"] == "campaign_frozen" and written != contract_identity():
             raise EngineError(
                 f"the ledger was written under contract revision {written['revision']} "
                 f"({written['digest']}); this build implements revision "
                 f"{contract_identity()['revision']} and will not continue it"
             )
+        self.state = replay(events)
         if self.state.closed:
             return self.state
         self.objective = self.manifest["measurement"]["objective"]
@@ -184,6 +193,15 @@ class Engine:
                 self._session.kill()
                 self._session.close()
         return self.state
+
+    def _cancelled(self) -> bool:
+        """Whether the operator stopped the episode, now or in an earlier process.
+
+        A stop that reached the ledger is part of the campaign. It holds for
+        every later process, whether or not the signal that caused it is
+        still there to be seen.
+        """
+        return self.state.operator_stop or self._signal()
 
     # -- recording ---------------------------------------------------------
 
@@ -459,6 +477,11 @@ class Engine:
         """Get an in-flight attempt to a job, then wait for the job."""
         recovered = attempt.attempt in self._stale
         self._stale.discard(attempt.attempt)
+        if attempt.quarantined is not None:
+            # An earlier process decided to set this work aside and stopped
+            # before recording its end. The decision stands: the worker is not
+            # asked again, because no answer could turn this into a candidate.
+            return self._complete_quarantine(attempt)
         held = self._lookup(attempt)
         if held is not None:
             problem = identity_problem(held, attempt.lease, attempt.spec, attempt.job)
@@ -507,7 +530,7 @@ class Engine:
             held = self.worker.submit(attempt.lease, spec)
         except LeaseConflict:
             # The worker refused: the lease is taken by other work. Nothing of ours ran.
-            self._quarantine(attempt, None, "spec_mismatch", started=False)
+            self._quarantine(attempt, None, "lease_refused")
             return None
         except WorkerError as exc:
             # The call may have started the job and lost the reply. Ask before
@@ -587,12 +610,22 @@ class Engine:
         if status.state == "cancelled":
             return self._finish(attempt, "cancelled", status, None, False)
         if status.state == "failed":
-            code = status.code or "infrastructure.tool_error"
+            if status.code == "infrastructure.step_timeout":
+                # The worker ended the job on a limit of its own. That is a
+                # timeout of the step, and it is recorded as one.
+                return self._finish(attempt, "timed_out", status, status.code, False)
+            # No code, or one a result cannot state, is recorded as a tool
+            # error: the job failed all the same, and that the tooling said so
+            # is what is known of the cause. Whether the failure was transient
+            # is a separate statement of the worker's and is kept as it is.
+            code = status.code if status.code in WORKER_FAILURES else "infrastructure.tool_error"
             return self._fail(attempt, code, status.transient, status)
         if self._report_problem(status.report, attempt) is not None:
             return self._fail(attempt, "infrastructure.tool_error", False, status)
-        if _exit_code(status) not in (0, None):
-            # A flow that exits with an error has not succeeded, whatever it reported.
+        if exit_kind(status.exit_code) not in ("absent", "clean"):
+            # A flow that exits with an error, or is ended by a signal, has not
+            # succeeded, whatever it reported. (A status that is no exit status
+            # at all never gets here: the answer carrying it was quarantined.)
             return self._fail(attempt, "infrastructure.tool_error", False, status)
         report = status.report
         promoted = bool(report["promoted"]) and attempt.origin == "variant"
@@ -713,9 +746,11 @@ class Engine:
             return {"status": status_name, "exit_code": reported}
         if status is None or code == "infrastructure.worker_lost":
             return {"status": "lost", "exit_code": None}
-        if status.state == "succeeded" and reported in (0, None):
+        if status.state == "succeeded" and exit_kind(status.exit_code) in ("absent", "clean"):
             # The flow finished; what it returned could not be used.
             return {"status": "succeeded", "exit_code": reported}
+        # It failed, exited with an error or was ended by a signal. A signal
+        # has no exit status a record can hold, so none is stated for it.
         return {"status": "failed", "exit_code": reported or None}
 
     def _finish(
@@ -760,19 +795,30 @@ class Engine:
     def _fail(self, attempt: Attempt, code: str, transient: bool, status: JobStatus | None) -> None:
         self._finish(attempt, "failed", status, code, transient)
 
-    def _quarantine(self, attempt: Attempt, held: Any, reason: str, started: bool = True) -> None:
+    def _quarantine(self, attempt: Attempt, held: Any, reason: str) -> None:
         """Set aside work whose identity cannot be confirmed. It is never rerun.
 
         Nothing the worker said is used: not its report, not its costs. The
         trial is charged, because a job may have run, and its time is recorded
         as unknown. The job the worker named is kept in the reconciliation
         event as a finding, and only if it is an identifier at all.
+
+        The decision and its completion are two events. A process that stops
+        between them leaves the decision in the ledger, and the next process
+        completes it from there without asking the worker anything.
         """
         payload = {"finding": "quarantined", "lease": attempt.lease, "reason": reason}
         named = getattr(held, "job", None)
         if is_id(named):
             payload["job"] = named
         self._emit("reconciliation", payload, attempt=attempt.attempt)
+        self._complete_quarantine(attempt)
+
+    def _complete_quarantine(self, attempt: Attempt) -> None:
+        """Record the end of an attempt whose quarantine is in the ledger."""
+        # A worker that refused the lease started nothing under it. In every
+        # other case a job may have run, and the trial is charged.
+        started = attempt.quarantined != "lease_refused"
         self._finish(
             attempt, "quarantined", None, "infrastructure.worker_lost", False, started=started
         )
