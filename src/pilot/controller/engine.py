@@ -635,16 +635,21 @@ class Engine:
             # is a separate statement of the worker's and is kept as it is.
             code = status.code if status.code in WORKER_FAILURES else "infrastructure.tool_error"
             return self._fail(attempt, code, status.transient, status)
-        if self._report_problem(status.report, attempt) is not None:
-            return self._fail(attempt, "infrastructure.tool_error", False, status)
         if exit_kind(status.exit_code) not in ("absent", "clean"):
             # A flow that exits with an error, or is ended by a signal, has not
             # succeeded, whatever it reported. (A status that is no exit status
             # at all never gets here: the answer carrying it was quarantined.)
             # It is a failed job like any other, so what the worker said about
             # its being transient stands, as it would had the worker called
-            # the job failed itself.
+            # the job failed itself. The exit is judged before the report: a
+            # process that was killed owes no usable report, and a report
+            # that is missing or broken says nothing about why it ended.
             return self._fail(attempt, "infrastructure.tool_error", status.transient, status)
+        if self._report_problem(status.report, attempt) is not None:
+            # The flow says it ended well, or says nothing of how it ended,
+            # and what it reports cannot be used. Running it again would
+            # give the same report, so this is not retried.
+            return self._fail(attempt, "infrastructure.tool_error", False, status)
         report = status.report
         promoted = bool(report["promoted"]) and attempt.origin == "variant"
         charge = self._charge(attempt, status, promoted)
