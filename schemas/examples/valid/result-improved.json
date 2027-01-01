@@ -25,6 +25,10 @@
     "policy": "0.1.0a1",
     "harness": "0.1.0a1"
   },
+  "execution": {
+    "status": "succeeded",
+    "exit_code": 0
+  },
   "costs": {
     "turns": 1,
     "proposals": 1,

@@ -3,9 +3,13 @@
   "campaign": "demo-01",
   "created": "2027-01-04T10:00:00Z",
   "scope": "candidate",
+  "contracts": {
+    "revision": 2,
+    "digest": "sha256:6251102fa77609783c9e23d366d4444ecf7e2baab50a36cb1919faadee467bf8"
+  },
   "manifest": {
     "path": "manifest.json",
-    "digest": "sha256:71dff79b4bf0497c0ce4f39dd759dca023843336fc32cf1aace1f0da82806eb7"
+    "digest": "sha256:934d2941bc92f926f1f5b350630639094bcce027a09b3abcef23fc398f105e3b"
   },
   "ledger": {
     "path": "ledger.ndjson",
@@ -14,7 +18,7 @@
     "last_sequence": 2,
     "count": 2,
     "start_prev": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-    "head": "sha256:f1bbb657e5fe02b1d52ff2f82b7367591d577afd3cb8db0e6e834a83b859ab0b"
+    "head": "sha256:89c09e1133cdb953ae8eac93dc57583fca6efa02f56992e088335598b1984ce3"
   },
   "candidate": {
     "attempt": "place.1",
@@ -26,7 +30,7 @@
   "verdicts": [
     {
       "path": "verdicts/v-0001.json",
-      "digest": "sha256:6319edec774586c6c6b52b9ac74d49b4c747f3682defff9892cd4c31ceb001e7"
+      "digest": "sha256:b18e7041cd45bf783ab4d16d18fd5c4a4de03b0c8d6d0513dcc120a3847824c7"
     }
   ],
   "artifacts": [
@@ -49,6 +53,42 @@
       "path": "artifacts/place.1.gds"
     },
     {
+      "role": "report",
+      "digest": "sha256:b1614ac6bf5916e7f808dd00f4bbe83d7b8e6db3f35a649b962f4b83d60c857a",
+      "bytes": 2048,
+      "path": "reports/sta-setup.rpt"
+    },
+    {
+      "role": "report",
+      "digest": "sha256:743400ab69911bcad62d5d1003b3a348cbe112b7bb86c038665440cebea3134d",
+      "bytes": 2048,
+      "path": "reports/sta-hold.rpt"
+    },
+    {
+      "role": "report",
+      "digest": "sha256:5d1c5f2972f5c5c7073c3b3f4795aef3c678267bb1eb0caadbdff212fde18537",
+      "bytes": 2048,
+      "path": "reports/lec-rtl_netlist.rpt"
+    },
+    {
+      "role": "report",
+      "digest": "sha256:cc8d41fd527943c45176aa389210aeaf754ea9a58a2b864cbe8527ea89642371",
+      "bytes": 2048,
+      "path": "reports/drc.rpt"
+    },
+    {
+      "role": "report",
+      "digest": "sha256:a2baf5ac1ec202703423fdee1700990eb47fdf05a15eda33b79943e0d188adab",
+      "bytes": 2048,
+      "path": "reports/lvs.rpt"
+    },
+    {
+      "role": "report",
+      "digest": "sha256:5a3a14f236181b2a16a800ae44306c81cd63992466cb0414f9c8a4acaf60303a",
+      "bytes": 2048,
+      "path": "reports/antenna.rpt"
+    },
+    {
       "role": "grading_sdc",
       "digest": "sha256:5301c31df01a1b3b6365f6e853876cd2485cc7196065ac26bf42476b01306914",
       "bytes": 2048,
@@ -57,5 +97,5 @@
       }
     }
   ],
-  "inventory": "sha256:dccda8e51e41efaad9369b81d0c35f1b3ad9c6f8cade6f15511f02159acba6a9"
+  "inventory": "sha256:56c6554d0128614464c2b12f575dd6fd9ba202a85ce37f7f918a422583a9570f"
 }

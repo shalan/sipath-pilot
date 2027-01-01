@@ -52,6 +52,6 @@
       }
     },
     "deadline": { "$ref": "urn:sipath-pilot:v1:common#/$defs/timestamp" },
-    "remaining": { "$ref": "urn:sipath-pilot:v1:common#/$defs/resources" }
+    "remaining": { "$ref": "urn:sipath-pilot:v1:common#/$defs/remaining" }
   }
 }

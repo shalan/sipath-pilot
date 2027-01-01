@@ -23,6 +23,10 @@
       }
     },
     "inventory": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" },
+    "redaction": {
+      "description": "Present when the anchored bundle is a restricted export: digest of the pilot.redaction/v1 record that binds it to the original.",
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+    },
     "recorded": { "$ref": "urn:sipath-pilot:v1:common#/$defs/timestamp" }
   }
 }

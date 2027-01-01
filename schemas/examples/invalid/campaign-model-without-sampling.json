@@ -1,0 +1,232 @@
+{
+  "schema": "pilot.campaign/v1",
+  "campaign": "demo-02",
+  "created": "2027-01-04T09:00:00Z",
+  "task": {
+    "schema": "pilot.task/v1",
+    "campaign": "demo-02",
+    "task": "example-block-place",
+    "source": {
+      "id": "example_block",
+      "digest": "sha256:cae52d4d7574260ce9cfc2f569a575f364375ac4988b30488c92e232a5768348",
+      "top": "example_block"
+    },
+    "platform": "sky130hd-example",
+    "execution_profile": "example-arm64-4t",
+    "constraints": {
+      "clocks": [
+        {
+          "name": "clk",
+          "port": "clk",
+          "period_ns": 10.0
+        }
+      ],
+      "reset": {
+        "port": "rst_n",
+        "active": "low"
+      },
+      "modes": [
+        "func"
+      ],
+      "interface": "sha256:c3b0c41724814ac8f76a9d2100d990863a7033c3ee701a81387a2becbb00f582",
+      "implementation_sdc": "sha256:bd130c38c06bd32b58daed5661e7b9163139f8ea57dfcacf423c7f762283434d",
+      "grading_reference": "ref-example-01"
+    },
+    "workloads": {
+      "visible": {
+        "id": "wl-visible-01",
+        "digest": "sha256:9398aa989ce1a1a22106250a0e8551c64af833f01fdbdd2a3f9524f231a5b0a3"
+      },
+      "held_out": {
+        "id": "wl-heldout-01"
+      }
+    },
+    "checks": [
+      {
+        "name": "sta.setup",
+        "required": true,
+        "min_level": "L1"
+      },
+      {
+        "name": "sta.hold",
+        "required": true,
+        "min_level": "L1"
+      },
+      {
+        "name": "lec.rtl_netlist",
+        "required": true,
+        "min_level": "L1"
+      },
+      {
+        "name": "drc",
+        "required": true,
+        "min_level": "L1"
+      },
+      {
+        "name": "lvs",
+        "required": true,
+        "min_level": "L1"
+      },
+      {
+        "name": "antenna",
+        "required": false,
+        "min_level": "L0"
+      }
+    ],
+    "tolerance_report": "sha256:c24e30feda48c1c148a3016e2e15b06d996f2228b7c884a7031aacebc44a2113",
+    "split": "development",
+    "snapshot": null,
+    "allowed_edits": {
+      "knobs": [
+        "place.density"
+      ],
+      "rtl_paths": []
+    },
+    "budgets": {
+      "max_turns": 24,
+      "max_proposals": 6,
+      "max_promotions": 2
+    },
+    "limits": {
+      "max_reply_bytes": 65536,
+      "reply_deadline_seconds": 30,
+      "max_corrections": 1
+    },
+    "privacy": "public"
+  },
+  "platform": {
+    "schema": "pilot.platform/v1",
+    "id": "sky130hd-example",
+    "version": "1",
+    "pdk": {
+      "name": "sky130A",
+      "revision": "example-revision"
+    },
+    "libraries": [
+      {
+        "name": "sky130_fd_sc_hd",
+        "kind": "standard_cell",
+        "digest": "sha256:24c4444b0f25ead1c50b4a50b64ec7ba18d3fa0f04bf3d2203c27aa3e6692fd5"
+      }
+    ],
+    "corners": [
+      {
+        "name": "tt_025C_1v80",
+        "process": "tt",
+        "voltage_v": 1.8,
+        "temperature_c": 25,
+        "rc": "nom"
+      }
+    ],
+    "extraction": {
+      "rules": "sha256:d66d25b1bb9fdaff98305a723e1ed818008da1e24ec38600ae44b73eeeaeb01c"
+    },
+    "decks": {
+      "drc": "sha256:7661e3f0b5da15a5af8ec6160d130b21d974949eebafecc7bdaae1d86d69e46e",
+      "lvs": "sha256:6f205273b99e5586085659eda349e51c378bd5e272767bfc18a302b3a89ccc7d",
+      "antenna": "sha256:5c4319ada857de3304dd18bd2c725ae1ca79cf61595322ebfde1cd2b4a706b1b"
+    },
+    "units": {
+      "time": "ns",
+      "area": "um^2",
+      "power": "mW",
+      "energy": "pJ"
+    },
+    "knobs": [
+      {
+        "name": "place.density",
+        "type": "number",
+        "min": 0.3,
+        "max": 0.9
+      },
+      {
+        "name": "synth.strategy",
+        "type": "choice",
+        "values": [
+          "area",
+          "delay"
+        ]
+      },
+      {
+        "name": "route.antenna_repair",
+        "type": "boolean"
+      }
+    ]
+  },
+  "execution": {
+    "schema": "pilot.execution/v1",
+    "id": "example-arm64-4t",
+    "recorded": "declared",
+    "hardware_class": "example-host",
+    "host_arch": "arm64",
+    "container_arch": "arm64",
+    "emulated": false,
+    "workers": 1,
+    "cpus_per_worker": 4,
+    "threads_per_trial": 4,
+    "threads_per_tool": {
+      "openroad": 4,
+      "yosys": 1
+    },
+    "images": [
+      {
+        "name": "eda-tools",
+        "digest": "sha256:861d79f85aa23e53f4399c5f64bf22beda7d05396dcbfaf2ea744ff029d2601f"
+      }
+    ],
+    "runtimes": {
+      "python": "3.12"
+    }
+  },
+  "measurement": {
+    "seeds": [
+      1,
+      2
+    ],
+    "scorer": {
+      "name": "pilot-scorer",
+      "revision": "example"
+    },
+    "resolution": {
+      "setup_slack": 0.001,
+      "cell_area": 0.01,
+      "energy_per_op": 0.001
+    },
+    "timeouts": {
+      "step_seconds": 1800,
+      "episode_seconds": 14400
+    },
+    "verification_scope": [
+      "development",
+      "final"
+    ]
+  },
+  "policy": {
+    "name": "example-generalist",
+    "kind": "pi",
+    "build": "0.1.0a1",
+    "protocols": [
+      "pilot.policy/v1"
+    ],
+    "adapter": {
+      "name": "example-adapter",
+      "revision": "0.1.0a1"
+    },
+    "prompt": "sha256:808fd13e734a8dc5d087cb01855f9d77c5f7efe815c4f24b80ef1b44cf042e4f",
+    "model": {
+      "provider": "example-provider",
+      "revision": "example-model-2027-01-01",
+      "endpoint": "https://broker.example/v1/messages",
+      "constrained_sampling": {
+        "available": true,
+        "requested": true
+      }
+    }
+  },
+  "permissions": {
+    "network": "broker",
+    "endpoints": [
+      "https://broker.example/v1/messages"
+    ]
+  }
+}

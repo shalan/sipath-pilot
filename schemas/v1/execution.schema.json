@@ -55,8 +55,9 @@
       }
     },
     "runtimes": {
-      "description": "Runtime versions, keyed by runtime name.",
+      "description": "Runtime versions, keyed by runtime name. The interpreter that runs the harness is always recorded.",
       "type": "object",
+      "required": ["python"],
       "propertyNames": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
       "additionalProperties": { "$ref": "urn:sipath-pilot:v1:common#/$defs/text" }
     }

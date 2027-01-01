@@ -1,7 +1,7 @@
 {
   "schema": "pilot.hello/v1",
   "campaign": "demo-01",
-  "manifest": "sha256:71dff79b4bf0497c0ce4f39dd759dca023843336fc32cf1aace1f0da82806eb7",
+  "manifest": "sha256:934d2941bc92f926f1f5b350630639094bcce027a09b3abcef23fc398f105e3b",
   "protocols": [
     "pilot.policy/v1"
   ],

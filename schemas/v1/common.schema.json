@@ -47,6 +47,22 @@
       "type": "number",
       "minimum": 0
     },
+    "pointer": {
+      "description": "JSON Pointer (RFC 6901). A tilde is only ever part of the escapes ~0 and ~1. The empty string is the whole document.",
+      "type": "string",
+      "pattern": "^(/([^/~]|~[01])*)*$",
+      "maxLength": 256
+    },
+    "contracts": {
+      "description": "The revision of the v1 schema set a persisted record was written under, and the digest of that set. While v1 is provisional the schemas change between revisions.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "digest"],
+      "properties": {
+        "revision": { "$ref": "#/$defs/positive" },
+        "digest": { "$ref": "#/$defs/digest" }
+      }
+    },
     "protocol": {
       "description": "Name and major version of the policy wire protocol.",
       "type": "string",
@@ -85,6 +101,7 @@
         "engineering.check_failed",
         "engineering.regression",
         "infrastructure.policy_timeout",
+        "infrastructure.step_timeout",
         "infrastructure.policy_lost",
         "infrastructure.provider_error",
         "infrastructure.worker_lost",
@@ -162,10 +179,48 @@
         }
       ]
     },
-    "resources": {
-      "description": "Consumed or remaining resources. Money is in millionths of the campaign currency.",
+    "measured": {
+      "description": "A measured amount. Null means it was not measured, which is not the same as zero.",
+      "oneOf": [{ "$ref": "#/$defs/amount" }, { "type": "null" }]
+    },
+    "costs": {
+      "description": "What one attempt was charged. The six accounting members are always present, so a zero is stated and never implied. A time is null when the worker did not report it. Token counts are required for a model-backed reply. Money is in millionths of the campaign currency.",
       "type": "object",
       "additionalProperties": false,
+      "required": ["turns", "proposals", "promotions", "trials", "cpu_seconds", "wall_seconds"],
+      "properties": {
+        "turns": { "$ref": "#/$defs/count" },
+        "proposals": { "$ref": "#/$defs/count" },
+        "promotions": { "$ref": "#/$defs/count" },
+        "trials": { "$ref": "#/$defs/count" },
+        "cpu_seconds": { "$ref": "#/$defs/measured" },
+        "wall_seconds": { "$ref": "#/$defs/measured" },
+        "tokens_in": { "$ref": "#/$defs/count" },
+        "tokens_out": { "$ref": "#/$defs/count" },
+        "spend_micros": { "$ref": "#/$defs/count" }
+      }
+    },
+    "remaining": {
+      "description": "What is left of each budget. The three budgets every task sets are always present. A member for an optional budget is present exactly when the task sets that budget; absent means unlimited, never zero.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["turns", "proposals", "promotions"],
+      "properties": {
+        "turns": { "$ref": "#/$defs/count" },
+        "proposals": { "$ref": "#/$defs/count" },
+        "promotions": { "$ref": "#/$defs/count" },
+        "trials": { "$ref": "#/$defs/count" },
+        "cpu_seconds": { "$ref": "#/$defs/amount" },
+        "wall_seconds": { "$ref": "#/$defs/amount" },
+        "tokens": { "$ref": "#/$defs/count" },
+        "spend_micros": { "$ref": "#/$defs/count" }
+      }
+    },
+    "resources": {
+      "description": "A change to the account: what a ledger event reserves or charges. At least one member is present. A member that is absent was not changed. Money is in millionths of the campaign currency.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
       "properties": {
         "turns": { "$ref": "#/$defs/count" },
         "proposals": { "$ref": "#/$defs/count" },

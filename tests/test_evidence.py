@@ -227,7 +227,7 @@ def test_inventory_binds_every_index_member(example):
     assert inventory_digest(bundle) == original
     for change in (
         lambda b: b["artifacts"].pop(),
-        lambda b: b["artifacts"][3]["withheld"].update(reason="size"),
+        lambda b: b["artifacts"][-1]["withheld"].update(reason="size"),
         lambda b: b["candidate"].update(attempt="place.2"),
         lambda b: b["verdicts"][0].update(path="verdicts/other.json"),
         lambda b: b.update(scope="release"),

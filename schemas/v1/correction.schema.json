@@ -14,10 +14,11 @@
     "code": { "$ref": "urn:sipath-pilot:v1:common#/$defs/rejection_code" },
     "pointer": {
       "description": "JSON Pointer to the offending field of the reply, when one exists.",
-      "type": "string",
-      "pattern": "^(/[^/]*)*$",
-      "maxLength": 256
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/pointer"
     },
     "corrections_left": { "type": "integer", "minimum": 0, "maximum": 10 }
-  }
+  },
+  "if": { "properties": { "rejection_class": { "const": "format" } } },
+  "then": { "properties": { "code": { "pattern": "^format\\." } } },
+  "else": { "properties": { "code": { "pattern": "^policy\\." } } }
 }

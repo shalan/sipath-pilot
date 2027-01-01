@@ -197,7 +197,8 @@
       "episode_seconds": 14400
     },
     "verification_scope": [
-      "development"
+      "development",
+      "final"
     ]
   },
   "policy": {

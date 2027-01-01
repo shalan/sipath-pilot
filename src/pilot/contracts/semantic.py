@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
-from pilot.canonical import FormatError
+from pilot.canonical import MAX_SAFE_INTEGER, FormatError
 from pilot.contracts.evidence import GENESIS, event_digest, inventory_digest
 from pilot.contracts.registry import Issue, pointer
 
@@ -143,12 +143,21 @@ def check_campaign(manifest: Mapping[str, Any]) -> list[Issue]:
             )
         )
     policy = manifest["policy"]
-    if "model" in policy and manifest["permissions"]["network"] == "none":
+    permissions = manifest["permissions"]
+    if "model" in policy and permissions["network"] == "none":
         out.append(
             _issue(
                 "model_without_network",
                 ("permissions", "network"),
                 "a model-backed policy needs a brokered endpoint",
+            )
+        )
+    elif "model" in policy and policy["model"]["endpoint"] not in permissions["endpoints"]:
+        out.append(
+            _issue(
+                "endpoint_not_approved",
+                ("policy", "model", "endpoint"),
+                "is not among the approved endpoints",
             )
         )
     return out
@@ -168,6 +177,19 @@ def check_result(result: Mapping[str, Any]) -> list[Issue]:
     started, finished = _time(result["started"]), _time(result["finished"])
     if started and finished and finished < started:
         out.append(_issue("time_order", ("finished",), "is earlier than 'started'"))
+    if result["retry_of"] == result["attempt"]:
+        out.append(_issue("self_retry", ("retry_of",), "an attempt cannot retry itself"))
+    dispatched = result["execution"]["status"] != "not_dispatched"
+    if code == "infrastructure.step_timeout" and not dispatched:
+        out.append(_issue("timeout_without_job", ("rejection_code",), "a step timeout needs a job"))
+    if code == "infrastructure.policy_timeout" and dispatched:
+        out.append(
+            _issue(
+                "timeout_with_job",
+                ("rejection_code",),
+                "a reply that never arrived dispatched nothing",
+            )
+        )
     return out
 
 
@@ -175,12 +197,26 @@ def _close(actual: float, expected: float) -> bool:
     return math.isclose(actual, expected, rel_tol=_RELATIVE_TOLERANCE, abs_tol=_RELATIVE_TOLERANCE)
 
 
+_MAX_LOG_GAIN = math.log(MAX_SAFE_INTEGER)
+"""Largest log gain whose exponential a record can still hold."""
+
+
+def log_ratio(baseline: float, candidate: float) -> float:
+    """ln(baseline / candidate) for two positive costs.
+
+    It is computed as a difference of logarithms. The quotient of two finite
+    doubles can overflow to infinity or underflow to zero; the difference of
+    their logarithms cannot.
+    """
+    return math.log(baseline) - math.log(candidate)
+
+
 def _score(score: Mapping[str, Any]) -> list[Issue]:
     out: list[Issue] = []
     total = 0.0
     for name in ("energy", "performance", "area"):
         term = score[name]
-        expected = math.log(term["baseline"] / term["candidate"])
+        expected = log_ratio(term["baseline"], term["candidate"])
         total += expected
         if not _close(term["log_ratio"], expected):
             out.append(
@@ -190,11 +226,23 @@ def _score(score: Mapping[str, Any]) -> list[Issue]:
                     "must equal ln(baseline / candidate)",
                 )
             )
-    if not _close(score["log_gain"], total / 3):
+    mean = total / 3
+    if not _close(score["log_gain"], mean):
         out.append(
             _issue("score_arithmetic", ("score", "log_gain"), "must equal the mean log ratio")
         )
-    if not _close(score["gain"], math.exp(total / 3)):
+    # exp() raises on overflow and returns zero on underflow. Neither is a gain
+    # a record can state, so both are reported instead of computed.
+    gain = math.exp(mean) if mean <= _MAX_LOG_GAIN else None
+    if not gain:
+        out.append(
+            _issue(
+                "score_out_of_range",
+                ("score", "gain"),
+                "the costs differ by more than a gain can express",
+            )
+        )
+    elif not _close(score["gain"], gain):
         out.append(_issue("score_arithmetic", ("score", "gain"), "must equal exp(log_gain)"))
     return out
 
@@ -231,6 +279,14 @@ def check_verdict(verdict: Mapping[str, Any]) -> list[Issue]:
                     "an excluded check and its exclusion entry must both be present",
                 )
             )
+        if status == "pass" and not check["evidence"]:
+            out.append(
+                _issue(
+                    "pass_without_evidence",
+                    ("checks", index, "evidence"),
+                    "a check that passed cites the evidence it passed on",
+                )
+            )
         if not check["required"]:
             continue
         required_levels.append(_LEVELS[achieved] if achieved is not None else None)
@@ -258,6 +314,14 @@ def check_verdict(verdict: Mapping[str, Any]) -> list[Issue]:
                 "eligible_with_open_check",
                 ("eligible",),
                 "a required check did not pass at its requested level",
+            )
+        )
+    if verdict["eligible"] and not required_levels:
+        out.append(
+            _issue(
+                "eligible_without_required_check",
+                ("eligible",),
+                "a verdict with no required check is diagnostic and makes nothing eligible",
             )
         )
 

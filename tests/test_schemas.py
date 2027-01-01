@@ -165,31 +165,40 @@ def test_ordinary_relative_paths_are_accepted(example, path):
     assert validate(task) == []
 
 
+NOT_DISPATCHED = {"status": "not_dispatched", "exit_code": None}
+TIMED_OUT = {"status": "timed_out", "exit_code": None}
+CANCELLED = {"status": "cancelled", "exit_code": None}
+
+
 @pytest.mark.parametrize(
-    ("outcome", "rejection_class", "accepted"),
+    ("outcome", "rejection_class", "execution", "accepted"),
     [
-        ("improved", None, True),
-        ("neutral", None, True),
-        ("pruned", None, True),
-        ("cancelled", None, True),
-        ("improved", "engineering", False),
-        ("regressed", "engineering", True),
-        ("regressed", None, False),
-        ("check_failed", "policy", False),
-        ("rejected_format", "format", True),
-        ("rejected_format", "policy", False),
-        ("rejected_policy", "policy", True),
-        ("rejected_policy", None, False),
-        ("infrastructure_error", "infrastructure", True),
-        ("timed_out", "infrastructure", True),
-        ("timed_out", "engineering", False),
+        ("improved", None, None, True),
+        ("neutral", None, None, True),
+        ("pruned", None, None, True),
+        ("cancelled", None, CANCELLED, True),
+        ("improved", "engineering", None, False),
+        ("regressed", "engineering", None, True),
+        ("regressed", None, None, False),
+        ("check_failed", "policy", None, False),
+        ("rejected_format", "format", NOT_DISPATCHED, True),
+        ("rejected_format", "policy", NOT_DISPATCHED, False),
+        ("rejected_policy", "policy", NOT_DISPATCHED, True),
+        ("rejected_policy", None, NOT_DISPATCHED, False),
+        ("infrastructure_error", "infrastructure", None, True),
+        ("timed_out", "infrastructure", TIMED_OUT, True),
+        ("timed_out", "engineering", TIMED_OUT, False),
     ],
 )
-def test_each_outcome_has_exactly_one_rejection_class(example, outcome, rejection_class, accepted):
+def test_each_outcome_has_exactly_one_rejection_class(
+    example, outcome, rejection_class, execution, accepted
+):
     result = example("result-improved")
     result["outcome"] = outcome
     if rejection_class:
         result["rejection_class"] = rejection_class
+    if execution:
+        result["execution"] = execution
     assert (validate(result) == []) is accepted
 
 
