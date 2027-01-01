@@ -1,0 +1,31 @@
+{
+  "schema": "pilot.result/v1",
+  "campaign": "demo-01",
+  "origin": "proposal",
+  "request": "req-10",
+  "attempt": "req-10.reply.0",
+  "outcome": "timed_out",
+  "rejection_class": "infrastructure",
+  "rejection_code": "infrastructure.policy_timeout",
+  "artifacts": [],
+  "measurements": [],
+  "revisions": {
+    "policy": "0.1.0a1",
+    "harness": "0.1.0a1"
+  },
+  "execution": {
+    "status": "not_dispatched",
+    "exit_code": null
+  },
+  "costs": {
+    "turns": 1,
+    "proposals": 0,
+    "promotions": 0,
+    "trials": 0,
+    "cpu_seconds": 0,
+    "wall_seconds": 0
+  },
+  "retry_of": "place.1",
+  "started": "2027-01-04T09:16:00Z",
+  "finished": "2027-01-04T09:16:30Z"
+}

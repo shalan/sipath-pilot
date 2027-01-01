@@ -104,6 +104,34 @@ def is_id(value: Any) -> bool:
     return isinstance(value, str) and _ID.fullmatch(value) is not None
 
 
+SIGNALS = 64
+"""Largest signal number a negative exit status may stand for."""
+
+
+def exit_kind(code: Any) -> str:
+    """What a reported exit status says.
+
+    One of ``absent``, ``clean``, ``error``, ``signal`` and ``malformed``. A
+    worker that cannot know the status reports none, and that is a supported
+    case. A status it does report is evidence: zero is a clean exit, 1 to 255
+    an error, and a negative number down to ``-SIGNALS`` a process ended by
+    that signal, as the operating system's own interfaces state it. Anything
+    else is not an exit status, and an answer carrying it is not one the
+    controller can use.
+    """
+    if code is None:
+        return "absent"
+    if not isinstance(code, int) or isinstance(code, bool):
+        return "malformed"
+    if code == 0:
+        return "clean"
+    if 1 <= code <= 255:
+        return "error"
+    if -SIGNALS <= code <= -1:
+        return "signal"
+    return "malformed"
+
+
 def identity_problem(status: Any, lease: str, spec: str, job: str | None) -> str | None:
     """Why a worker's answer cannot be taken as news of one particular job.
 
@@ -123,6 +151,12 @@ def identity_problem(status: Any, lease: str, spec: str, job: str | None) -> str
         return "malformed_status"
     if status.state not in JOB_STATES:
         return "unknown_state"
+    if status.state == "succeeded" and exit_kind(status.exit_code) == "malformed":
+        # A success is believed only with an exit status that is one, or with
+        # none. For a job that failed, was cancelled or still runs, the exit
+        # status decides nothing; it is recorded if it is one and left out if
+        # it is not.
+        return "malformed_status"
     if status.lease != lease:
         return "lease_mismatch"
     if status.spec != spec:

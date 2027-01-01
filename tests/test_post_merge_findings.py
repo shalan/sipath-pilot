@@ -1,0 +1,3398 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Regression tests for the findings of the post-merge retest of PR A1 and PR A2.
+
+One section per issue, numbered as the issue is. Each pins the behaviour the
+merged commit (0768c87) got wrong, with the reproduction of the issue as its
+first case, and where the finding is about a restart, at the interruption it
+names.
+
+The sections after 25 come from the review of those fixes: one per finding of
+its first round (R1-01 to R1-04), and one for each of the two issues that
+review opened (32 and 33). Its second round adds R2-01, R2-02 and issues 34
+and 35. Issues 36 and 37 were opened against the same merged commit while
+PR A3 was retested. The third round adds R3-01 to R3-03 and issue 38, and
+their sections close the file.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import itertools
+import json
+import math
+import subprocess
+import sys
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from conftest import ROOT
+from pilot.canonical import canonical_bytes
+from pilot.cli import campaign as cli
+from pilot.cli.main import main
+from pilot.contracts import check_record, qualify_verdict
+from pilot.controller.clock import ManualClock, SystemClock
+from pilot.controller.engine import Engine, EngineError, freeze
+from pilot.controller.grade import failed_checks, qualifies, unmeasured
+from pilot.controller.state import LedgerError, replay
+from pilot.controller.store import CampaignStore
+from pilot.workers.base import JobStatus, LeaseConflict, WorkerError, exit_kind, identity_problem
+from pilot.workers.sim import SimWorker
+from support.harness import check_invariants, manifest, variant
+from support.harness import fault as fault_policy
+from test_engine_review_findings import (
+    QUICK,
+    READ,
+    SHORT_STEP,
+    STOP,
+    campaign,
+    completion_of,
+    interrupted,
+    job_of,
+    result_of,
+    sim,
+    started,
+)
+from test_recovery import GRID, Crash, CrashingStore, crash, resume
+
+VALID = ROOT / "schemas" / "examples" / "valid"
+
+
+def load(name: str) -> dict:
+    return json.loads((VALID / f"{name}.json").read_text(encoding="utf-8"))
+
+
+def found(record: dict) -> set[tuple[str, str]]:
+    return {(issue.code, issue.pointer) for issue in check_record(record)}
+
+
+# == 16 == a recorded quarantine is final across restarts ===================================
+
+TWO_TRIALS = {"task/budgets/max_trials": 2}
+
+
+def quarantining(where: str) -> dict:
+    fault = {"attempt": "var.1", "kind": "wrong_identity", "where": where}
+    return {"settings": sim(fault, duration_polls=3), **TWO_TRIALS}
+
+
+def until_the_job_runs(path, where: str):
+    """A campaign whose controller died once the job of ``var.1`` was dispatched."""
+    run = interrupted(path, "dispatch", 1, "after", **quarantining(where))
+    run.cancel = where == "cancel"
+    run.worker = run.new_worker()
+    return run
+
+
+def uninterrupted(path, where: str):
+    """The campaign in which the quarantine and its completion were written together."""
+    if where in ("submit", "poll"):
+        run = campaign(path, **quarantining(where))
+        run.run()
+    else:
+        run = until_the_job_runs(path, where)
+        run.run()
+    return run
+
+
+def paused(path, where: str):
+    """The same campaign, its controller dead right after it recorded the quarantine."""
+    if where in ("submit", "poll"):
+        run = interrupted(path, "reconciliation", 0, "after", **quarantining(where))
+    else:
+        run = until_the_job_runs(path, where)
+        # lookup: preflight, then the finding. cancel: preflight, the job found
+        # running, the stop requested, then the finding in the answer to it.
+        offset = 1 if where == "lookup" else 3
+        assert crash(run, run.state().count + offset, "after") == "reconciliation"
+    assert run.events()[-1]["payload"]["finding"] == "quarantined"
+    return run
+
+
+@pytest.mark.parametrize("where", ["submit", "poll", "lookup", "cancel"])
+def test_16_a_quarantine_interrupted_before_its_completion_stays_a_quarantine(tmp_path, where):
+    """The decision is in the ledger. A later, well-formed answer must not undo it."""
+    control = uninterrupted(tmp_path / "control", where)
+    run = paused(tmp_path / "paused", where)
+    pending = run.state().attempts["var.1"]
+    assert pending.quarantined is not None
+    assert pending.in_flight, "the quarantine was decided and not yet completed"
+
+    # The next process sees a worker that answers correctly, and no stop signal.
+    run.sim = {**run.sim, "faults": []}
+    run.cancel = False
+    state = resume(run)
+
+    findings = [e["payload"]["finding"] for e in run.of("reconciliation")]
+    assert findings.count("quarantined") == 1, "the decision is recorded exactly once"
+    assert findings[-1] == "quarantined", "and nothing was reconciled after it"
+    assert len([e for e in run.of("completion") if e.get("attempt") == "var.1"]) == 1
+    completion = completion_of(run, "var.1")
+    assert completion["payload"]["status"] == "quarantined"
+    assert completion["charge"]["trials"] == 1
+    result = result_of(run, "var.1")
+    assert result["outcome"] == "infrastructure_error"
+    assert result["execution"] == {"status": "quarantined", "exit_code": None}
+    assert result["measurements"] == []
+    assert not run.of("visible_grade"), "quarantined work is never graded"
+    assert not [e for e in run.of("reservation") if e["payload"].get("retry_of") == "var.1"]
+    assert state.nomination == control.state().nomination
+    assert state.nomination["attempt"] == "base.0"
+    assert state.charged["trials"] == control.state().charged["trials"] == 2
+    check_invariants(run)
+
+
+def test_16_the_reproduction_of_the_issue(tmp_path):
+    options = quarantining("submit")
+    control = campaign(tmp_path / "control", **options).run()
+    run = interrupted(tmp_path / "paused", "reconciliation", 0, "after", **options)
+    assert run.of("reconciliation")[0]["payload"]["finding"] == "quarantined"
+    state = resume(run)
+    assert state.nomination == control.nomination
+    assert [e["payload"]["finding"] for e in run.of("reconciliation")] == ["quarantined"]
+    assert result_of(run, "var.1")["outcome"] == "infrastructure_error"
+    # The worker was not asked again about work that was already set aside.
+    assert state.charged["trials"] == 2
+
+
+def test_16_replay_refuses_a_ledger_that_revives_quarantined_work(tmp_path):
+    run = interrupted(tmp_path, "reconciliation", 0, "after", **quarantining("submit"))
+    events = run.events()
+    quarantine = events[-1]
+    assert quarantine["payload"]["finding"] == "quarantined"
+
+    def after(kind: str, payload: dict, **members) -> list[dict]:
+        event = {**quarantine, "sequence": len(events), "kind": kind, "payload": payload, **members}
+        return [*events, event]
+
+    lease = quarantine["payload"]["lease"]
+    with pytest.raises(LedgerError, match="already quarantined"):
+        replay(after("reconciliation", {"finding": "reattached", "lease": lease, "job": "job-1"}))
+    with pytest.raises(LedgerError, match="was quarantined"):
+        replay(after("dispatch", {"lease": lease, "job": "job-1"}))
+    with pytest.raises(LedgerError, match="exactly when it was decided"):
+        replay(
+            after(
+                "completion",
+                {"status": "succeeded", "job": "job-1", "report": "sha256:" + "0" * 64},
+                charge={"trials": 1},
+            )
+        )
+
+
+class Refusing(SimWorker):
+    """A worker that holds the lease of ``var.1`` for other work."""
+
+    def submit(self, lease, spec):
+        if spec.attempt == "var.1":
+            raise LeaseConflict(lease)
+        return super().submit(lease, spec)
+
+
+def refused(tmp_path):
+    run = campaign(tmp_path, **TWO_TRIALS)
+    run.worker = Refusing(run.root / "worker", run.record, run.sim)
+    return run
+
+
+def test_16_a_refused_lease_started_nothing_and_says_so_after_a_restart(tmp_path):
+    """The one quarantine that charges no trial keeps charging none when completed later."""
+    control = refused(tmp_path / "control")
+    control.run()
+    assert [e["payload"].get("reason") for e in control.of("reconciliation")] == ["lease_refused"]
+    assert completion_of(control, "var.1")["charge"]["trials"] == 0
+    assert result_of(control, "var.1")["execution"]["status"] == "quarantined"
+    assert started(control) == ["base.0"]
+
+    run = refused(tmp_path / "paused")
+    assert crash(run, control.kinds().index("reconciliation"), "after") == "reconciliation"
+    # The next process has a worker that would accept the submission. It is not asked.
+    resume(run)
+    assert completion_of(run, "var.1")["charge"]["trials"] == 0
+    assert result_of(run, "var.1")["execution"]["status"] == "quarantined"
+    assert "var.1" not in started(run)
+    assert [e["payload"].get("reason") for e in run.of("reconciliation")] == ["lease_refused"]
+    check_invariants(run)
+
+
+# == 17 == an operator stop holds for the whole episode =====================================
+
+
+def stopped_then_restarted(tmp_path, at: int):
+    """A campaign whose operator stop reached the ledger, restarted without the signal."""
+    run = interrupted(tmp_path, "reservation", 1, "after")
+    run.cancel = True
+    run.worker = run.new_worker()
+    kind = crash(run, run.state().count + at, "after")
+    run.cancel = False  # the signal is gone; the record of it is not
+    return run, kind
+
+
+def test_17_a_recorded_stop_starts_nothing_after_a_restart_without_the_signal(tmp_path):
+    run, kind = stopped_then_restarted(tmp_path, 2)
+    assert kind == "cancellation"
+    assert run.state().operator_stop
+    state = resume(run)
+    assert started(run) == ["base.0"], "the baseline is the only job that ever ran"
+    assert [e["attempt"] for e in run.of("dispatch")] == ["base.0"]
+    assert state.charged["trials"] == 1
+    assert state.nomination == {"attempt": "base.0", "reason": "cancelled", "improved": False}
+    assert len(run.of("observation")) == 1, "the policy was not asked again"
+    check_invariants(run)
+
+
+def test_17_a_stop_interrupted_after_its_completion_still_ends_the_episode(tmp_path):
+    run, kind = stopped_then_restarted(tmp_path, 3)
+    assert kind == "completion"
+    assert result_of(run, "var.1")["outcome"] == "cancelled"
+    state = resume(run)
+    assert started(run) == ["base.0"]
+    assert state.nomination == {"attempt": "base.0", "reason": "cancelled", "improved": False}
+    assert len(run.of("observation")) == 1
+    check_invariants(run)
+
+
+def test_17_a_job_stopped_by_the_operator_ends_the_episode_after_a_restart(tmp_path):
+    """The stop of a running job is the same stop: nothing follows it but the nomination."""
+    settings = sim({"attempt": "var.1", "kind": "hang"})
+    run = interrupted(tmp_path, "dispatch", 1, "after", settings=settings)
+    run.cancel = True
+    run.worker = run.new_worker()
+    assert crash(run, run.state().count + 2, "after") == "cancellation"
+    assert run.of("cancellation")[0]["payload"]["reason"] == "operator"
+    run.cancel = False
+    state = resume(run)
+    assert started(run) == ["base.0", "var.1"]
+    assert result_of(run, "var.1")["outcome"] == "cancelled"
+    assert state.nomination == {"attempt": "base.0", "reason": "cancelled", "improved": False}
+    assert len(run.of("observation")) == 1
+    check_invariants(run)
+
+
+def test_17_a_signal_that_never_reached_the_ledger_stops_nothing(tmp_path):
+    """Only a recorded stop is part of the campaign. One that was never written is not."""
+    run = interrupted(tmp_path, "reservation", 1, "after")
+    run.cancel = True
+    run.worker = run.new_worker()
+    assert crash(run, run.state().count + 1, "after") == "reconciliation"
+    assert not run.state().operator_stop
+    run.cancel = False
+    state = resume(run)
+    assert state.nomination["reason"] == "stopped"
+    assert state.nomination["attempt"] == "var.1"
+
+
+def test_17_a_step_deadline_is_not_an_operator_stop(tmp_path):
+    settings = sim({"attempt": "var.1", "kind": "hang"})
+    run = campaign(tmp_path, settings=settings, **SHORT_STEP)
+    state = run.run()
+    assert [e["payload"]["reason"] for e in run.of("cancellation")] == ["deadline"]
+    assert not state.operator_stop
+    assert result_of(run, "var.1")["outcome"] == "timed_out"
+    # The episode went on: the policy was asked again and stopped it itself.
+    assert len(run.of("observation")) == 2
+    assert state.nomination["reason"] == "stopped"
+
+
+def test_17_replay_refuses_work_after_a_recorded_operator_stop(tmp_path):
+    run, _ = stopped_then_restarted(tmp_path, 3)
+    events = run.events()
+    reservation = next(e for e in events if e["kind"] == "reservation" and e["attempt"] == "var.1")
+    again = {**reservation, "sequence": len(events), "attempt": "var.2"}
+    with pytest.raises(LedgerError, match="after the operator stopped"):
+        replay([*events, again])
+    observation = next(e for e in events if e["kind"] == "observation")
+    asked = {**observation, "sequence": len(events), "request": "req-0002"}
+    with pytest.raises(LedgerError, match="after the operator stopped"):
+        replay([*events, asked])
+
+
+def test_17_a_ledger_of_another_revision_is_refused_for_its_revision(tmp_path, monkeypatch):
+    """The rules above bind ledgers of this revision. An older one is refused as older.
+
+    Replay holds a ledger to this build's rules, so the revision is compared
+    first. Otherwise a campaign written before a rule existed would be
+    reported as breaking it, and never as what it is.
+    """
+    from pilot.controller import engine
+
+    run = campaign(tmp_path)
+    run.run()
+    other = {"revision": 4, "digest": "sha256:" + "4" * 64}
+    monkeypatch.setattr(engine, "contract_identity", lambda: other)
+
+    def never(events):
+        raise AssertionError("the ledger was replayed before its revision was compared")
+
+    monkeypatch.setattr(engine, "replay", never)
+    with pytest.raises(engine.EngineError, match="written under contract revision"):
+        run.run()
+
+
+# == 18 == an exit status that is reported is evidence ======================================
+
+
+@pytest.mark.parametrize(
+    ("code", "kind"),
+    [
+        (None, "absent"),
+        (0, "clean"),
+        (1, "error"),
+        (255, "error"),
+        (-9, "signal"),
+        (-64, "signal"),
+        (-65, "malformed"),
+        (256, "malformed"),
+        (True, "malformed"),
+        (0.0, "malformed"),
+        ("0", "malformed"),
+    ],
+)
+def test_18_an_exit_status_is_classified_before_it_is_normalised(code, kind):
+    assert exit_kind(code) == kind
+    status = JobStatus(
+        job="job-1", lease="lease-1", spec="sha256:" + "a" * 64, state="succeeded", exit_code=code
+    )
+    problem = identity_problem(status, "lease-1", "sha256:" + "a" * 64, "job-1")
+    assert problem == ("malformed_status" if kind == "malformed" else None)
+
+
+@pytest.mark.parametrize(
+    ("code", "execution", "wins"),
+    [
+        (None, {"status": "succeeded", "exit_code": None}, True),
+        (0, {"status": "succeeded", "exit_code": 0}, True),
+        (1, {"status": "failed", "exit_code": 1}, False),
+        (-9, {"status": "failed", "exit_code": None}, False),
+        (256, {"status": "quarantined", "exit_code": None}, False),
+    ],
+)
+def test_18_a_success_with_a_bad_exit_status_is_not_graded(tmp_path, code, execution, wins):
+    settings = sim({"kind": "bad_exit", "attempt": "var.1", "exit_code": code})
+    run = campaign(tmp_path, settings=settings)
+    state = run.run()
+    result = result_of(run, "var.1")
+    assert result["execution"] == execution
+    assert (state.nomination["attempt"] == "var.1") is wins
+    if wins:
+        assert result["outcome"] == "improved"
+    else:
+        assert result["outcome"] == "infrastructure_error"
+        assert not run.of("visible_grade"), "a bad exit never reaches visible grading"
+        if code == 256:
+            assert [e["payload"]["reason"] for e in run.of("reconciliation")] == [
+                "malformed_status"
+            ]
+    check_invariants(run)
+
+
+@pytest.mark.parametrize("code", [256, -65, "1", 1.5])
+def test_18_the_exit_status_of_a_job_that_did_not_succeed_decides_nothing(tmp_path, code):
+    """A failed job is a failed job. What it says its exit status was does not set it aside."""
+    for state in ("failed", "cancelled", "running"):
+        status = JobStatus(
+            job="job-1", lease="lease-1", spec="sha256:" + "a" * 64, state=state, exit_code=code
+        )
+        assert identity_problem(status, "lease-1", "sha256:" + "a" * 64, "job-1") is None
+    fault = {"kind": "fail", "attempt": "var.1", "transient": True, "exit_code": code}
+    run = campaign(tmp_path, settings=sim(fault))
+    state = run.run()
+    assert not run.of("reconciliation"), "nothing was quarantined"
+    result = result_of(run, "var.1")
+    assert result["execution"] == {"status": "failed", "exit_code": None}
+    assert result["rejection_code"] == "infrastructure.tool_error"
+    retries = [e for e in run.of("reservation") if e["payload"].get("retry_of") == "var.1"]
+    assert len(retries) == 1, "the transient failure got its one retry"
+    assert state.nomination is not None
+    check_invariants(run)
+
+
+@pytest.mark.parametrize("code", [-9, 256])
+def test_18_a_bad_exit_stays_ungraded_after_a_restart(tmp_path, code):
+    settings = sim({"kind": "bad_exit", "attempt": "var.1", "exit_code": code})
+    run = interrupted(tmp_path, "dispatch", 1, "after", settings=settings)
+    state = resume(run)
+    assert result_of(run, "var.1")["outcome"] == "infrastructure_error"
+    assert not [e for e in run.of("visible_grade") if e["attempt"] == "var.1"]
+    assert not [e for e in run.of("reservation") if e["payload"].get("retry_of") == "var.1"]
+    # The restarted policy proposed again, and that job is another attempt.
+    assert state.nomination["attempt"] != "var.1"
+    check_invariants(run)
+
+
+# == 19 == one metric missing in two conditions is one blocker ===============================
+
+TWO_MODES = [dict(metric="energy_per_op", unit="pJ", mode=mode) for mode in ("func", "scan")]
+IN_TWO_MODES = {
+    "task/constraints/modes": ["func", "scan"],
+    "measurement/objective/costs": TWO_MODES,
+}
+
+
+def test_19_blockers_are_named_once(tmp_path):
+    record = campaign(tmp_path, **IN_TWO_MODES).record
+    objective, task = record["measurement"]["objective"], record["task"]
+    report = {"checks": [], "measurements": []}
+    assert unmeasured(objective, report) == ("energy_per_op",)
+    blockers = qualifies(task, objective, report)
+    assert len(blockers) == len(set(blockers))
+    assert blockers.count("objective.energy_per_op") == 1
+    doubled = {**task, "checks": [*task["checks"], *task["checks"]]}
+    assert len(failed_checks(doubled, report)) == len(set(failed_checks(doubled, report)))
+
+
+def test_19_a_check_and_a_missing_metric_of_one_name_are_one_blocker(tmp_path):
+    """Found in the author's review of the fix: the two lists were each unique, their sum not."""
+    record = campaign(tmp_path / "probe").record
+    named = {"name": "objective.effective_period", "required": True}
+    checks = [*record["task"]["checks"], {**record["task"]["checks"][0], **named}]
+    empty = {"measurements": [], "checks": []}
+    settings = sim({"attempt": "var.1", "kind": "patch_report", "patch": empty})
+    run = campaign(tmp_path / "run", settings=settings, **{"task/checks": checks})
+    assert check_record(run.record) == []
+    blockers = qualifies(run.record["task"], run.record["measurement"]["objective"], empty)
+    assert blockers.count("objective.effective_period") == 1
+    assert len(blockers) == len(set(blockers))
+    state = run.run()
+    grade = next(e for e in run.of("visible_grade") if e["attempt"] == "var.1")["payload"]
+    assert grade["outcome"] == "check_failed"
+    assert grade["failed_checks"].count("objective.effective_period") == 1
+    assert resume(run).nomination == state.nomination
+    check_invariants(run)
+
+
+def test_19_a_metric_whose_blocker_could_not_be_named_is_refused_at_validation(tmp_path):
+    """``objective.<metric>`` is an identifier. A metric too long for that never gets to run."""
+    for length, accepted in ((118, True), (119, False)):
+        record = campaign(tmp_path / str(length)).record
+        name = "m" * length
+        record["measurement"]["objective"]["costs"][1]["metric"] = name
+        record["measurement"]["resolution"][name] = 0.01
+        codes = {(issue.code, issue.pointer) for issue in check_record(record)}
+        wanted = ("semantic.cost_name_too_long", "/measurement/objective/costs/1/metric")
+        assert (wanted not in codes) is accepted
+        assert (codes == set()) is accepted
+
+
+def test_19_a_baseline_without_either_condition_is_unqualified_and_the_campaign_ends(tmp_path):
+    run = campaign(tmp_path, **IN_TWO_MODES)
+    assert check_record(run.record) == []
+    state = run.run()
+    assert state.nomination == {
+        "attempt": None,
+        "reason": "unqualified_baseline",
+        "improved": False,
+    }
+    baseline = run.of("baseline")[0]["payload"]
+    assert baseline["eligible"] is False
+    assert baseline["failed_checks"].count("objective.energy_per_op") == 1
+    assert result_of(run, "base.0")["outcome"] == "check_failed"
+    jobs = len(run.jobs())
+    assert resume(run).nomination == state.nomination
+    assert len(run.jobs()) == jobs, "reopening dispatched nothing again"
+    check_invariants(run)
+
+
+def test_19_a_variant_missing_both_conditions_gets_a_failed_grade(tmp_path):
+    both = [
+        {"name": "energy_per_op", "value": 4.0, "unit": "pJ", "mode": mode}
+        for mode in ("func", "scan")
+    ]
+    settings = sim(
+        {"attempt": "base.0", "kind": "patch_report", "patch": {"measurements": both}},
+        {"attempt": "var.1", "kind": "patch_report", "patch": {"measurements": []}},
+    )
+    run = campaign(tmp_path, settings=settings, **IN_TWO_MODES)
+    state = run.run()
+    assert run.of("baseline")[0]["payload"]["eligible"] is True
+    grade = run.of("visible_grade")[0]["payload"]
+    assert grade["outcome"] == "check_failed"
+    assert grade["failed_checks"].count("objective.energy_per_op") == 1
+    assert state.nomination["attempt"] == "base.0"
+    jobs = len(run.jobs())
+    assert resume(run).nomination == state.nomination
+    assert len(run.jobs()) == jobs
+    check_invariants(run)
+
+
+# == 20 == a failed job settles, whatever code the worker gave ================================
+
+
+@pytest.mark.parametrize("attempt", ["base.0", "var.1"])
+@pytest.mark.parametrize(
+    ("code", "outcome", "recorded", "status"),
+    [
+        (
+            "infrastructure.tool_error",
+            "infrastructure_error",
+            "infrastructure.tool_error",
+            "failed",
+        ),
+        (
+            "infrastructure.worker_lost",
+            "infrastructure_error",
+            "infrastructure.worker_lost",
+            "lost",
+        ),
+        ("infrastructure.step_timeout", "timed_out", "infrastructure.step_timeout", "timed_out"),
+        ("infrastructure.other", "infrastructure_error", "infrastructure.tool_error", "failed"),
+        ("engineering.check_failed", "infrastructure_error", "infrastructure.tool_error", "failed"),
+        ("not a code", "infrastructure_error", "infrastructure.tool_error", "failed"),
+        (None, "infrastructure_error", "infrastructure.tool_error", "failed"),
+    ],
+)
+def test_20_a_failed_job_settles_under_a_code_a_result_can_state(
+    tmp_path, attempt, code, outcome, recorded, status
+):
+    run = campaign(tmp_path, settings=sim({"kind": "fail", "attempt": attempt, "code": code}))
+    state = run.run()
+    result = result_of(run, attempt)
+    assert (result["outcome"], result["rejection_code"]) == (outcome, recorded)
+    assert result["execution"]["status"] == status
+    assert check_record(result) == []
+    assert completion_of(run, attempt)["charge"]["trials"] == 1
+    assert state.nomination is not None
+    # Reopening a settled campaign changes nothing, however often.
+    events, jobs = len(run.events()), len(run.jobs())
+    for _ in range(2):
+        assert resume(run).nomination == state.nomination
+    assert (len(run.events()), len(run.jobs())) == (events, jobs)
+    check_invariants(run)
+
+
+def test_20_an_unknown_code_keeps_what_the_worker_said_about_a_retry(tmp_path):
+    fault = {"kind": "fail", "attempt": "var.1", "code": "infrastructure.other", "transient": True}
+    run = campaign(tmp_path, settings=sim(fault))
+    state = run.run()
+    retries = [e for e in run.of("reservation") if e["payload"].get("retry_of") == "var.1"]
+    assert len(retries) == 1, "a transient failure is retried once, whatever its code"
+    for result in run.results():
+        assert check_record(result) == []
+    assert result_of(run, "var.1")["rejection_code"] == "infrastructure.tool_error"
+    assert state.nomination is not None
+    assert resume(run).nomination == state.nomination
+    check_invariants(run)
+
+
+def test_20_a_worker_side_timeout_is_not_retried(tmp_path):
+    settings = sim(
+        {
+            "kind": "fail",
+            "attempt": "var.1",
+            "code": "infrastructure.step_timeout",
+            "transient": True,
+        }
+    )
+    run = campaign(tmp_path, settings=settings)
+    run.run()
+    assert not [e for e in run.of("reservation") if e["payload"].get("retry_of")]
+    assert completion_of(run, "var.1")["payload"]["status"] == "timed_out"
+
+
+# == 21 == a request that replaces an unanswered one delivers the same read ===================
+
+READ_THEN_VARIANT = [READ, variant(0.6), STOP]
+
+
+def reads_of(run) -> list[tuple[str, str | None, dict | None]]:
+    return [
+        (event["request"], event["payload"].get("reissue_of"), observation.get("read"))
+        for observation, event in zip(run.observations(), run.of("observation"), strict=True)
+    ]
+
+
+class Counting(SimWorker):
+    """A worker that counts how often a report is fetched from it."""
+
+    fetched = 0
+
+    def read(self, attempt, target):
+        type(self).fetched += 1
+        return super().read(attempt, target)
+
+
+def test_21_the_replacement_of_an_unanswered_request_carries_its_read(tmp_path):
+    run = interrupted(tmp_path, "observation", 1, "after", steps=[READ, STOP, STOP])
+    Counting.fetched = 0
+    run.worker = Counting(run.root / "worker", run.record, run.sim)
+    assert crash(run, run.state().count + 2, "after") == "observation"
+    assert Counting.fetched == 0, "the stored text is delivered; the report is not fetched again"
+    first, unanswered, replacement = reads_of(run)
+    assert first[2] is None
+    assert unanswered[2] == {
+        "target": READ["target"],
+        "content": f"simulated report {READ['target']} for base.0\n",
+        "truncated": False,
+    }
+    assert replacement[1] == unanswered[0], "the replacement names the request it replaces"
+    assert replacement[0] != unanswered[0], "under an identifier of its own"
+    assert replacement[2] == unanswered[2], "the same target, text and truncation flag"
+    old, new = run.observations()[1:]
+    assert new["deadline"] > old["deadline"], "with a deadline of its own"
+    assert new["remaining"]["turns"] == old["remaining"]["turns"] - 1, "and the budget as it is"
+    assert new["last"]["outcome"] == "infrastructure_error"
+    assert run.of("rejection")[0]["charge"] == {"turns": 1}, "the lost turn is still charged"
+    resume(run)
+    check_invariants(run)
+
+
+def test_21_an_unrelated_later_request_does_not_repeat_the_read(tmp_path):
+    run = interrupted(tmp_path, "observation", 1, "after", steps=READ_THEN_VARIANT)
+    resume(run)
+    rows = reads_of(run)
+    # The restarted policy starts its script again: it reads, then proposes a
+    # variant. The request after the variant's grade answers no read.
+    kinds = [e["payload"]["kind"] for e in run.of("proposal")]
+    after_variant = kinds.index("variant") + 1 + 1  # one request was never answered
+    assert rows[after_variant][2] is None
+    assert rows[after_variant][1] is None
+    check_invariants(run)
+
+
+def test_21_the_read_survives_repeated_interruptions(tmp_path):
+    run = interrupted(tmp_path, "observation", 1, "after", steps=READ_THEN_VARIANT)
+    # Die again right after the replacement was asked, and once more after the next.
+    for _ in range(2):
+        run.worker = run.new_worker()
+        assert crash(run, run.state().count + 2, "after") == "observation"
+    resume(run)
+    rows = reads_of(run)
+    assert rows[1][2] is not None
+    for earlier, later in itertools.pairwise(rows[1:5]):
+        assert later[1] == earlier[0]
+        assert later[2] == rows[1][2]
+    check_invariants(run)
+
+
+def test_21_the_read_is_kept_with_the_request_that_delivers_it(tmp_path):
+    run = interrupted(tmp_path, "observation", 1, "after", steps=READ_THEN_VARIANT)
+    state = run.state()
+    assert state.request is not None
+    assert state.request.read is not None
+    assert state.request.read["target"] == READ["target"]
+    assert state.pending_read is None, "it is delivered once; the open request remembers it"
+
+
+# == 22 == a dispatched proposal names its key ===============================================
+
+
+def test_22_the_reproduction_of_the_issue():
+    step = load("result-step-timeout")
+    step.pop("idempotency_key")
+    assert found(step) == {("required", "")}
+    never_answered = load("result-policy-timeout")
+    assert "idempotency_key" not in never_answered
+    assert check_record(never_answered) == []
+
+
+@pytest.mark.parametrize(
+    ("status", "outcome", "code"),
+    [
+        ("timed_out", "timed_out", "infrastructure.step_timeout"),
+        ("cancelled", "cancelled", None),
+        ("failed", "infrastructure_error", "infrastructure.tool_error"),
+        ("lost", "infrastructure_error", "infrastructure.worker_lost"),
+        ("quarantined", "infrastructure_error", "infrastructure.worker_lost"),
+    ],
+)
+def test_22_every_dispatched_proposal_needs_its_key(status, outcome, code):
+    result = load("result-step-timeout")
+    result.update(outcome=outcome, execution={"status": status, "exit_code": None})
+    if code is None:
+        result.pop("rejection_code", None)
+        result.pop("rejection_class", None)
+    else:
+        result.update(rejection_code=code, rejection_class="infrastructure")
+    assert check_record(result) == [], "with its key the record is valid"
+    result.pop("idempotency_key")
+    assert found(result) == {("required", "")}
+
+
+def test_22_what_never_carried_out_a_proposal_stays_keyless():
+    assert check_record(load("result-baseline")) == []
+    assert "idempotency_key" not in load("result-baseline")
+    assert check_record(load("result-rejected-format")) == []
+    assert "idempotency_key" not in load("result-rejected-format")
+    # A baseline job that failed is dispatched and is no proposal.
+    failed = load("result-baseline")
+    failed.update(
+        outcome="infrastructure_error",
+        rejection_class="infrastructure",
+        rejection_code="infrastructure.tool_error",
+        execution={"status": "failed", "exit_code": 1},
+        measurements=[],
+        artifacts=[],
+    )
+    assert check_record(failed) == []
+
+
+def test_22_the_engine_writes_the_key_on_every_dispatched_proposal(tmp_path):
+    for index, fault in enumerate(
+        (
+            {"kind": "fail", "attempt": "var.1", "code": "infrastructure.tool_error"},
+            {"kind": "fail", "attempt": "var.1", "code": "infrastructure.step_timeout"},
+            {"kind": "wrong_identity", "attempt": "var.1", "where": "poll"},
+        )
+    ):
+        run = campaign(tmp_path / str(index), settings=sim(fault))
+        run.run()
+        result = result_of(run, "var.1")
+        assert result["execution"]["status"] != "not_dispatched"
+        assert result["idempotency_key"]
+
+
+# == 23 == a gain is compared at its own scale ===============================================
+
+
+def scored(baseline: float, candidate: float, gain: float) -> dict:
+    verdict = load("verdict-ranked-l1")
+    ratio = math.log(baseline) - math.log(candidate)
+    for term in ("energy", "performance", "area"):
+        verdict["score"][term].update(baseline=baseline, candidate=candidate, log_ratio=ratio)
+    verdict["score"].update(log_gain=ratio, gain=gain)
+    return verdict
+
+
+def test_23_the_reproduction_of_the_issue():
+    record = load("campaign")
+    assert check_record(scored(1e-15, 1, 1e-15)) == []
+    for reported in (5e-10, 1e-5):
+        verdict = scored(1e-15, 1, reported)
+        assert found(verdict) == {("semantic.score_arithmetic", "/score/gain")}
+        assert [i.code for i in qualify_verdict(verdict, record)] == ["semantic.score_arithmetic"]
+
+
+@pytest.mark.parametrize(
+    ("baseline", "candidate"),
+    [
+        (1.0, 1.0),
+        (1.0, 0.9),
+        (0.9, 1.0),
+        (812.5, 770.25),
+        (1e-15, 1.0),
+        (1.0, 1e15),
+        (1e-300, 1.0),
+        (1e-320, 1.0),
+        (5e-324, 1.0),
+        (1.0, 1e-15),
+        (9007199254740991.0, 9007199254740991.0),
+        (4503599627370496.0, 1.0),
+        (1.0, 9007199254740991.0),
+        (5e-324, 5e-324),
+    ],
+)
+def test_23_the_correctly_rounded_gain_is_accepted_and_a_different_one_is_not(baseline, candidate):
+    ratio = math.log(baseline) - math.log(candidate)
+    gain = math.exp(ratio)
+    assert gain > 0
+    assert check_record(scored(baseline, candidate, gain)) == []
+    # One part in a million is not rounding at any scale.
+    for wrong in (gain * (1 + 1e-6), gain * (1 - 1e-6), gain * 2, gain / 2):
+        if wrong == gain or wrong <= 0:
+            continue  # below the normal range a relative step can be no step at all
+        assert found(scored(baseline, candidate, wrong)) == {
+            ("semantic.score_arithmetic", "/score/gain")
+        }, (gain, wrong)
+
+
+def test_23_rounding_in_the_last_places_is_still_accepted():
+    gain = math.exp(math.log(812.5) - math.log(770.25))
+    for nearly in (math.nextafter(gain, 0), math.nextafter(gain, 2), gain * (1 + 1e-12)):
+        assert check_record(scored(812.5, 770.25, nearly)) == []
+    # Just below the normal range a last place is still far below one part in a billion.
+    low = math.exp(math.log(1e-310))
+    for nearly in (math.nextafter(low, 0), math.nextafter(low, 1)):
+        assert check_record(scored(1e-310, 1.0, nearly)) == []
+
+
+def test_23_logarithms_keep_their_allowance_around_zero():
+    verdict = scored(1.0, 1.0, 1.0)
+    verdict["score"]["energy"]["log_ratio"] = 1e-12
+    assert check_record(verdict) == []
+
+
+# == 24 == a model-backed reply says what its sampling was ===================================
+
+
+def model_backed() -> dict:
+    result = load("result-improved")
+    result["revisions"]["model"] = "example-model"
+    result["costs"].update(tokens_in=20, tokens_out=11)
+    return result
+
+
+def test_24_the_reproduction_of_the_issue():
+    assert check_record(load("result-improved")) == [], "a model-free record needs no sampling"
+    result = model_backed()
+    assert found(result) == {("required", "")}
+    result["sampling"] = {"constrained": None}
+    assert check_record(result) == []
+
+
+@pytest.mark.parametrize("constrained", [True, False, None])
+def test_24_each_of_the_three_states_is_a_statement(constrained):
+    result = model_backed()
+    result["sampling"] = {"constrained": constrained}
+    assert check_record(result) == []
+
+
+@pytest.mark.parametrize("sampling", [{}, {"settings": {"temperature": 0}}, None, "unknown"])
+def test_24_sampling_without_the_constrained_state_is_refused(sampling):
+    result = model_backed()
+    result["sampling"] = sampling
+    assert check_record(result) != []
+
+
+def test_24_a_request_a_model_never_answered_says_unknown():
+    never = load("result-policy-timeout")
+    never["revisions"]["model"] = "example-model"
+    never["costs"].update(tokens_in=0, tokens_out=0)
+    assert found(never) == {("required", "")}
+    never["sampling"] = {"constrained": None}
+    assert check_record(never) == []
+
+
+def test_24_the_shipped_model_backed_example_states_it():
+    example = load("result-model-backed")
+    assert example["sampling"]["constrained"] is None
+    assert check_record(example) == []
+
+
+# == 25 == the README's demonstration says what the command does ==============================
+
+
+def test_25_the_readme_states_the_totals_the_demonstration_records(tmp_path):
+    command = [
+        sys.executable,
+        "-m",
+        "pilot",
+        "run",
+        str(VALID / "campaign.json"),
+        "--dir",
+        str(tmp_path / "demo"),
+        "--",
+        sys.executable,
+        str(ROOT / "policies" / "grid" / "policy.py"),
+        "--name",
+        "grid-density",
+        "--build",
+        "0.1.0a1",
+    ]
+    done = subprocess.run(command, capture_output=True, text=True, check=True, timeout=120)
+    charged = next(line for line in done.stdout.splitlines() if line.startswith("charged"))
+    assert "proposals=2, promotions=2, trials=3" in charged
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    section = readme.split("## Run a simulated campaign", 1)[1].split("\n## ", 1)[0]
+    assert "after three trials" in section
+    assert "two trials" not in section
+    assert "19 events" in section
+    assert "events       19" in done.stdout
+    assert "nomination   var.2" in done.stdout
+
+
+# == R1-01 == a success with a failing exit keeps what the worker said about a retry ==========
+
+
+def bad_exit(code, transient=True, attempt="var.1") -> dict:
+    return {"kind": "bad_exit", "attempt": attempt, "exit_code": code, "transient": transient}
+
+
+def retries_of(run, attempt: str) -> list[str]:
+    return [e["attempt"] for e in run.of("reservation") if e["payload"].get("retry_of") == attempt]
+
+
+def test_r1_01_the_reproduction_of_the_finding(tmp_path):
+    class Signal(SimWorker):
+        def poll(self, job):
+            status = super().poll(job)
+            return replace(status, transient=True) if status.exit_code == -9 else status
+
+    settings = sim({"kind": "bad_exit", "attempt": "var.1", "exit_code": -9})
+    run = campaign(tmp_path, settings=settings)
+    run.worker = Signal(run.root / "worker", run.record, run.sim)
+    run.run()
+    assert completion_of(run, "var.1")["payload"]["transient"] is True
+    assert "var.1.r1" in started(run)
+
+
+@pytest.mark.parametrize("code", [-9, -64, 1, 255])
+def test_r1_01_a_transient_failing_exit_on_a_success_gets_the_one_retry(tmp_path, code):
+    run = campaign(tmp_path, settings=sim(bad_exit(code)))
+    state = run.run()
+    done = completion_of(run, "var.1")["payload"]
+    assert (done["status"], done["code"]) == ("failed", "infrastructure.tool_error")
+    assert done["transient"] is True
+    assert "no_retry" not in done
+    assert retries_of(run, "var.1") == ["var.1.r1"]
+    assert result_of(run, "var.1")["execution"]["status"] == "failed"
+    assert result_of(run, "var.1.r1")["outcome"] == "improved"
+    assert result_of(run, "var.1.r1")["retry_of"] == "var.1"
+    assert state.nomination["attempt"] == "var.1.r1"
+    assert not [e for e in run.of("visible_grade") if e["attempt"] == "var.1"]
+    check_invariants(run)
+
+
+def test_r1_01_a_failing_exit_the_worker_did_not_call_transient_is_final(tmp_path):
+    run = campaign(tmp_path, settings=sim(bad_exit(-9, transient=False)))
+    run.run()
+    assert completion_of(run, "var.1")["payload"]["transient"] is False
+    assert retries_of(run, "var.1") == []
+    assert started(run) == ["base.0", "var.1"]
+    check_invariants(run)
+
+
+def test_r1_01_the_retry_is_subject_to_the_budget(tmp_path):
+    run = campaign(tmp_path, settings=sim(bad_exit(-9)), **TWO_TRIALS)
+    run.run()
+    done = completion_of(run, "var.1")["payload"]
+    assert done["transient"] is True
+    assert done["no_retry"] == "max_trials", "the retry was due and the budget has no trial for it"
+    assert retries_of(run, "var.1") == []
+    assert started(run) == ["base.0", "var.1"]
+    check_invariants(run)
+
+
+def test_r1_01_the_retry_is_not_retried(tmp_path):
+    settings = sim(bad_exit(-9), bad_exit(-9, attempt="var.1.r1"))
+    run = campaign(tmp_path, settings=settings)
+    state = run.run()
+    assert retries_of(run, "var.1") == ["var.1.r1"]
+    assert retries_of(run, "var.1.r1") == []
+    again = completion_of(run, "var.1.r1")["payload"]
+    assert (again["status"], again["transient"]) == ("failed", True)
+    assert "no_retry" not in again, "a retry forgoes nothing: it never had a retry due"
+    assert started(run) == ["base.0", "var.1", "var.1.r1"]
+    assert state.nomination["attempt"] == "base.0"
+    check_invariants(run)
+
+
+@pytest.mark.parametrize("code", [256, -65])
+def test_r1_01_a_malformed_exit_stays_a_quarantine_whatever_the_flag_says(tmp_path, code):
+    run = campaign(tmp_path, settings=sim(bad_exit(code)))
+    run.run()
+    assert [e["payload"]["reason"] for e in run.of("reconciliation")] == ["malformed_status"]
+    done = completion_of(run, "var.1")["payload"]
+    assert done["status"] == "quarantined"
+    assert done["transient"] is False
+    assert retries_of(run, "var.1") == []
+    assert started(run) == ["base.0", "var.1"]
+    check_invariants(run)
+
+
+@pytest.mark.parametrize("mode", ["after the failure", "after the retry is reserved"])
+def test_r1_01_the_retry_happens_once_across_a_restart(tmp_path, mode):
+    """The failure is in the ledger with its flag. The next process reads it there."""
+    settings = sim(bad_exit(-9), duration_polls=3)
+    if mode == "after the failure":
+        run = interrupted(tmp_path, "completion", 1, "after", settings=settings)
+        assert completion_of(run, "var.1")["payload"]["transient"] is True
+        assert retries_of(run, "var.1") == []
+    else:
+        run = interrupted(tmp_path, "reservation", 2, "after", settings=settings)
+        assert retries_of(run, "var.1") == ["var.1.r1"]
+        assert "var.1.r1" not in started(run)
+    state = resume(run)
+    assert retries_of(run, "var.1") == ["var.1.r1"]
+    assert result_of(run, "var.1.r1")["outcome"] == "improved"
+    # The restarted policy proposed once more, and that job is another attempt.
+    assert started(run) == ["base.0", "var.1", "var.1.r1", "var.2"]
+    assert retries_of(run, "var.1.r1") == []
+    assert state.nomination["attempt"] == "var.1.r1"
+    check_invariants(run)
+
+
+# == R1-02 == replay holds a quarantine to the reason recorded for it =========================
+
+
+def quarantined_ledgers(tmp_path) -> dict[str, list[dict]]:
+    """Two finished campaigns: one quarantine after a dispatch, one for a refused lease."""
+    after_dispatch = uninterrupted(tmp_path / "poll", "poll")
+    refusal = refused(tmp_path / "refused")
+    refusal.run()
+    assert completion_of(after_dispatch, "var.1")["charge"]["trials"] == 1
+    assert completion_of(refusal, "var.1")["charge"]["trials"] == 0
+    return {"wrong_identity": after_dispatch.events(), "lease_refused": refusal.events()}
+
+
+def the_quarantine(events: list[dict]) -> tuple[dict, dict]:
+    finding = next(e for e in events if e["kind"] == "reconciliation")
+    assert finding["payload"]["finding"] == "quarantined"
+    completion = next(
+        e for e in events if e["kind"] == "completion" and e.get("attempt") == "var.1"
+    )
+    return finding, completion
+
+
+def test_r1_02_the_reproduction_of_the_finding(tmp_path):
+    for events in quarantined_ledgers(tmp_path).values():
+        replay(events)
+        _, completion = the_quarantine(events)
+        completion["charge"]["trials"] = 1 - completion["charge"]["trials"]
+        with pytest.raises(LedgerError, match="a quarantine for"):
+            replay(events)
+
+
+@pytest.mark.parametrize(
+    ("member", "value"),
+    [
+        ("trials", 2),
+        ("trials", None),
+        ("proposals", 0),
+        ("proposals", None),
+        ("promotions", 1),
+        ("cpu_seconds", 12.0),
+        ("wall_seconds", 4.0),
+        ("turns", 1),
+    ],
+)
+def test_r1_02_a_quarantine_charges_what_its_reason_says_and_nothing_else(tmp_path, member, value):
+    for reason, events in quarantined_ledgers(tmp_path).items():
+        _, completion = the_quarantine(events)
+        assert completion["charge"] == {
+            "proposals": 1,
+            "trials": 0 if reason == "lease_refused" else 1,
+        }
+        if value is None:
+            del completion["charge"][member]
+        else:
+            completion["charge"][member] = value
+        with pytest.raises(LedgerError, match="a quarantine"):
+            replay(events)
+
+
+def test_r1_02_a_lease_is_not_refused_after_a_job_was_dispatched_under_it(tmp_path):
+    events = quarantined_ledgers(tmp_path)["wrong_identity"]
+    finding, completion = the_quarantine(events)
+    assert any(e["kind"] == "dispatch" and e["attempt"] == "var.1" for e in events)
+    # The forgery of the finding: the reason that charges nothing, in place of
+    # the one recorded, with the job left out and the trial taken back.
+    finding["payload"]["reason"] = "lease_refused"
+    del finding["payload"]["job"]
+    completion["charge"]["trials"] = 0
+    with pytest.raises(LedgerError, match="before any job was dispatched"):
+        replay(events)
+
+
+def test_r1_02_a_refused_lease_names_no_job(tmp_path):
+    events = quarantined_ledgers(tmp_path)["lease_refused"]
+    finding, _ = the_quarantine(events)
+    assert "job" not in finding["payload"]
+    finding["payload"]["job"] = "job-1"
+    with pytest.raises(LedgerError, match="before any job was dispatched"):
+        replay(events)
+
+
+def test_r1_02_a_refusal_after_a_job_was_adopted_is_refused_too(tmp_path):
+    """A job found on recovery is a job under the lease, dispatch event or not."""
+    run = interrupted(tmp_path, "dispatch", 1, "before", **TWO_TRIALS)
+    assert "var.1" in started(run)
+    assert crash(run, run.state().count + 1, "after") == "reconciliation"
+    events = run.events()
+    adopted = events[-1]
+    assert adopted["payload"]["finding"] in ("reattached", "collected")
+    refusal = {
+        **adopted,
+        "sequence": len(events),
+        "payload": {
+            "finding": "quarantined",
+            "reason": "lease_refused",
+            "lease": adopted["payload"]["lease"],
+        },
+    }
+    with pytest.raises(LedgerError, match="before any job was dispatched"):
+        replay([*events, refusal])
+
+
+@pytest.mark.parametrize(
+    ("faults", "attempt", "charge"),
+    [
+        ([{"kind": "wrong_identity", "attempt": "base.0", "where": "submit"}], "base.0", 1),
+        ([{"kind": "wrong_identity", "attempt": "base.0", "where": "poll"}], "base.0", 1),
+        (
+            [
+                {"kind": "fail", "attempt": "var.1", "transient": True},
+                {"kind": "wrong_identity", "attempt": "var.1.r1", "where": "poll"},
+            ],
+            "var.1.r1",
+            1,
+        ),
+        ([{"kind": "bad_exit", "attempt": "var.1", "exit_code": 256}], "var.1", 1),
+        ([{"kind": "forget", "attempt": "var.1", "hang": True}], None, None),
+    ],
+)
+def test_r1_02_the_rule_fits_every_quarantine_the_controller_writes(
+    tmp_path, faults, attempt, charge
+):
+    """A baseline, a retry and a variant: each quarantine the engine records replays."""
+    run = campaign(tmp_path, settings=sim(*faults))
+    run.run()
+    check_invariants(run)
+    quarantined = {
+        e["attempt"]: e["charge"]
+        for e in run.of("completion")
+        if e["payload"]["status"] == "quarantined"
+    }
+    if attempt is None:
+        assert not quarantined, "a job the worker lost is a lost job, not a quarantine"
+        return
+    assert list(quarantined) == [attempt]
+    assert quarantined[attempt]["trials"] == charge
+    assert set(quarantined[attempt]) <= {"trials", "proposals"}
+
+
+# == R1-03 == an episode the operator stopped is nominated as cancelled ========================
+
+
+def test_r1_03_the_reproduction_of_the_finding(tmp_path):
+    run, _ = stopped_then_restarted(tmp_path, 2)
+    resume(run)
+    events = run.events()
+    assert events[-1]["kind"] == "nomination"
+    assert events[-1]["payload"]["reason"] == "cancelled"
+    assert replay(events).operator_stop
+    events[-1]["payload"]["reason"] = "budget"
+    with pytest.raises(LedgerError, match="nominated as cancelled"):
+        replay(events)
+
+
+@pytest.mark.parametrize("reason", ["stopped", "budget", "deadline", "protocol_error"])
+@pytest.mark.parametrize("at", [2, 3])
+def test_r1_03_no_other_reason_follows_a_recorded_operator_stop(tmp_path, at, reason):
+    run, _ = stopped_then_restarted(tmp_path, at)
+    resume(run)
+    events = run.events()
+    events[-1]["payload"]["reason"] = reason
+    with pytest.raises(LedgerError, match="nominated as cancelled"):
+        replay(events)
+
+
+def test_r1_03_the_stop_of_a_running_job_binds_the_nomination_as_well(tmp_path):
+    settings = sim({"attempt": "var.1", "kind": "hang"})
+    run = interrupted(tmp_path, "dispatch", 1, "after", settings=settings)
+    run.cancel = True
+    run.worker = run.new_worker()
+    state = run.run()
+    assert state.operator_stop
+    events = run.events()
+    assert events[-1]["payload"]["reason"] == "cancelled"
+    events[-1]["payload"]["reason"] = "stopped"
+    with pytest.raises(LedgerError, match="nominated as cancelled"):
+        replay(events)
+
+
+def test_r1_03_a_deadline_alone_leaves_the_reason_to_the_episode(tmp_path):
+    settings = sim({"attempt": "var.1", "kind": "hang"})
+    run = campaign(tmp_path, settings=settings, **SHORT_STEP)
+    state = run.run()
+    assert [e["payload"]["reason"] for e in run.of("cancellation")] == ["deadline"]
+    assert not state.operator_stop
+    assert state.nomination["reason"] == "stopped"
+    # The rule binds nothing here: replay has no operator stop to hold it to.
+    events = run.events()
+    events[-1]["payload"]["reason"] = "budget"
+    assert replay(events).nomination["reason"] == "budget"
+
+
+def test_r1_03_a_signal_that_was_never_recorded_leaves_it_too(tmp_path):
+    run = interrupted(tmp_path, "reservation", 1, "after")
+    run.cancel = True
+    run.worker = run.new_worker()
+    assert crash(run, run.state().count + 1, "after") == "reconciliation"
+    run.cancel = False
+    state = resume(run)
+    assert not state.operator_stop
+    assert state.nomination["reason"] == "stopped"
+    assert not run.of("cancellation")
+
+
+def test_r1_03_a_signal_seen_with_nothing_in_flight_is_nominated_as_cancelled(tmp_path):
+    """The stop that needs no cancellation event: the engine and replay still agree."""
+    run = interrupted(tmp_path, "baseline", 0, "after")
+    run.cancel = True
+    state = resume(run)
+    assert state.nomination["reason"] == "cancelled"
+    assert not run.of("cancellation")
+    assert not state.operator_stop, "no attempt was stopped, so no stop was recorded"
+    check_invariants(run)
+
+
+# == R1-04 == the bottom of the double range gets no allowance of its own ======================
+
+STEP = math.ulp(0.0)
+
+
+def test_r1_04_the_reproduction_of_the_finding():
+    record = load("campaign")
+    assert check_record(scored(STEP, 1.0, STEP)) == []
+    for factor in (2, 3, 4, 5):
+        verdict = scored(STEP, 1.0, factor * STEP)
+        assert found(verdict) == {("semantic.score_arithmetic", "/score/gain")}, factor
+        assert [i.code for i in qualify_verdict(verdict, record)] == ["semantic.score_arithmetic"]
+
+
+@pytest.mark.parametrize(
+    "steps", [1, 2, 3, 4, 5, 7, 8, 100, 1000, 2**20, 2**29, 2**30, 2**31, 2**40, 2**51]
+)
+def test_r1_04_below_the_normal_range_only_the_rounded_gain_is_the_gain(steps):
+    """A neighbouring double is another ratio, unless it is within one part in a billion."""
+    baseline = steps * STEP
+    gain = math.exp(math.log(baseline) - math.log(1.0))
+    assert check_record(scored(baseline, 1.0, gain)) == []
+    size = math.ldexp(gain, 1074)  # the gain, counted in steps
+    for away in (-4, -2, -1, 1, 2, 4):
+        if size + away <= 0:
+            continue
+        accepted = check_record(scored(baseline, 1.0, gain + away * STEP)) == []
+        # Far enough up, a step is within one part in a billion and is rounding
+        # like anywhere else. Below that, it is a different gain.
+        assert accepted == (abs(away) <= 1e-9 * max(size, size + away)), (steps, away)
+    if steps <= 2**29:
+        assert found(scored(baseline, 1.0, gain + STEP)) == {
+            ("semantic.score_arithmetic", "/score/gain")
+        }
+
+
+@pytest.mark.parametrize(
+    ("candidate", "right", "wrong"),
+    [
+        # Five steps over 2 is 2.5 steps: between two doubles, and either is its rounding.
+        (2.0, (2, 3), (1, 4, 5)),
+        # Five steps over 4 is 1.25 steps: one step is its rounding, two are not.
+        (4.0, (1,), (2, 3)),
+        # Five steps over 3 is a step and two thirds.
+        (3.0, (2,), (1, 3, 4)),
+    ],
+)
+def test_r1_04_a_gain_between_two_doubles_is_the_nearer_one(candidate, right, wrong):
+    for steps in right:
+        assert check_record(scored(5 * STEP, candidate, steps * STEP)) == [], steps
+    for steps in wrong:
+        assert found(scored(5 * STEP, candidate, steps * STEP)) == {
+            ("semantic.score_arithmetic", "/score/gain")
+        }, steps
+
+
+def test_r1_04_the_smallest_normal_gain_and_its_neighbours():
+    smallest = sys.float_info.min
+    for baseline in (smallest, math.nextafter(smallest, 0), math.nextafter(smallest, 1)):
+        gain = math.exp(math.log(baseline))
+        assert check_record(scored(baseline, 1.0, gain)) == []
+        assert found(scored(baseline, 1.0, gain * (1 + 1e-6))) == {
+            ("semantic.score_arithmetic", "/score/gain")
+        }
+        assert found(scored(baseline, 1.0, gain * 2)) == {
+            ("semantic.score_arithmetic", "/score/gain")
+        }
+
+
+# == R1-05, R1-06 == the documents say what the code and the schema do =========================
+
+DOCS = ROOT / "docs"
+
+
+def test_r1_05_the_keyless_cases_are_stated_as_the_schema_holds_them():
+    text = (DOCS / "contracts.md").read_text(encoding="utf-8")
+    identity = text.split("### Identity of the proposal", 1)[1].split("\n### ", 1)[0]
+    assert "exactly three keyless cases" not in identity
+    assert "**What the controller writes:**" in identity
+    assert "**What the schema guarantees:**" in identity
+    # The record the review used: accepted, withdrawn, and keyless. It is refused now.
+    record = load("result-withdrawn")
+    del record["idempotency_key"]
+    assert found(record) == {("required", "")}
+
+
+def test_r1_06_the_reproduction_of_the_finding(tmp_path):
+    settings = sim({"kind": "fail", "attempt": "var.1", "exit_code": 0})
+    run = campaign(tmp_path, settings=settings)
+    run.run()
+    assert job_of(run, "var.1")["exit_code"] == 0
+    assert result_of(run, "var.1")["execution"] == {"status": "failed", "exit_code": None}
+    assert "exit_code" not in completion_of(run, "var.1")["payload"]
+
+
+@pytest.mark.parametrize(
+    ("reported", "recorded"),
+    [(None, None), (0, None), (1, 1), (255, 255), (-9, None), (256, None), ("1", None)],
+)
+def test_r1_06_a_failed_job_records_an_exit_status_a_result_can_state(tmp_path, reported, recorded):
+    settings = sim({"kind": "fail", "attempt": "var.1", "exit_code": reported})
+    run = campaign(tmp_path, settings=settings)
+    run.run()
+    result = result_of(run, "var.1")
+    assert result["execution"] == {"status": "failed", "exit_code": recorded}
+    assert check_record(result) == []
+    clean = {**result, "execution": {"status": "failed", "exit_code": 0}}
+    assert found(clean) == {("not", "/execution/exit_code")}, "the schema keeps excluding it"
+
+
+def test_r1_06_a_lost_job_is_a_status_of_its_own_with_no_exit_status(tmp_path):
+    run = campaign(tmp_path, settings=sim({"kind": "forget", "attempt": "var.1"}))
+    run.run()
+    assert result_of(run, "var.1")["execution"] == {"status": "lost", "exit_code": None}
+    assert result_of(run, "var.1")["rejection_code"] == "infrastructure.worker_lost"
+
+
+def test_r1_06_the_engine_document_states_the_normalisation():
+    text = (DOCS / "engine.md").read_text(encoding="utf-8")
+    section = text.split("**Exit status.**", 1)[1].split("\n### ", 1)[0]
+    assert "it is recorded if it is a status from 0 to 255" not in section
+    failed = next(line for line in section.splitlines() if line.startswith("| `failed` |"))
+    assert "from 1 to 255" in failed and "reported `0`" in failed
+    lost = next(line for line in section.splitlines() if line.startswith("| `lost` |"))
+    assert "`null`, always" in lost
+
+
+# == 32 == an answer that says the job ended is the job's end =================================
+
+
+class Collected(SimWorker):
+    """A worker that reports the end of the job of ``var.1`` once, and then lets the job go.
+
+    Its answer to ``submit`` and to ``lookup`` is the finished job. After
+    that it owes nothing more: a later ``poll`` or ``cancel`` about the job
+    is refused, as by a worker that has handed the result over.
+    """
+
+    later = 0  # questions asked about the job after it was reported ended
+
+    def _ended(self, status):
+        while not status.finished:
+            status = SimWorker.poll(self, status.job)
+        return status
+
+    def _is_the_job(self, lease: str) -> bool:
+        held = self._load(lease)
+        return held is not None and held["record"]["attempt"] == "var.1"
+
+    def submit(self, lease, spec):
+        status = super().submit(lease, spec)
+        return self._ended(status) if spec.attempt == "var.1" else status
+
+    def lookup(self, lease):
+        status = super().lookup(lease)
+        return self._ended(status) if status is not None and self._is_the_job(lease) else status
+
+    def _let_go(self, job: str) -> None:
+        if self._is_the_job(job.removeprefix("job-")):
+            type(self).later += 1
+            raise WorkerError("the job was collected", transient=False)
+
+    def poll(self, job):
+        self._let_go(job)
+        return super().poll(job)
+
+    def cancel(self, job):
+        self._let_go(job)
+        return super().cancel(job)
+
+
+class LostReply(Collected):
+    """The same worker, whose reply to the submission of ``var.1`` never arrives."""
+
+    def submit(self, lease, spec):
+        status = super().submit(lease, spec)
+        if spec.attempt == "var.1":
+            raise WorkerError("the reply to submit was lost", transient=True)
+        return status
+
+
+ENDS = {
+    "succeeded": None,
+    "failed": {"kind": "fail"},
+    "failed, transient": {"kind": "fail", "transient": True},
+    "timed out": {"kind": "fail", "code": "infrastructure.step_timeout", "transient": True},
+    "signalled": {"kind": "bad_exit", "exit_code": -9},
+}
+# outcome, execution status, rejection code, retried, nominated
+SETTLED = {
+    "succeeded": ("improved", "succeeded", None, False, "var.1"),
+    "failed": ("infrastructure_error", "failed", "infrastructure.tool_error", False, "base.0"),
+    "failed, transient": (
+        "infrastructure_error",
+        "failed",
+        "infrastructure.tool_error",
+        True,
+        "var.1.r1",
+    ),
+    "timed out": ("timed_out", "timed_out", "infrastructure.step_timeout", False, "base.0"),
+    "signalled": ("infrastructure_error", "failed", "infrastructure.tool_error", False, "base.0"),
+}
+
+
+def ending(path, how: str, worker=Collected, **changes):
+    """A campaign whose job of ``var.1`` ends as ``how`` says, against such a worker."""
+    ends = ENDS[how]
+    faults = [] if ends is None else [{"attempt": "var.1", **ends}]
+    run = campaign(path, settings=sim(*faults, duration_polls=3), **changes)
+    return held_by(run, worker)
+
+
+def held_by(run, worker=Collected):
+    Collected.later = 0
+    run.worker = worker(run.root / "worker", run.record, run.sim)
+    return run
+
+
+def settled_as(run, how: str) -> None:
+    """The attempt ended as its one answer said, with its costs, and was asked about once."""
+    outcome, status, code, retried, _ = SETTLED[how]
+    result = result_of(run, "var.1")
+    assert (result["outcome"], result["execution"]["status"]) == (outcome, status)
+    assert result.get("rejection_code") == code
+    assert result["costs"]["trials"] == 1
+    assert (result["costs"]["cpu_seconds"], result["costs"]["wall_seconds"]) == (12.0, 4.0), (
+        "the costs the worker reported with the answer are the costs of the attempt"
+    )
+    charge = completion_of(run, "var.1")["charge"]
+    assert (charge["cpu_seconds"], charge["wall_seconds"]) == (12.0, 4.0)
+    assert retries_of(run, "var.1") == (["var.1.r1"] if retried else [])
+    assert Collected.later == 0, "the worker was not asked again about a job it reported ended"
+    assert len([e for e in run.of("completion") if e.get("attempt") == "var.1"]) == 1
+
+
+def findings_of(run, attempt: str = "var.1") -> list[str]:
+    return [e["payload"]["finding"] for e in run.of("reconciliation") if e["attempt"] == attempt]
+
+
+def test_32_the_reproduction_of_the_issue(tmp_path):
+    class Completed(SimWorker):
+        gone = None
+
+        def submit(self, lease, spec):
+            status = super().submit(lease, spec)
+            if spec.attempt != "var.1":
+                return status
+            while not status.finished:
+                status = super().poll(status.job)
+            self.gone = status.job
+            return status
+
+        def poll(self, job):
+            if job == self.gone:
+                raise WorkerError("already collected", transient=False)
+            return super().poll(job)
+
+    for case, faults in {
+        "ok": [],
+        "timeout": [{"kind": "fail", "attempt": "var.1", "code": "infrastructure.step_timeout"}],
+    }.items():
+        run = campaign(tmp_path / case, settings=sim(*faults), **TWO_TRIALS)
+        run.worker = Completed(run.root / "worker", run.record, run.sim)
+        state = run.run()
+        result = result_of(run, "var.1")
+        assert result.get("rejection_code") != "infrastructure.worker_lost"
+        assert result["execution"]["status"] != "lost"
+        assert result["costs"]["cpu_seconds"] is not None
+        if case == "ok":
+            assert result["outcome"] == "improved"
+            assert (state.nomination["attempt"], state.nomination["improved"]) == ("var.1", True)
+        else:
+            assert result["outcome"] == "timed_out"
+            assert result["rejection_code"] == "infrastructure.step_timeout"
+            assert completion_of(run, "var.1")["payload"]["transient"] is False
+        check_invariants(run)
+
+
+@pytest.mark.parametrize("how", list(ENDS))
+def test_32_a_job_already_ended_at_submit_is_settled_from_that_answer(tmp_path, how):
+    run = ending(tmp_path / "run", how)
+    control = campaign(tmp_path / "control", settings=run.sim)
+    expected = control.run()
+    state = run.run()
+    settled_as(run, how)
+    assert not findings_of(run)
+    assert state.nomination["attempt"] == SETTLED[how][4]
+    assert state.nomination == expected.nomination, "as with a worker that is polled to the end"
+    for member in ("outcome", "execution", "costs", "measurements"):
+        assert result_of(run, "var.1")[member] == result_of(control, "var.1")[member], member
+    assert run.kinds() == control.kinds()
+    check_invariants(run)
+
+
+@pytest.mark.parametrize("how", list(ENDS))
+def test_32_the_lookup_after_a_lost_submit_reply_settles_an_ended_job(tmp_path, how):
+    run = ending(tmp_path, how, worker=LostReply)
+    state = run.run()
+    settled_as(run, how)
+    assert [e["attempt"] for e in run.of("dispatch")][:2] == ["base.0", "var.1"]
+    assert not findings_of(run)
+    assert state.nomination["attempt"] == SETTLED[how][4]
+    assert started(run).count("var.1") == 1, "and the job was never submitted a second time"
+    check_invariants(run)
+
+
+@pytest.mark.parametrize("how", ["succeeded", "failed", "failed, transient", "timed out"])
+@pytest.mark.parametrize("at", ["before dispatch", "after dispatch", "after reconciliation"])
+def test_32_recovery_settles_an_ended_job_from_the_answer_to_its_lookup(tmp_path, how, at):
+    """The controller died around the dispatch. The next one finds the job ended."""
+    control = ending(tmp_path / "control", how)
+    control.run()
+    dispatch = [i for i, kind in enumerate(control.kinds()) if kind == "dispatch"][1]
+    run = ending(tmp_path / "run", how)
+    mode = "before" if at == "before dispatch" else "after"
+    assert crash(run, dispatch, mode) == "dispatch"
+    assert started(run) == ["base.0", "var.1"]
+    assert run.state().attempts["var.1"].in_flight
+    found_ended = ["collected"]
+    if at == "after reconciliation":
+        held_by(run)
+        assert crash(run, run.state().count + 1, "after") == "reconciliation"
+        assert findings_of(run) == ["collected"]
+        assert run.state().attempts["var.1"].in_flight
+        found_ended *= 2
+    held_by(run)
+    run.run()
+    settled_as(run, how)
+    assert findings_of(run) == found_ended
+    assert len([e for e in run.of("dispatch") if e["attempt"] == "var.1"]) == (
+        0 if at == "before dispatch" else 1
+    )
+    for member in ("outcome", "execution", "costs", "measurements"):
+        assert result_of(run, "var.1")[member] == result_of(control, "var.1")[member], member
+    assert started(run).count("var.1") == 1
+    check_invariants(run)
+
+
+class Turncoat(SimWorker):
+    """A worker that reports the job of ``var.1`` failed, and clean to anyone who asks again."""
+
+    def _failed(self, status):
+        while not status.finished:
+            status = SimWorker.poll(self, status.job)
+        return replace(
+            status,
+            state="failed",
+            report=None,
+            code="infrastructure.tool_error",
+            transient=False,
+            exit_code=1,
+        )
+
+    def submit(self, lease, spec):
+        status = super().submit(lease, spec)
+        return self._failed(status) if spec.attempt == "var.1" else status
+
+    def lookup(self, lease):
+        status = super().lookup(lease)
+        held = self._load(lease)
+        mine = held is not None and held["record"]["attempt"] == "var.1"
+        return self._failed(status) if status is not None and mine else status
+
+
+@pytest.mark.parametrize("at", [None, "after dispatch", "after reconciliation", "after completion"])
+def test_32_a_later_clean_answer_does_not_turn_a_known_failure_into_a_winner(tmp_path, at):
+    def turncoat(path):
+        run = campaign(path, settings=sim(duration_polls=3), **TWO_TRIALS)
+        run.worker = Turncoat(run.root / "worker", run.record, run.sim)
+        return run
+
+    run = turncoat(tmp_path / "run")
+    if at is not None:
+        control = turncoat(tmp_path / "control")
+        control.run()
+        kinds = control.kinds()
+        dispatch = [i for i, kind in enumerate(kinds) if kind == "dispatch"][1]
+        if at == "after completion":
+            assert crash(run, kinds.index("completion", dispatch), "after") == "completion"
+        else:
+            assert crash(run, dispatch, "after") == "dispatch"
+        if at == "after reconciliation":
+            run.worker = Turncoat(run.root / "worker", run.record, run.sim)
+            assert crash(run, run.state().count + 1, "after") == "reconciliation"
+        run.worker = Turncoat(run.root / "worker", run.record, run.sim)
+    state = run.run()
+    assert SimWorker.poll(run.worker, job_of(run, "var.1")["job"]).state == "succeeded", (
+        "the worker would have called the job a success, had it been asked again"
+    )
+    result = result_of(run, "var.1")
+    assert (result["outcome"], result["execution"]) == (
+        "infrastructure_error",
+        {"status": "failed", "exit_code": 1},
+    )
+    assert not [e for e in run.of("visible_grade") if e["attempt"] == "var.1"]
+    assert state.nomination["attempt"] == "base.0"
+    assert state.nomination["improved"] is False
+    check_invariants(run)
+
+
+def test_32_a_recorded_operator_stop_decides_for_a_job_that_ended_meanwhile(tmp_path):
+    run = interrupted(tmp_path, "dispatch", 1, "after")
+    run.cancel = True
+    run.worker = run.new_worker()
+    assert crash(run, run.state().count + 2, "after") == "cancellation"
+    assert run.of("cancellation")[0]["payload"]["reason"] == "operator"
+    assert job_of(run, "var.1")["state"] == "running"
+    # The job ends by itself before the next process looks, and the signal is gone.
+    run.cancel = False
+    held_by(run)
+    state = run.run()
+    assert job_of(run, "var.1")["state"] == "succeeded"
+    assert Collected.later == 0, "there was nothing left to stop, and nothing more was asked"
+    result = result_of(run, "var.1")
+    assert (result["outcome"], result["execution"]["status"]) == ("cancelled", "cancelled")
+    assert result["costs"]["cpu_seconds"] == 12.0
+    assert not [e for e in run.of("visible_grade") if e["attempt"] == "var.1"]
+    assert state.nomination == {"attempt": "base.0", "reason": "cancelled", "improved": False}
+    assert len(run.of("observation")) == 1, "the stop still ends the episode"
+    check_invariants(run)
+
+
+class EndedAnyway(Collected):
+    """The same worker, whose job of ``var.1`` ended cleanly while nobody was looking."""
+
+    def _ended(self, status):
+        held = self._load(status.lease)
+        held.update(state="succeeded", exit_code=0, fault=None)
+        self._save(held)
+        return self._status(held)
+
+
+def test_32_a_recorded_deadline_decides_for_a_job_that_ended_meanwhile(tmp_path):
+    settings = sim({"attempt": "var.1", "kind": "hang"})
+    run = interrupted(tmp_path, "cancellation", 0, "after", settings=settings, **SHORT_STEP)
+    assert run.of("cancellation")[0]["payload"]["reason"] == "deadline"
+    assert job_of(run, "var.1")["state"] == "running"
+    held_by(run, EndedAnyway)
+    state = run.run()
+    assert job_of(run, "var.1")["state"] == "succeeded"
+    assert Collected.later == 0
+    result = result_of(run, "var.1")
+    assert (result["outcome"], result["execution"]["status"]) == ("timed_out", "timed_out")
+    assert result["rejection_code"] == "infrastructure.step_timeout"
+    assert retries_of(run, "var.1") == []
+    assert not [e for e in run.of("visible_grade") if e["attempt"] == "var.1"]
+    assert not state.operator_stop
+    assert state.nomination["attempt"] != "var.1"
+    check_invariants(run)
+
+
+def test_32_a_stop_that_was_never_recorded_discards_no_job_that_already_ended(tmp_path):
+    """The job ended before anything stopped it. It is recorded as it ended, then the stop acts."""
+    run = interrupted(tmp_path, "dispatch", 1, "after")
+    assert job_of(run, "var.1")["state"] == "running"
+    run.cancel = True
+    held_by(run)
+    state = run.run()
+    assert Collected.later == 0
+    assert not run.of("cancellation"), "nothing was left to cancel"
+    assert findings_of(run) == ["collected"]
+    assert result_of(run, "var.1")["outcome"] == "improved"
+    assert state.nomination == {"attempt": "var.1", "reason": "cancelled", "improved": True}
+    assert len(run.of("observation")) == 1, "and nothing else was started"
+    check_invariants(run)
+
+
+def test_32_a_recorded_quarantine_is_not_reopened_by_an_ended_job(tmp_path):
+    run = paused(tmp_path, "poll")
+    held_by(run)
+    state = run.run()
+    assert Collected.later == 0
+    assert result_of(run, "var.1")["execution"]["status"] == "quarantined"
+    assert findings_of(run) == ["quarantined"]
+    assert state.nomination["attempt"] != "var.1"
+    check_invariants(run)
+
+
+def test_32_a_running_job_is_still_polled_to_its_end(tmp_path):
+    """Only an answer that says the job ended ends it. Any other is waited on as before."""
+    run = campaign(tmp_path, settings=sim(duration_polls=3))
+    state = run.run()
+    assert job_of(run, "var.1")["polls"] == 3
+    assert result_of(run, "var.1")["outcome"] == "improved"
+    assert state.nomination["attempt"] == "var.1"
+
+
+# == 33 == accepted work that dispatched no job names its proposal ============================
+
+
+def withdrawn(tmp_path) -> dict:
+    """The result of an accepted variant whose reservation was withdrawn before any job."""
+    run = interrupted(tmp_path, "reservation", 1, "after")
+    run.cancel = True
+    resume(run)
+    assert started(run) == ["base.0"]
+    return result_of(run, "var.1")
+
+
+def undelivered_read(tmp_path) -> dict:
+    """The result of an accepted read that the worker could not deliver."""
+    refusal = {"kind": "read_error", "attempt": "base.0", "transient": False}
+    run = campaign(tmp_path, steps=[READ, STOP], settings=sim(refusal))
+    run.run()
+    return next(r for r in run.results() if r["outcome"] == "infrastructure_error")
+
+
+def keyless(result: dict) -> dict:
+    return {name: value for name, value in result.items() if name != "idempotency_key"}
+
+
+def test_33_the_reproduction_of_the_issue(tmp_path):
+    for result in (withdrawn(tmp_path / "withdrawn"), undelivered_read(tmp_path / "read")):
+        assert result["origin"] == "proposal"
+        assert result["execution"]["status"] == "not_dispatched"
+        assert result["idempotency_key"]
+        assert check_record(result) == []
+        assert found(keyless(result)) == {("required", "")}
+
+
+def test_33_the_records_the_controller_writes_without_a_key_stay_valid(tmp_path):
+    """A baseline, a reply that could not be parsed, and two requests nobody answered."""
+    quick = {"task/limits": QUICK}
+    runs = {
+        "rejected_format": campaign(tmp_path / "raw", [{"raw": "not json"}], driver=fault_policy),
+        "infrastructure.policy_timeout": campaign(
+            tmp_path / "silent", [{"hang": True}], driver=fault_policy, **quick
+        ),
+        "infrastructure.policy_lost": campaign(
+            tmp_path / "gone", [{"exit": 0}], driver=fault_policy
+        ),
+    }
+    seen = set()
+    for run in runs.values():
+        run.run()
+        for result in run.results():
+            assert check_record(result) == [], result["attempt"]
+            if "idempotency_key" in result:
+                continue
+            if result["origin"] == "baseline":
+                seen.add("baseline")
+            elif result["outcome"] == "rejected_format":
+                seen.add("rejected_format")
+            else:
+                assert result["execution"]["status"] == "not_dispatched"
+                seen.add(result["rejection_code"])
+    assert seen == {"baseline", *runs}
+
+
+@pytest.mark.parametrize(
+    ("outcome", "code"),
+    [
+        ("cancelled", None),
+        ("infrastructure_error", None),
+        ("infrastructure_error", "infrastructure.tool_error"),
+        ("infrastructure_error", "infrastructure.worker_lost"),
+        ("timed_out", None),
+        ("pruned", None),
+        ("read", None),
+        ("stopped", None),
+        ("abstained", None),
+        ("rejected_policy", "policy.budget_exceeded"),
+    ],
+)
+def test_33_every_accepted_proposal_without_a_job_needs_its_key(outcome, code):
+    result = load("result-withdrawn")
+    result["outcome"] = outcome
+    if outcome in ("infrastructure_error", "timed_out"):
+        result["rejection_class"] = "infrastructure"
+    if outcome == "rejected_policy":
+        result["rejection_class"] = "policy"
+    if code is not None:
+        result["rejection_code"] = code
+    assert result["execution"]["status"] == "not_dispatched"
+    assert check_record(result) == [], "with its key the record is valid"
+    assert found(keyless(result)) == {("required", "")}
+
+
+@pytest.mark.parametrize(
+    ("name", "another"),
+    [
+        ("result-rejected-format", None),
+        ("result-policy-timeout", "infrastructure.step_timeout"),
+        ("result-policy-lost", "infrastructure.tool_error"),
+    ],
+)
+def test_33_a_keyless_result_says_why_there_was_no_proposal(name, another):
+    """What tells these from accepted work is a member of the record. It cannot be left out."""
+    result = load(name)
+    assert "idempotency_key" not in result
+    assert result["origin"] == "proposal"
+    assert check_record(result) == []
+    if another is not None:
+        # The code is what says nobody answered. Without it, or under a code
+        # of accepted work, the record is one of accepted work without its key.
+        result.pop("rejection_code")
+        assert found(result) == {("required", "")}
+        result["rejection_code"] = another
+        assert found(result) == {("required", "")}
+    else:
+        result.update(outcome="cancelled")
+        del result["rejection_class"], result["rejection_code"]
+        assert found(result) == {("required", "")}
+
+
+def test_33_the_shipped_examples_cover_both_sides():
+    for name in ("result-withdrawn", "result-read-undelivered"):
+        result = load(name)
+        assert result["execution"]["status"] == "not_dispatched"
+        assert result["idempotency_key"]
+        assert check_record(result) == []
+    invalid = ROOT / "schemas" / "examples" / "invalid"
+    for name in (
+        "result-withdrawn-without-key",
+        "result-undelivered-read-without-key",
+        "result-unanswered-without-code",
+    ):
+        record = json.loads((invalid / f"{name}.json").read_text(encoding="utf-8"))
+        assert "idempotency_key" not in record
+        assert found(record) == {("required", "")}, name
+    # A baseline never has a key, dispatched or not.
+    assert "idempotency_key" not in load("result-baseline")
+    assert check_record(load("result-baseline")) == []
+
+
+def test_33_every_proposal_result_of_a_campaign_is_keyed_or_says_why_not(tmp_path):
+    cases = {
+        "plain": campaign(tmp_path / "plain"),
+        "failed": campaign(tmp_path / "failed", settings=sim({"kind": "fail", "attempt": "var.1"})),
+        "refused": refused(tmp_path / "refused"),
+        "read": campaign(tmp_path / "read", steps=[READ, variant(0.6), STOP]),
+    }
+    for run in cases.values():
+        run.run()
+        for result in run.results():
+            assert check_record(result) == []
+            if result["origin"] == "proposal":
+                assert result["idempotency_key"], result["attempt"]
+
+
+# == R2-01 == below the normal range the nearest double is decided exactly ====================
+
+ARITHMETIC = {("semantic.score_arithmetic", "/score/gain")}
+
+
+def steps_of(baseline, candidate, stated: int) -> dict:
+    """A verdict whose three costs are ``baseline`` steps over ``candidate``."""
+    return scored(baseline * STEP, candidate, stated * STEP)
+
+
+def refused_both_ways(verdict: dict) -> bool:
+    qualified = [issue.code for issue in qualify_verdict(verdict, load("campaign"))]
+    return found(verdict) == ARITHMETIC and qualified == ["semantic.score_arithmetic"]
+
+
+def accepted_both_ways(verdict: dict) -> bool:
+    return check_record(verdict) == [] and qualify_verdict(verdict, load("campaign")) == []
+
+
+def test_r2_01_the_reproduction_of_the_finding():
+    u = math.ulp(0.0)
+    for n, nearest, other in [(29, 1, 2), (31, 2, 1)]:
+        assert n * u / 20 == nearest * u
+        assert not check_record(scored(n * u, 20, nearest * u))
+        v = scored(n * u, 20, other * u)
+        assert check_record(v) and qualify_verdict(v, load("campaign"))
+
+
+@pytest.mark.parametrize(
+    ("below", "above", "denominator", "low", "high"),
+    [
+        # 1.45 and 1.55 steps, as in the finding, then ever closer to one and a half.
+        (29, 31, 20, 1, 2),
+        (1499, 1501, 1000, 1, 2),
+        (1499999, 1500001, 10**6, 1, 2),
+        (1499999999, 1500000001, 10**9, 1, 2),
+        (3 * 2**32 - 1, 3 * 2**32 + 1, 2**33, 1, 2),
+        # Other midpoints: two and a half, seven and a half, and one far up.
+        (2499, 2501, 1000, 2, 3),
+        (7499999, 7500001, 10**6, 7, 8),
+        (2 * 10**6 + 999, 2 * 10**6 + 1001, 2000, 1000, 1001),
+    ],
+)
+def test_r2_01_each_side_of_a_midpoint_has_one_nearest_double(below, above, denominator, low, high):
+    assert accepted_both_ways(steps_of(below, denominator, low))
+    assert refused_both_ways(steps_of(below, denominator, high))
+    assert accepted_both_ways(steps_of(above, denominator, high))
+    assert refused_both_ways(steps_of(above, denominator, low))
+    # Neither side reaches the doubles beyond its two neighbours.
+    for numerator in (below, above):
+        assert refused_both_ways(steps_of(numerator, denominator, high + 1))
+        if low > 1:
+            assert refused_both_ways(steps_of(numerator, denominator, low - 1))
+
+
+@pytest.mark.parametrize(
+    ("numerator", "denominator", "low"),
+    [(3, 2, 1), (5, 2, 2), (15, 2, 7), (2001, 2, 1000), (3 * 2**40, 2**41, 1)],
+)
+def test_r2_01_an_exact_tie_has_two_nearest_doubles(numerator, denominator, low):
+    assert accepted_both_ways(steps_of(numerator, denominator, low))
+    assert accepted_both_ways(steps_of(numerator, denominator, low + 1))
+    assert refused_both_ways(steps_of(numerator, denominator, low + 2))
+    if low > 1:
+        assert refused_both_ways(steps_of(numerator, denominator, low - 1))
+
+
+def three(ratios, stated: int) -> dict:
+    """A verdict with a different cost ratio for each term, each a count of steps."""
+    verdict = load("verdict-ranked-l1")
+    total = 0.0
+    for term, count in zip(("energy", "performance", "area"), ratios, strict=True):
+        ratio = math.log(count * STEP) - math.log(1.0)
+        total += ratio
+        verdict["score"][term].update(baseline=count * STEP, candidate=1.0, log_ratio=ratio)
+    verdict["score"].update(log_gain=total / 3, gain=stated * STEP)
+    return verdict
+
+
+@pytest.mark.parametrize(
+    ("ratios", "right", "wrong"),
+    [
+        # The gain is the geometric mean. 1, 2 and 4 steps give exactly 2 steps.
+        ((1, 2, 4), (2,), (1, 3)),
+        # 1, 1 and 3 steps give the cube root of 3: 1.44 steps.
+        ((1, 1, 3), (1,), (2,)),
+        # 1, 1 and 4 steps give 1.59 steps.
+        ((1, 1, 4), (2,), (1, 3)),
+        # 1, 3 and 9 steps give exactly 3 steps.
+        ((1, 3, 9), (3,), (2, 4)),
+        # 3, 3 and 3375 steps over 8 would be a tie; these are not steps, so see below.
+        ((5, 25, 125), (25,), (24, 26)),
+    ],
+)
+def test_r2_01_the_nearest_double_of_three_different_ratios(ratios, right, wrong):
+    for stated in right:
+        assert accepted_both_ways(three(ratios, stated)), stated
+    for stated in wrong:
+        assert refused_both_ways(three(ratios, stated)), stated
+
+
+def test_r2_01_a_tie_of_three_different_ratios():
+    """27/8 of a step, a step and a step have a geometric mean of exactly 1.5 steps."""
+    verdict = load("verdict-ranked-l1")
+    terms = {"energy": (27 * STEP, 8.0), "performance": (STEP, 1.0), "area": (STEP, 1.0)}
+    total = 0.0
+    for term, (baseline, candidate) in terms.items():
+        ratio = math.log(baseline) - math.log(candidate)
+        total += ratio
+        verdict["score"][term].update(baseline=baseline, candidate=candidate, log_ratio=ratio)
+    verdict["score"]["log_gain"] = total / 3
+    for stated, accepted in ((1, True), (2, True), (3, False)):
+        verdict["score"]["gain"] = stated * STEP
+        assert (check_record(verdict) == []) is accepted, stated
+        assert (qualify_verdict(verdict, load("campaign")) == []) is accepted, stated
+
+
+def test_r2_01_the_one_allowance_is_the_arithmetic_of_a_double():
+    """Two doubles are accepted for a gain that is not a tie only next to a midpoint.
+
+    A gain computed as exp(log_gain) in doubles can miss the exact one by a
+    few parts in 10**12, and so land across a midpoint it is that close to.
+    The allowance is 2**-38 of the gain, and nothing beyond it.
+    """
+    # One and a half steps less one part in 2**42: nearer to one step, and within
+    # the allowance of the midpoint.
+    inside = (3 * 2**42 - 3, 2**43)
+    assert accepted_both_ways(steps_of(*inside, 1))
+    assert accepted_both_ways(steps_of(*inside, 2))
+    # Less one part in 2**34: outside it. The further double is another gain.
+    outside = (3 * 2**34 - 3, 2**35)
+    assert accepted_both_ways(steps_of(*outside, 1))
+    assert refused_both_ways(steps_of(*outside, 2))
+    # And from above.
+    assert accepted_both_ways(steps_of(3 * 2**42 + 3, 2**43, 1))
+    assert refused_both_ways(steps_of(3 * 2**34 + 3, 2**35, 1))
+
+
+@pytest.mark.parametrize("denominator", [1, 2, 3, 7, 20, 1000, 2**20 + 1])
+def test_r2_01_a_gain_computed_in_doubles_is_always_accepted(denominator):
+    """What a writer gets from exp(log_gain) is never refused, ties and midpoints included."""
+    for numerator in range(1, 400):
+        baseline = numerator * STEP
+        gain = math.exp(math.log(baseline) - math.log(denominator))
+        if gain > 0:
+            verdict = scored(baseline, denominator, gain)
+            assert check_record(verdict) == [], (numerator, denominator)
+
+
+def test_r2_01_the_exact_step_controls_still_hold():
+    assert accepted_both_ways(steps_of(1, 1.0, 1))
+    for factor in (2, 3, 4, 5):
+        assert refused_both_ways(steps_of(1, 1.0, factor)), factor
+    # Ordinary gains keep the relative allowance and nothing else.
+    assert check_record(scored(1e-15, 1, 1e-15)) == []
+    assert check_record(scored(1e-15, 1, 1e-15 * (1 + 5e-10))) == []
+    assert found(scored(1e-15, 1, 1e-15 * (1 + 5e-9))) == ARITHMETIC
+    # Far enough up in the subnormal range one step is within one part in a billion.
+    high = 2**40
+    assert check_record(steps_of(high, 1.0, high + 1)) == []
+    assert found(steps_of(high, 1.0, high + 2**12)) == ARITHMETIC
+
+
+def test_r2_01_the_contract_notes_state_the_rule():
+    text = (DOCS / "contracts.md").read_text(encoding="utf-8")
+    section = text.split("### Score arithmetic", 1)[1].split("\n### ", 1)[0]
+    assert "9/16" not in text and "sixteenth" not in text
+    assert "**Nearest is decided exactly.**" in section
+    assert "2^-38" in section and "that is the only tie" in section
+
+
+# == R2-02 == the exit of a job is judged before its report ====================================
+
+
+def reporting(change, transient=None, attempts=("var.1",)):
+    """A worker that changes the report of the ended jobs of ``attempts``."""
+
+    class Changed(SimWorker):
+        def _changed(self, status):
+            if status is None or not status.finished:
+                return status
+            if self._load(status.lease)["record"]["attempt"] not in attempts:
+                return status
+            status = replace(status, report=change(status.report))
+            return status if transient is None else replace(status, transient=transient)
+
+        def poll(self, job):
+            return self._changed(super().poll(job))
+
+        def lookup(self, lease):
+            return self._changed(super().lookup(lease))
+
+    return Changed
+
+
+def nothing(report):
+    return None
+
+
+def without(member):
+    def change(report):
+        return {key: value for key, value in report.items() if key != member}
+
+    return change
+
+
+def with_worker(run, kind):
+    """Give a campaign this kind of worker, now and after every restart."""
+    run.new_worker = lambda: kind(run.root / "worker", run.record, run.sim)
+    run.worker = run.new_worker()
+    return run
+
+
+def interrupted_with(tmp_path, kind, nth, mode, worker, settings, **changes):
+    """As ``interrupted``, for a campaign with a worker of its own kind."""
+    probe = with_worker(campaign(tmp_path / "probe", settings=settings, **changes), worker)
+    with contextlib.suppress(EngineError):
+        probe.run()
+    at = [index for index, name in enumerate(probe.kinds()) if name == kind][nth]
+    run = with_worker(campaign(tmp_path / "run", settings=settings, **changes), worker)
+    assert crash(run, at, mode) == kind
+    return run
+
+
+def test_r2_02_the_reproduction_of_the_finding(tmp_path):
+    class NoReport(SimWorker):
+        def poll(self, job):
+            s = super().poll(job)
+            return replace(s, report=None) if s.exit_code == -9 else s
+
+    r = campaign(tmp_path, settings=sim(bad_exit(-9, transient=True)))
+    r.worker = NoReport(r.root / "worker", r.record, r.sim)
+    r.run()
+    assert completion_of(r, "var.1")["payload"]["transient"] is True
+    assert "var.1.r1" in started(r)
+
+
+@pytest.mark.parametrize("code", [-9, -64, 1, 255])
+@pytest.mark.parametrize(
+    "change", [nothing, without("checks"), without("measurements"), lambda report: "no report"]
+)
+def test_r2_02_a_failing_exit_is_retried_whatever_became_of_the_report(tmp_path, code, change):
+    run = with_worker(campaign(tmp_path, settings=sim(bad_exit(code))), reporting(change))
+    state = run.run()
+    done = completion_of(run, "var.1")["payload"]
+    assert (done["status"], done["code"]) == ("failed", "infrastructure.tool_error")
+    assert done["transient"] is True and "no_retry" not in done
+    assert retries_of(run, "var.1") == ["var.1.r1"]
+    result = result_of(run, "var.1")
+    assert result["execution"] == {"status": "failed", "exit_code": code if code > 0 else None}
+    assert (result["measurements"], result["artifacts"]) == ([], [])
+    # The trial and the time the job used are charged as for any failed job.
+    intact = campaign(tmp_path / "intact", settings=sim(bad_exit(code)))
+    intact.run()
+    assert result["costs"] == result_of(intact, "var.1")["costs"]
+    assert result_of(run, "var.1.r1")["outcome"] == "improved"
+    assert state.nomination["attempt"] == "var.1.r1"
+    assert not [e for e in run.of("visible_grade") if e["attempt"] == "var.1"]
+    check_invariants(run)
+
+
+def test_r2_02_a_failing_exit_the_worker_did_not_call_transient_is_final(tmp_path):
+    settings = sim(bad_exit(-9, transient=False))
+    run = with_worker(campaign(tmp_path, settings=settings), reporting(nothing))
+    run.run()
+    done = completion_of(run, "var.1")["payload"]
+    assert (done["status"], done["transient"]) == ("failed", False)
+    assert retries_of(run, "var.1") == []
+    assert result_of(run, "var.1")["execution"]["status"] == "failed"
+
+
+def test_r2_02_the_retry_is_bounded_and_subject_to_the_budget(tmp_path):
+    # Both the attempt and its retry are killed and report nothing: one retry, no more.
+    twice = sim(bad_exit(-9), bad_exit(-9, attempt="var.1.r1"))
+    both = reporting(nothing, attempts=("var.1", "var.1.r1"))
+    run = with_worker(campaign(tmp_path / "twice", settings=twice), both)
+    run.run()
+    assert retries_of(run, "var.1") == ["var.1.r1"]
+    assert retries_of(run, "var.1.r1") == []
+    assert completion_of(run, "var.1.r1")["payload"]["transient"] is True
+    # With no trial left there is no retry, and the completion says why.
+    tight = campaign(
+        tmp_path / "tight", settings=sim(bad_exit(-9)), **{"task/budgets/max_trials": 2}
+    )
+    with_worker(tight, reporting(nothing)).run()
+    done = completion_of(tight, "var.1")["payload"]
+    assert done["transient"] is True and done["no_retry"] == "max_trials"
+    assert retries_of(tight, "var.1") == []
+
+
+@pytest.mark.parametrize("mode", ["after the failure", "after the retry is reserved"])
+def test_r2_02_the_retry_happens_once_across_a_restart(tmp_path, mode):
+    settings = sim(bad_exit(-9), duration_polls=3)
+    kind = reporting(nothing)
+    if mode == "after the failure":
+        run = interrupted_with(tmp_path, "completion", 1, "after", kind, settings)
+        assert completion_of(run, "var.1")["payload"]["transient"] is True
+        assert retries_of(run, "var.1") == []
+    else:
+        run = interrupted_with(tmp_path, "reservation", 2, "after", kind, settings)
+        assert retries_of(run, "var.1") == ["var.1.r1"]
+    resume(run)
+    assert retries_of(run, "var.1") == ["var.1.r1"]
+    assert result_of(run, "var.1.r1")["outcome"] == "improved"
+    assert retries_of(run, "var.1.r1") == []
+    check_invariants(run)
+
+
+def test_r2_02_a_killed_job_found_by_a_restarted_controller_is_settled_the_same(tmp_path):
+    """The lookup of a new process finds the job ended by a signal, with no report."""
+    settings = sim(bad_exit(-9), duration_polls=1)
+    run = interrupted_with(tmp_path, "dispatch", 1, "after", reporting(nothing), settings)
+    held = run.worker.lookup(job_of(run, "var.1")["lease"])
+    while not held.finished:
+        run.worker.poll(held.job)
+        held = run.worker.lookup(job_of(run, "var.1")["lease"])
+    assert (held.exit_code, held.report) == (-9, None)
+    resume(run)
+    done = completion_of(run, "var.1")["payload"]
+    assert (done["status"], done["transient"]) == ("failed", True)
+    assert retries_of(run, "var.1") == ["var.1.r1"]
+    check_invariants(run)
+
+
+@pytest.mark.parametrize("exit_code", [0, None])
+@pytest.mark.parametrize("change", [nothing, without("checks")])
+def test_r2_02_a_clean_or_unknown_exit_still_needs_a_usable_report(tmp_path, exit_code, change):
+    """Running the job again would report the same, whatever the worker says of it."""
+    settings = sim(bad_exit(exit_code, transient=True))
+    kind = reporting(change, transient=True)
+    run = with_worker(campaign(tmp_path, settings=settings), kind)
+    run.run()
+    done = completion_of(run, "var.1")["payload"]
+    assert (done["status"], done["code"]) == ("failed", "infrastructure.tool_error")
+    assert done["transient"] is False
+    assert retries_of(run, "var.1") == []
+    assert result_of(run, "var.1")["execution"] == {"status": "succeeded", "exit_code": exit_code}
+    assert result_of(run, "var.1")["outcome"] == "infrastructure_error"
+
+
+@pytest.mark.parametrize("code", [256, -65, "1", 1.5, True])
+def test_r2_02_a_malformed_exit_stays_a_quarantine_with_or_without_a_report(tmp_path, code):
+    run = with_worker(campaign(tmp_path, settings=sim(bad_exit(code))), reporting(nothing))
+    run.run()
+    found_ = [e["payload"] for e in run.of("reconciliation") if e["attempt"] == "var.1"]
+    assert [p["reason"] for p in found_ if p["finding"] == "quarantined"] == ["malformed_status"]
+    assert result_of(run, "var.1")["execution"] == {"status": "quarantined", "exit_code": None}
+    assert retries_of(run, "var.1") == []
+
+
+def test_r2_02_an_intact_report_with_a_clean_exit_is_still_graded(tmp_path):
+    run = with_worker(campaign(tmp_path), reporting(lambda report: report))
+    state = run.run()
+    assert result_of(run, "var.1")["outcome"] == "improved"
+    assert state.nomination["attempt"] == "var.1"
+
+
+# == 34 == a reply that gave no proposal caused no accepted work ===============================
+
+NO_PROPOSAL = ("result-policy-timeout", "result-policy-lost", "result-rejected-format")
+ACCEPTED_WORK = ("proposals", "trials", "promotions")
+
+
+def test_34_the_reproduction_of_the_issue():
+    for name in ("result-policy-timeout", "result-rejected-format"):
+        valid = load(name)
+        assert not check_record(valid)
+        for member in (*ACCEPTED_WORK, "retry_of"):
+            changed = json.loads(json.dumps(valid))
+            if member == "retry_of":
+                changed[member] = "var.1"
+            else:
+                changed["costs"][member] = 1
+            assert check_record(changed), (name, member)
+    lost = load("result-policy-timeout")
+    lost.update(
+        outcome="infrastructure_error",
+        rejection_code="infrastructure.policy_lost",
+        idempotency_key="already-keyed",
+    )
+    lost["execution"]["status"] = "failed"
+    lost["costs"].update(proposals=1, trials=1)
+    assert check_record(lost)
+
+
+@pytest.mark.parametrize("name", NO_PROPOSAL)
+@pytest.mark.parametrize("member", ACCEPTED_WORK)
+@pytest.mark.parametrize("charge", [1, 2, 7])
+def test_34_no_accepted_work_is_charged_to_a_reply_that_gave_no_proposal(name, member, charge):
+    record = load(name)
+    assert check_record(record) == []
+    record["costs"][member] = charge
+    assert found(record) == {("semantic.no_proposal_charged", f"/costs/{member}")}
+    # Adding a key does not make the statement true.
+    record["idempotency_key"] = "already-keyed"
+    assert ("semantic.no_proposal_charged", f"/costs/{member}") in found(record)
+
+
+@pytest.mark.parametrize("name", NO_PROPOSAL)
+def test_34_a_reply_that_gave_no_proposal_is_no_retry(name):
+    record = load(name)
+    record["retry_of"] = "var.1"
+    assert found(record) == {("semantic.no_proposal_retry", "/retry_of")}
+
+
+@pytest.mark.parametrize("status", ["failed", "succeeded", "cancelled", "lost", "quarantined"])
+def test_34_a_lost_policy_dispatched_nothing(status):
+    record = load("result-policy-lost")
+    record["execution"] = {"status": status, "exit_code": None}
+    # A dispatched job needs a key, so the record is given one: the job itself is the fault.
+    record["idempotency_key"] = "already-keyed"
+    assert found(record) == {("semantic.no_proposal_with_job", "/execution/status")}
+    # Without the key the schema refuses it first, as it did before.
+    del record["idempotency_key"]
+    assert found(record) == {("required", "")}
+
+
+def test_34_the_other_two_already_refused_a_job_and_still_do():
+    timeout = load("result-policy-timeout")
+    timeout["execution"] = {"status": "timed_out", "exit_code": None}
+    timeout["idempotency_key"] = "already-keyed"
+    assert found(timeout) == {("semantic.timeout_with_job", "/rejection_code")}
+    unparsed = load("result-rejected-format")
+    unparsed["execution"] = {"status": "failed", "exit_code": None}
+    unparsed["idempotency_key"] = "already-keyed"
+    assert found(unparsed) == {("const", "/execution/status")}
+
+
+def test_34_every_contradiction_is_reported_on_its_own_member():
+    record = load("result-policy-lost")
+    record["costs"].update(proposals=1, trials=1, promotions=1)
+    record["retry_of"] = "var.1"
+    record["execution"] = {"status": "failed", "exit_code": None}
+    record["idempotency_key"] = "already-keyed"
+    assert found(record) == {
+        ("semantic.no_proposal_with_job", "/execution/status"),
+        ("semantic.no_proposal_charged", "/costs/proposals"),
+        ("semantic.no_proposal_charged", "/costs/trials"),
+        ("semantic.no_proposal_charged", "/costs/promotions"),
+        ("semantic.no_proposal_retry", "/retry_of"),
+    }
+
+
+@pytest.mark.parametrize("name", NO_PROPOSAL)
+def test_34_the_turn_and_the_tokens_of_a_lost_reply_are_still_charged(name):
+    record = load(name)
+    record["costs"].update(turns=1, tokens_in=1840, tokens_out=212, wall_seconds=30.0)
+    record["revisions"]["model"] = "model-2027-01"
+    record["sampling"] = {"constrained": None}
+    issues = found(record)
+    assert not {code for code, _ in issues if code.startswith("semantic.no_proposal")}, issues
+
+
+def test_34_accepted_work_keeps_its_charges_and_its_lineage():
+    """Retries, withdrawn reservations and reads followed a proposal that was read."""
+    for name in ("result-withdrawn", "result-read-undelivered", "result-improved"):
+        assert check_record(load(name)) == [], name
+    retry = load("result-improved")
+    retry.update(attempt="place.1.r1", retry_of="place.1")
+    assert check_record(retry) == []
+    failed = load("result-improved")
+    failed.update(
+        outcome="infrastructure_error",
+        rejection_class="infrastructure",
+        rejection_code="infrastructure.tool_error",
+        retry_of="place.0",
+        measurements=[],
+        artifacts=[],
+    )
+    failed["execution"] = {"status": "failed", "exit_code": 1}
+    assert check_record(failed) == []
+    withdrawn = load("result-withdrawn")
+    withdrawn["costs"]["proposals"] = 1
+    assert check_record(withdrawn) == []
+
+
+def test_34_what_the_controller_writes_for_an_unusable_reply_is_valid(tmp_path):
+    """A reply that is not JSON, a policy that is silent and one that dies: a turn each."""
+    runs = [
+        campaign(tmp_path / "raw", [{"raw": "not json"}], driver=fault_policy),
+        campaign(
+            tmp_path / "silent", [{"hang": True}], driver=fault_policy, **{"task/limits": QUICK}
+        ),
+        campaign(tmp_path / "gone", [{"exit": 0}], driver=fault_policy),
+    ]
+    seen = set()
+    for run in runs:
+        run.run()
+        for result in run.results():
+            assert check_record(result) == [], result["attempt"]
+            code = result.get("rejection_code")
+            if result["outcome"] != "rejected_format" and code not in (
+                "infrastructure.policy_timeout",
+                "infrastructure.policy_lost",
+            ):
+                continue
+            seen.add(code if result["outcome"] != "rejected_format" else "rejected_format")
+            costs = result["costs"]
+            assert (costs["turns"], costs["proposals"], costs["trials"]) == (1, 0, 0)
+            assert costs["promotions"] == 0 and result["retry_of"] is None
+            assert result["execution"]["status"] == "not_dispatched"
+    assert seen == {
+        "rejected_format",
+        "infrastructure.policy_timeout",
+        "infrastructure.policy_lost",
+    }
+
+
+def test_34_a_campaign_with_retries_and_reads_still_writes_valid_results(tmp_path):
+    """The rule reaches no result that followed an accepted proposal."""
+    retried = campaign(tmp_path / "retried", settings=sim(bad_exit(-9)))
+    retried.run()
+    assert result_of(retried, "var.1.r1")["retry_of"] == "var.1"
+    read = campaign(tmp_path / "read", [READ, variant(0.6), STOP])
+    read.run()
+    assert "read" in {result["outcome"] for result in read.results()}
+    for run in (retried, read):
+        for result in run.results():
+            assert check_record(result) == [], result["attempt"]
+
+
+def test_34_the_examples_show_each_contradiction():
+    expected = json.loads((ROOT / "schemas/examples/invalid/expected.json").read_text())
+    for kind in ("unanswered", "unparsed"):
+        for member in ACCEPTED_WORK:
+            entry = expected[f"result-{kind}-charged-{member}.json"]
+            assert entry["code"] == "semantic.no_proposal_charged"
+        assert expected[f"result-{kind}-as-a-retry.json"]["code"] == "semantic.no_proposal_retry"
+    lost = expected["result-policy-lost-with-job.json"]
+    assert lost["code"] == "semantic.no_proposal_with_job"
+
+
+# == 35 == a quarantined result never carries the worker's exit status =========================
+
+
+def test_35_the_reproduction_of_the_issue(tmp_path):
+    fault = {"attempt": "var.1", "kind": "wrong_identity", "where": "lookup"}
+    run = interrupted(
+        tmp_path, "dispatch", 1, "after", settings=sim(fault), **{"task/budgets/max_trials": 2}
+    )
+    job = job_of(run, "var.1")
+    status = run.worker.poll(job["job"])
+    while not status.finished:
+        status = run.worker.poll(job["job"])
+    seen = run.worker.lookup(job["lease"])
+    # The answer reports a clean exit, under another identity.
+    assert (seen.state, seen.exit_code) == ("succeeded", 0)
+    assert seen.job != job["job"]
+    resume(run)
+    assert result_of(run, "var.1")["execution"] == {"status": "quarantined", "exit_code": None}
+
+
+@pytest.mark.parametrize("where", ["submit", "lookup", "poll", "cancel"])
+def test_35_no_quarantine_records_an_exit_status(tmp_path, where):
+    """Whichever call the foreign answer came from, and whatever exit status it carried."""
+    fault = {"attempt": "var.1", "kind": "wrong_identity", "where": where, "exit_code": 0}
+    if where == "lookup":
+        run = interrupted(tmp_path, "dispatch", 1, "after", settings=sim(fault))
+        resume(run)
+    elif where == "cancel":
+        run = campaign(tmp_path, settings=sim({**fault, "hang": True}), **SHORT_STEP)
+        run.run()
+    else:
+        run = campaign(tmp_path, settings=sim(fault))
+        run.run()
+    assert result_of(run, "var.1")["execution"] == {"status": "quarantined", "exit_code": None}
+    assert "exit_code" not in completion_of(run, "var.1")["payload"]
+
+
+@pytest.mark.parametrize("code", [256, -65, "0"])
+def test_35_a_malformed_status_is_quarantined_without_an_exit_status(tmp_path, code):
+    run = campaign(tmp_path, settings=sim(bad_exit(code)))
+    run.run()
+    assert result_of(run, "var.1")["execution"] == {"status": "quarantined", "exit_code": None}
+
+
+def test_35_the_two_tables_of_the_engine_document_agree():
+    text = (DOCS / "engine.md").read_text(encoding="utf-8")
+    first = text.split("Each result records what became of its job in `execution`:", 1)[1]
+    first = first.split("**Exit status.**", 1)[0]
+    row = next(line for line in first.splitlines() if "`quarantined`" in line and "|" in line)
+    assert "`null`, always" in row and "As reported" not in row
+    assert "As reported, else `null`" not in first
+    second = text.split("What is recorded of an exit status depends", 1)[1].split("\n**", 1)[0]
+    row = next(line for line in second.splitlines() if line.startswith("| `quarantined`"))
+    assert "`null`" in row
+
+
+def test_r2_the_recovery_notes_say_what_the_ledger_cannot_bring_back():
+    text = (DOCS / "engine.md").read_text(encoding="utf-8")
+    recovery = text.split("\n## Recovery", 1)[1].split("\n## ", 1)[0]
+    assert "**What recovery cannot bring back.**" in recovery
+    assert "did not live to record" in recovery
+
+
+# == 36 == an interval that cannot be slept is refused before anything exists ===============
+
+TOO_LONG = "must be at most 3600 seconds"
+NOT_POSITIVE = "must be a positive number of seconds"
+UNUSABLE = [
+    ("inf", TOO_LONG),
+    ("1e999", TOO_LONG),
+    ("1e40", TOO_LONG),
+    ("3600.5", TOO_LONG),
+    ("nan", NOT_POSITIVE),
+    ("-1", NOT_POSITIVE),
+    ("0", NOT_POSITIVE),
+    ("-inf", NOT_POSITIVE),
+]
+POLICY = [sys.executable, str(GRID), "--points", "2"]
+FIVE_POLLS = {"optimum": {"place.density": 0.6}, "duration_polls": 5}
+
+
+def run_command(tmp_path, interval: str) -> tuple[list[str], Path]:
+    (tmp_path / "manifest.json").write_bytes(canonical_bytes(manifest()))
+    (tmp_path / "sim.json").write_text(json.dumps(FIVE_POLLS), encoding="utf-8")
+    root = tmp_path / "campaign"
+    command = [
+        "run", str(tmp_path / "manifest.json"), "--dir", str(root),
+        "--worker-config", str(tmp_path / "sim.json"), "--poll-interval", interval,
+        "--", *POLICY,
+    ]  # fmt: skip
+    if interval == "-inf":
+        # Written apart, this one reads as an option and never reaches the check.
+        command[6:8] = ["--poll-interval=-inf"]
+    return command, root
+
+
+def no_worker(monkeypatch, ledger=False):
+    """Make any use of a worker, and on request of the ledger, a failure of the test."""
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("the command went on to use what it should not have touched")
+
+    monkeypatch.setattr(SimWorker, "__init__", refuse)
+    if ledger:
+        monkeypatch.setattr(CampaignStore, "open", refuse)
+
+
+@pytest.mark.parametrize(("value", "reason"), UNUSABLE)
+def test_36_run_refuses_an_interval_it_could_not_sleep(
+    tmp_path, capsys, monkeypatch, value, reason
+):
+    """The issue's values: a usage error, no campaign directory and no job."""
+    command, root = run_command(tmp_path, value)
+    no_worker(monkeypatch)
+    assert main(command) == 2
+    assert capsys.readouterr().err.strip() == f"--poll-interval {reason}"
+    assert not root.exists(), "nothing was created, so nothing is left to resume"
+
+
+def test_36_a_usable_interval_runs_and_is_saved_as_given(tmp_path, capsys):
+    from pilot.controller.clock import MAX_POLL_SECONDS
+
+    command, root = run_command(tmp_path, "0.01")
+    assert main(command) == 0
+    assert json.loads((root / "run.json").read_text(encoding="utf-8"))["poll_interval"] == 0.01
+    assert main(["resume", str(root)]) == 0, "a closed campaign with a usable binding resumes"
+    assert "nominated" in capsys.readouterr().out
+    assert MAX_POLL_SECONDS == 3600 and f"at most {MAX_POLL_SECONDS:g}" in TOO_LONG
+
+
+@pytest.mark.parametrize(
+    ("value", "reason"),
+    [
+        (0.01, None),
+        (1, None),
+        (3600, None),
+        (3600.0, None),
+        (5e-324, None),
+        (3600.0000001, TOO_LONG),
+        (1e40, TOO_LONG),
+        (10**400, TOO_LONG),
+        (math.inf, TOO_LONG),
+        (math.nan, NOT_POSITIVE),
+        (0, NOT_POSITIVE),
+        (-0.0, NOT_POSITIVE),
+        (-1, NOT_POSITIVE),
+        (-math.inf, NOT_POSITIVE),
+        (True, NOT_POSITIVE),
+        ("1", NOT_POSITIVE),
+        (None, NOT_POSITIVE),
+        ([1], NOT_POSITIVE),
+    ],
+)
+def test_36_one_check_says_what_an_interval_must_be(value, reason):
+    from pilot.controller.clock import interval_problem
+
+    assert interval_problem(value) == reason
+
+
+@pytest.mark.parametrize("value", [math.inf, 1e40, 3600.5, math.nan, 0, -1])
+def test_36_the_engine_refuses_the_interval_before_it_touches_the_campaign(tmp_path, value):
+    """Whoever builds the engine: it is refused where nothing has been recorded yet."""
+    run = campaign(tmp_path)
+    with pytest.raises(EngineError, match="the poll interval must be"):
+        run.run(poll_interval=value)
+    assert run.kinds() == ["campaign_frozen"] and not run.jobs()
+
+
+def in_flight_on_disk(tmp_path) -> Path:
+    """A campaign directory as ``pilot run`` leaves it when it dies with its first job running."""
+    root = tmp_path / "campaign"
+    record = manifest()
+    binding = {
+        "policy": POLICY,
+        "worker": {"kind": "sim", "config": FIVE_POLLS},
+        "poll_interval": 0.01,
+    }
+    store = CampaignStore.create(root, record)
+    (root / "run.json").write_text(json.dumps(binding, indent=2) + "\n", encoding="utf-8")
+    freeze(store, 1)
+    store.close()
+    store = CrashingStore.open(root)
+    store.crash_at, store.mode = 3, "after"
+    try:
+        with pytest.raises(Crash, match="dispatch"):
+            Engine(store, SimWorker(root / "worker", record, FIVE_POLLS), POLICY).run()
+    finally:
+        store.close()
+    return root
+
+
+def on_disk(root) -> dict:
+    """Everything a refused command must leave as it was."""
+    store = CampaignStore.open(root)
+    try:
+        events = store.events()
+    finally:
+        store.close()
+    jobs = {path.name: path.read_bytes() for path in sorted((root / "worker").glob("*.json"))}
+    return {"events": events, "jobs": jobs, "policy": (root / "policy").exists()}
+
+
+def save_interval(root, text: str) -> None:
+    """Put ``text`` where the saved interval is, as JSON text, which may be no number."""
+    binding = json.loads((root / "run.json").read_text(encoding="utf-8"))
+    binding["poll_interval"] = "@@"
+    saved = json.dumps(binding, indent=2).replace('"@@"', text)
+    (root / "run.json").write_text(saved + "\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("saved", "reason"),
+    [
+        ("Infinity", TOO_LONG),
+        ("1e999", TOO_LONG),
+        ("1e+40", TOO_LONG),
+        ("3600.5", TOO_LONG),
+        ("NaN", NOT_POSITIVE),
+        ("-1", NOT_POSITIVE),
+        ("0", NOT_POSITIVE),
+        ("-Infinity", NOT_POSITIVE),
+        ('"0.5"', NOT_POSITIVE),
+        ("null", NOT_POSITIVE),
+        ("true", NOT_POSITIVE),
+    ],
+)
+def test_36_resume_refuses_a_saved_interval_before_any_side_effect(
+    tmp_path, capsys, monkeypatch, saved, reason
+):
+    """What an earlier build saved, and anything an edit could leave there."""
+    root = in_flight_on_disk(tmp_path)
+    save_interval(root, saved)
+    before = on_disk(root)
+    assert [event["kind"] for event in before["events"]][-1] == "dispatch"
+    with monkeypatch.context() as patched:
+        no_worker(patched, ledger=True)
+        assert main(["resume", str(root)]) == 2
+    message = capsys.readouterr().err.strip()
+    assert f'"poll_interval" in run.json {reason}' in message
+    assert "correct the value" in message and "Traceback" not in message
+    assert message.count("\n") == 0, "one line says what to do"
+    assert on_disk(root) == before
+
+    # Correcting the one value is all it takes, and the job that was running is not sent again.
+    save_interval(root, "0.01")
+    assert main(["resume", str(root)]) == 0
+    after = on_disk(root)
+    assert [event["kind"] for event in after["events"]].count("dispatch") == 3
+    assert after["events"][: len(before["events"])] == before["events"]
+    assert len(after["jobs"]) == 3 and set(before["jobs"]) <= set(after["jobs"])
+
+
+def test_36_a_binding_without_an_interval_keeps_the_default(tmp_path, capsys):
+    root = in_flight_on_disk(tmp_path)
+    binding = json.loads((root / "run.json").read_text(encoding="utf-8"))
+    del binding["poll_interval"]
+    (root / "run.json").write_text(json.dumps(binding), encoding="utf-8")
+    assert main(["resume", str(root)]) == 0
+    capsys.readouterr()
+
+
+def test_36_a_directory_without_a_ledger_is_still_reported_as_that(tmp_path, capsys):
+    (tmp_path / "run.json").write_text('{"policy": ["x"], "poll_interval": -1}', encoding="utf-8")
+    assert main(["resume", str(tmp_path)]) == 1
+    assert "does not exist" in capsys.readouterr().err
+
+
+def test_36_the_option_and_the_document_state_the_range(capsys):
+    with pytest.raises(SystemExit):
+        main(["run", "--help"])
+    assert "above 0, at most 3600" in " ".join(capsys.readouterr().out.split())
+    text = (DOCS / "engine.md").read_text(encoding="utf-8")
+    commands = text.split("\n## Commands", 1)[1].split("\n## ", 1)[0]
+    assert "[--poll-interval SECONDS]" in commands
+    for phrase in (
+        "above 0 and at most 3600",
+        "before the campaign directory exists",
+        "before it opens the ledger",
+        "exits with status 2",
+    ):
+        assert phrase in commands, phrase
+
+
+# == 37 == the step deadline does not move with the poll interval ===========================
+
+STEP_OF_ONE = {"measurement/timeouts": {"step_seconds": 1, "episode_seconds": 100}}
+CADENCES = [0.25, 0.5, 1.0, 30.0, 3600.0]
+
+
+def on_a_clock(run, seconds, deaf=lambda elapsed: False, obeys=True, clock=None):
+    """Make each job of ``run`` end ``seconds`` after its start on the controller's clock.
+
+    How often the job is polled changes nothing about when it ends, which is
+    what a real job is like. The clock of the campaign moves only when the
+    controller waits. Returned is every poll and cancel the worker received,
+    with the time since the job was submitted. ``deaf`` says at which of
+    those times a poll goes unanswered, and a worker that does not obey
+    leaves a job running when asked to cancel it. Another ``clock`` than a
+    manual one makes the waits real.
+    """
+    clock = run.clock = clock or ManualClock()
+    began: dict[str, float] = {}
+    calls: list[tuple[str, float]] = []
+
+    class Timed(SimWorker):
+        def _age(self, job: str) -> float:
+            elapsed = clock.monotonic() - began[job]
+            self.config["duration_polls"] = 1 if elapsed >= seconds else 10**9
+            return elapsed
+
+        def submit(self, lease, spec):
+            status = super().submit(lease, spec)
+            began.setdefault(status.job, clock.monotonic())
+            return status
+
+        def lookup(self, lease):
+            status = super().lookup(lease)
+            if status is not None and status.state == "running":
+                self._age(status.job)
+                SimWorker.poll(self, status.job)  # what the job did meanwhile
+            return super().lookup(lease)
+
+        def poll(self, job):
+            elapsed = self._age(job)
+            calls.append(("poll", elapsed))
+            if deaf(elapsed):
+                raise WorkerError("the worker did not answer", transient=True)
+            return super().poll(job)
+
+        def cancel(self, job):
+            calls.append(("cancel", self._age(job)))
+            if deaf(calls[-1][1]):
+                raise WorkerError("the worker did not answer", transient=True)
+            return super().cancel(job) if obeys else SimWorker.poll(self, job)
+
+    with_worker(run, Timed)
+    return calls
+
+
+def timed(tmp_path, seconds, **options):
+    run = campaign(tmp_path, **STEP_OF_ONE)
+    return run, on_a_clock(run, seconds, **options)
+
+
+def of_the_baseline(calls):
+    """The calls about the first job, which starts when the clock reads zero."""
+    rest = calls[1:]
+    end = next((i + 1 for i, call in enumerate(rest) if call == ("poll", 0.0)), len(calls))
+    return calls[:end]
+
+
+def timed_out(run, attempt="base.0"):
+    completion = completion_of(run, attempt)["payload"]
+    result = result_of(run, attempt)
+    return (
+        completion["status"] == "timed_out"
+        and completion["code"] == "infrastructure.step_timeout"
+        and result["outcome"] == "timed_out"
+        and result["execution"]["status"] == "timed_out"
+    )
+
+
+@pytest.mark.parametrize("interval", [0.25, 30.0])
+def test_37_the_reproduction_of_the_issue(tmp_path, interval):
+    """A job that needs two seconds, a deadline of one: the cadence decides nothing."""
+    run, calls = timed(tmp_path, 2)
+    state = run.run(poll_interval=interval)
+    assert timed_out(run) and state.baseline is None
+    assert [at for call, at in calls if call == "cancel"] == [1.0]
+    assert run.clock.monotonic() == 1.0, "the controller did not wait past the deadline"
+    check_invariants(run)
+
+
+@pytest.mark.parametrize("seconds", [0.5, 1.0, 1.25, 2.0, 500.0])
+@pytest.mark.parametrize("interval", CADENCES)
+def test_37_whether_a_job_was_in_time_does_not_depend_on_the_cadence(tmp_path, interval, seconds):
+    run, calls = timed(tmp_path, seconds)
+    run.run(poll_interval=interval)
+    assert result_of(run, "base.0")["outcome"] == ("baseline" if seconds <= 1 else "timed_out")
+    polls = [at for call, at in of_the_baseline(calls) if call == "poll"]
+    assert max(polls) <= 1.0, "no poll is sent after the one made at the deadline"
+    assert ("cancel", 1.0) in calls or seconds <= 1
+    check_invariants(run)
+
+
+@pytest.mark.parametrize("interval", [0.25, 30.0])
+def test_37_an_answer_in_time_is_kept(tmp_path, interval):
+    """The control: a job that ends in time is scored, and is not waited for any longer."""
+    run, calls = timed(tmp_path, 0.5)
+    state = run.run(poll_interval=interval)
+    assert state.baseline == "base.0" and state.closed
+    assert [result["outcome"] for result in run.results()][:2] == ["baseline", "improved"]
+    assert not [call for call in calls if call[0] == "cancel"] and not run.of("cancellation")
+    assert max(at for _call, at in calls) <= 1.0
+
+
+def test_37_the_poll_made_at_the_deadline_is_the_last_that_can_end_a_job_in_time(tmp_path):
+    """The rule the engine document states, at its edge."""
+    run, calls = timed(tmp_path / "at", 1.0)
+    run.run(poll_interval=30)
+    assert of_the_baseline(calls) == [("poll", 0.0), ("poll", 1.0)]
+    assert result_of(run, "base.0")["outcome"] == "baseline"
+
+    run, calls = timed(tmp_path / "after", 1.25)
+    run.run(poll_interval=30)
+    assert calls == [("poll", 0.0), ("poll", 1.0), ("cancel", 1.0)]
+    assert timed_out(run)
+
+
+def test_37_a_wait_is_cut_to_what_is_left_of_the_step(tmp_path):
+    run, calls = timed(tmp_path, 2)
+    run.run(poll_interval=0.75)
+    assert calls == [("poll", 0.0), ("poll", 0.75), ("poll", 1.0), ("cancel", 1.0)]
+
+
+def test_37_a_poll_that_failed_is_not_repeated_past_the_deadline(tmp_path):
+    """The retry of a transient failure is a wait like any other."""
+    run, calls = timed(tmp_path, 2, deaf=lambda elapsed: elapsed == 0.0)
+    run.run(poll_interval=30)
+    assert calls == [("poll", 0.0), ("poll", 1.0), ("cancel", 1.0)]
+    assert timed_out(run)
+
+
+def test_37_a_repeated_poll_answered_in_time_still_counts(tmp_path):
+    run, calls = timed(tmp_path, 0.5, deaf=lambda elapsed: elapsed == 0.0)
+    state = run.run(poll_interval=30)
+    assert of_the_baseline(calls)[:2] == [("poll", 0.0), ("poll", 1.0)]
+    assert result_of(run, "base.0")["outcome"] == "baseline" and state.closed
+
+
+def test_37_a_poll_that_fails_at_the_deadline_ends_the_step(tmp_path):
+    """Nothing says the job ended in time, so the controller does not ask again."""
+    run, calls = timed(tmp_path, 0.5, deaf=lambda elapsed: elapsed == 1.0)
+    # The job had ended, and the cancel call is what says so. It is a timeout all the same.
+    with pytest.raises(EngineError, match="may still be running"):
+        run.run(poll_interval=30)
+    assert calls == [("poll", 0.0), ("poll", 1.0), ("cancel", 1.0)]
+    assert run.of("cancellation")[0]["payload"]["reason"] == "deadline"
+    run.clock.advance(5)
+    resume(run)
+    assert timed_out(run) and job_of(run, "base.0")["state"] == "succeeded"
+
+
+def test_37_a_worker_silent_up_to_the_deadline_is_a_timeout_and_not_a_new_start(tmp_path):
+    """Out of time before out of patience: stopping there would hand the job a new step."""
+    run, calls = timed(tmp_path, 2, deaf=lambda elapsed: elapsed < 1.0)
+    with pytest.raises(EngineError, match="stopped answering"):
+        run.run(poll_interval=0.25)
+    assert [at for _call, at in calls] == [0.0, 0.25, 0.5] and not run.of("cancellation")
+
+    run, calls = timed(tmp_path / "longer", 2, deaf=lambda elapsed: elapsed < 1.0)
+    run.run(poll_interval=0.75)
+    assert calls == [("poll", 0.0), ("poll", 0.75), ("poll", 1.0), ("cancel", 1.0)]
+    assert timed_out(run)
+
+    run, calls = timed(tmp_path / "silent", 2, deaf=lambda elapsed: True)
+    with pytest.raises(EngineError, match="may still be running"):
+        run.run(poll_interval=0.75)
+    assert calls[-1] == ("cancel", 1.0) and len(calls) == 4
+    assert run.of("cancellation")[0]["payload"]["reason"] == "deadline"
+
+
+def test_37_a_later_answer_does_not_turn_an_overdue_job_into_a_success(tmp_path):
+    """The worker does not stop the job, and the job then reports a clean success."""
+    run, calls = timed(tmp_path, 5, obeys=False)
+    state = run.run(poll_interval=30)
+    assert calls == [("poll", 0.0), ("poll", 1.0), ("cancel", 1.0), ("poll", 31.0)]
+    assert job_of(run, "base.0")["state"] == "succeeded"
+    assert timed_out(run) and state.baseline is None
+    assert not [e for e in run.of("grade") if e.get("attempt") == "base.0"]
+    check_invariants(run)
+
+
+def test_37_the_wait_for_a_cancelled_job_to_stop_keeps_its_own_count(tmp_path):
+    """Confirmation is not part of the step: it is polled at the full interval, 20 times."""
+    run, calls = timed(tmp_path, 10_000, obeys=False)
+    with pytest.raises(EngineError, match="still running"):
+        run.run(poll_interval=30)
+    assert [at for call, at in calls if call == "poll"][2:] == [1.0 + 30 * n for n in range(1, 21)]
+    run.clock.advance(20_000)
+    resume(run)
+    assert timed_out(run) and job_of(run, "base.0")["state"] == "succeeded"
+
+
+def killed_at(tmp_path, kind, mode, seconds, **options):
+    """A campaign on a clock whose controller died at its first event of ``kind``."""
+    probe, _calls = timed(tmp_path / "probe", seconds)
+    with contextlib.suppress(EngineError):
+        probe.run(**options)
+    at = probe.kinds().index(kind)
+    run, calls = timed(tmp_path / "run", seconds)
+    store = run.store(CrashingStore.open)
+    store.crash_at, store.mode = at, mode
+    try:
+        with pytest.raises(Crash, match=kind):
+            run.engine(store, **options).run()
+    finally:
+        store.close()
+    return run, calls
+
+
+@pytest.mark.parametrize("interval", [0.25, 30.0])
+def test_37_a_restart_while_the_cancellation_is_pending_keeps_the_timeout(tmp_path, interval):
+    """The cancellation is recorded, the process dies, and the job ends cleanly meanwhile."""
+    run, calls = killed_at(tmp_path, "cancellation", "after", 2, poll_interval=interval)
+    assert not [call for call in calls if call[0] == "cancel"], "the worker was never asked"
+    run.clock.advance(60)
+    asked = len(calls)
+    run.worker = run.new_worker()
+    state = run.run(poll_interval=interval)
+    assert job_of(run, "base.0")["state"] == "succeeded"
+    assert timed_out(run) and state.baseline is None and state.closed
+    assert calls[asked:] == [], "the answer that found the job ended is the confirmation"
+    assert run.of("reconciliation")[0]["payload"]["finding"] == "collected"
+    check_invariants(run)
+
+
+@pytest.mark.parametrize(("wait", "ended"), [(0.5, "cancelled"), (400, "succeeded")])
+@pytest.mark.parametrize("interval", [0.25, 30.0])
+def test_37_a_cancellation_the_worker_did_not_confirm_keeps_the_timeout(
+    tmp_path, interval, wait, ended
+):
+    """Resumed while the job still runs, or after it ended by itself: a timeout both times."""
+    run, calls = timed(tmp_path, 2, deaf=lambda elapsed: elapsed == 1.0)
+    with pytest.raises(EngineError, match="may still be running"):
+        run.run(poll_interval=interval)
+    assert run.state().in_flight().cancelling == "deadline"
+    asked = len(calls)
+    run.clock.advance(wait)
+    run.worker = run.new_worker()
+    state = run.run(poll_interval=interval)
+    assert job_of(run, "base.0")["state"] == ended
+    assert calls[asked:] == ([("cancel", 1.5)] if ended == "cancelled" else [])
+    assert timed_out(run) and state.baseline is None and state.closed
+    assert len(run.of("cancellation")) == 1 and len(run.of("completion")) == 1
+
+
+def test_37_the_step_of_an_adopted_job_is_counted_from_its_adoption(tmp_path):
+    """Adoption starts a wait, and that wait is bounded like the first one."""
+    run, calls = killed_at(tmp_path / "running", "dispatch", "after", 2, poll_interval=30)
+    run.worker = run.new_worker()
+    run.run(poll_interval=30)
+    assert run.of("reconciliation")[0]["payload"]["finding"] == "reattached"
+    assert calls == [("poll", 0.0), ("poll", 1.0), ("cancel", 1.0)] and timed_out(run)
+
+    # Ended while no controller was waiting: the answer that finds it settles it (issue 32).
+    run, calls = killed_at(tmp_path / "ended", "dispatch", "after", 2, poll_interval=30)
+    run.clock.advance(50)
+    run.worker = run.new_worker()
+    run.run(poll_interval=30)
+    assert run.of("reconciliation")[0]["payload"]["finding"] == "collected"
+    assert result_of(run, "base.0")["outcome"] == "baseline"
+    assert ("poll", 50.0) not in calls
+
+
+def test_37_a_final_answer_to_submit_is_in_time(tmp_path):
+    """Issue 32 and this one together: nothing is waited for, so nothing is overdue."""
+    run = campaign(tmp_path, settings=sim(duration_polls=0), **STEP_OF_ONE)
+    run.clock = ManualClock()
+    state = run.run(poll_interval=3600)
+    assert state.closed and state.baseline == "base.0" and run.clock.monotonic() == 0.0
+
+
+def test_37_the_engine_document_says_what_in_time_means():
+    text = (DOCS / "engine.md").read_text(encoding="utf-8")
+    rule = text.split("**In time.**", 1)[1].split("\n\n", 1)[0]
+    for phrase in (
+        "cut to the time that is left",
+        "the poll sent when the deadline is reached",
+        "whatever the poll interval",
+        "cannot see when a job ended",
+    ):
+        assert phrase in rule, phrase
+    clocks = text.split("### Two clocks", 1)[1].split("\n### ", 1)[0]
+    assert "**In time.**" in clocks
+
+
+# == R3-01 == a poll is sent only if the controller is awake for it ========================
+
+
+def waking_late(run, late, when=lambda asked: True):
+    """Make the controller of ``run`` wake ``late`` seconds after it asked to."""
+    sleep = run.clock.sleep
+    run.clock.sleep = lambda seconds: sleep(seconds + (late if when(seconds) else 0))
+
+
+@pytest.mark.parametrize("lose_first", [False, True])
+def test_r3_01_the_reproduction_of_the_finding(tmp_path, lose_first):
+    """A step of one second, a job of two, and a controller that sleeps two seconds too long."""
+    run, calls = timed(tmp_path, 2, deaf=lambda elapsed: lose_first and elapsed == 0)
+    waking_late(run, 2)
+    state = run.run(poll_interval=0.25)
+    assert timed_out(run), (of_the_baseline(calls), result_of(run, "base.0")["outcome"])
+    assert calls == [("poll", 0.0), ("cancel", 2.25)], "no poll was sent on waking"
+    assert run.of("cancellation")[0]["payload"]["reason"] == "deadline"
+    assert state.baseline is None and state.closed
+    check_invariants(run)
+
+
+@pytest.mark.parametrize("interval", [0.25, 30.0])
+def test_r3_01_a_late_wake_is_a_timeout_even_if_the_job_is_found_done(tmp_path, interval):
+    """The cancel call is what finds the finished job. It finishes a timeout."""
+    run, calls = timed(tmp_path, 0.5, obeys=False)
+    waking_late(run, 2)
+    state = run.run(poll_interval=interval)
+    assert [call for call, _at in calls] == ["poll", "cancel"]
+    assert job_of(run, "base.0")["state"] == "succeeded"
+    assert timed_out(run) and state.baseline is None
+    assert not [e for e in run.of("grade") if e.get("attempt") == "base.0"]
+    check_invariants(run)
+
+
+@pytest.mark.parametrize(
+    ("late", "sent"),
+    [(0.0, True), (0.001, True), (0.125, True), (0.25, True), (0.2500001, False), (0.5, False)],
+)
+def test_r3_01_the_allowance_for_waking_late_is_a_bound(tmp_path, late, sent):
+    """The poll due at the deadline is sent up to a quarter second late, and not later."""
+    run, calls = timed(tmp_path, 0.5)
+    waking_late(run, late)
+    run.run(poll_interval=30)
+    first = of_the_baseline(calls)
+    if sent:
+        assert first == [("poll", 0.0), ("poll", 1.0 + late)]
+        assert result_of(run, "base.0")["outcome"] == "baseline"
+    else:
+        assert first[:2] == [("poll", 0.0), ("cancel", 1.0 + late)] and timed_out(run)
+
+
+def test_r3_01_a_poll_sent_within_the_allowance_is_the_last(tmp_path):
+    """Still running when asked a little late: no second question, whatever the interval."""
+    run, calls = timed(tmp_path, 1.2)
+    waking_late(run, 0.125)
+    run.run(poll_interval=0.0625)
+    asked = [at for call, at in calls if call == "poll"]
+    assert max(asked) <= 1.25 and len([at for at in asked if at >= 1.0]) == 1
+    assert calls[-1][0] == "cancel" and timed_out(run)
+
+
+def test_r3_01_an_ordinary_wait_that_overruns_the_deadline_is_overdue_too(tmp_path):
+    """Not only the wait that was cut: any wake past the deadline sends no poll."""
+    run, calls = timed(tmp_path, 0.6)
+    waking_late(run, 0.75, when=lambda asked: run.clock.monotonic() == 0.5)
+    run.run(poll_interval=0.25)
+    assert calls == [("poll", 0.0), ("poll", 0.25), ("poll", 0.5), ("cancel", 1.5)]
+    assert timed_out(run)
+
+    # Late, and still before the deadline: nothing is lost.
+    run, calls = timed(tmp_path / "early", 0.6)
+    waking_late(run, 0.4, when=lambda asked: run.clock.monotonic() == 0.25)
+    run.run(poll_interval=0.25)
+    assert of_the_baseline(calls) == [("poll", 0.0), ("poll", 0.25), ("poll", 0.9)]
+    assert result_of(run, "base.0")["outcome"] == "baseline"
+
+
+def test_r3_01_a_failed_poll_is_not_repeated_on_waking_late(tmp_path):
+    """The wait before a repeat is a wait like any other."""
+    run, calls = timed(tmp_path, 0.6, deaf=lambda elapsed: elapsed == 0.75)
+    waking_late(run, 2, when=lambda asked: run.clock.monotonic() == 0.75)
+    run.run(poll_interval=0.75)
+    assert calls == [("poll", 0.0), ("poll", 0.75), ("cancel", 3.0)]
+    assert timed_out(run)
+
+
+@pytest.mark.parametrize("interval", [0.25, 30.0])
+def test_r3_01_a_restart_after_a_late_wake_keeps_the_timeout(tmp_path, interval):
+    """The cancellation the late wake recorded decides, whoever finishes it."""
+    probe, _calls = timed(tmp_path / "probe", 2)
+    waking_late(probe, 2)
+    probe.run(poll_interval=interval)
+    at = probe.kinds().index("cancellation")
+    run, calls = timed(tmp_path / "run", 2)
+    waking_late(run, 2)
+    store = run.store(CrashingStore.open)
+    store.crash_at, store.mode = at, "after"
+    try:
+        with pytest.raises(Crash, match="cancellation"):
+            run.engine(store, poll_interval=interval).run()
+    finally:
+        store.close()
+    assert calls == [("poll", 0.0)]
+    run.worker = run.new_worker()
+    state = run.run(poll_interval=interval)
+    assert job_of(run, "base.0")["state"] == "succeeded"
+    assert timed_out(run) and state.baseline is None and state.closed
+    check_invariants(run)
+
+
+REAL_STEP = {"measurement/timeouts": {"step_seconds": 0.5, "episode_seconds": 100}}
+
+
+@pytest.mark.parametrize(("seconds", "outcome"), [(0.2, "baseline"), (30.0, "timed_out")])
+def test_r3_01_on_a_real_clock_the_poll_due_at_the_deadline_is_sent(tmp_path, seconds, outcome):
+    """A real sleep ends after the deadline, never on it. The allowance is what sends the poll."""
+    run = campaign(tmp_path, [STOP], **REAL_STEP)
+    calls = on_a_clock(run, seconds, clock=SystemClock())
+    began = time.monotonic()
+    run.run(poll_interval=30)
+    assert time.monotonic() - began < 10, "the interval of thirty seconds was never slept"
+    assert result_of(run, "base.0")["outcome"] == outcome
+    polls = [at for call, at in calls if call == "poll"]
+    assert len(polls) == 2 and polls[0] < 0.1
+    assert 0.5 <= polls[1] <= 0.5 + 0.25 + 0.1, "sent on waking, just past the deadline"
+    assert [call for call, _at in calls].count("cancel") == (outcome == "timed_out")
+
+
+def test_r3_01_the_engine_document_states_the_allowance():
+    from pilot.controller.engine import WAKE_GRACE
+
+    assert WAKE_GRACE == 0.25
+    text = (DOCS / "engine.md").read_text(encoding="utf-8")
+    rule = text.split("**In time.**", 1)[1].split("\n\n", 1)[0]
+    for phrase in (
+        "reads the clock before every poll",
+        "a quarter of a second",
+        "wakes later than that",
+        "never returns from a wait at the instant",
+    ):
+        assert phrase in rule, phrase
+
+
+# == R3-02, 38 == the smallest gain is decided on the costs too ============================
+
+OUT_OF_RANGE = {("semantic.score_out_of_range", "/score/gain")}
+
+
+def mixed(pairs, stated: int) -> dict:
+    """A verdict whose terms are ``(baseline steps, candidate)`` pairs, stated in steps."""
+    verdict = load("verdict-ranked-l1")
+    total = 0.0
+    for term, (count, candidate) in zip(("energy", "performance", "area"), pairs, strict=True):
+        ratio = math.log(count * STEP) - math.log(candidate)
+        total += ratio
+        verdict["score"][term].update(baseline=count * STEP, candidate=candidate, log_ratio=ratio)
+    verdict["score"].update(log_gain=total / 3, gain=stated * STEP)
+    return verdict
+
+
+def out_of_range_both_ways(verdict: dict) -> bool:
+    qualified = [issue.code for issue in qualify_verdict(verdict, load("campaign"))]
+    return found(verdict) == OUT_OF_RANGE and qualified == ["semantic.score_out_of_range"]
+
+
+def test_r3_02_the_reproduction_of_the_finding():
+    d = math.nextafter(4.0, 0.0)
+    assert (2 * STEP) / d == STEP
+    assert accepted_both_ways(steps_of(2, d, 1))
+    assert accepted_both_ways(steps_of(1, 2, 1))
+    assert accepted_both_ways(steps_of(2, 4, 1))
+    assert check_record(steps_of(1, 3, 1))
+
+
+def test_38_the_reproduction_of_the_issue():
+    """Its four rows: two spellings of half a step, a gain just above it and one below."""
+    above = math.nextafter(4.0, 0.0)
+    for count, candidate in [(1, 2), (2, 4), (2, above)]:
+        assert accepted_both_ways(steps_of(count, candidate, 1)), (count, candidate)
+    assert out_of_range_both_ways(steps_of(1, 3, 1))
+
+
+@pytest.mark.parametrize(
+    ("count", "candidate"),
+    [(1, 2), (2, 4), (3, 6), (5, 10), (1024, 2048), (2**51, 2.0**52), (1, 2.0), (7, 14.0)],
+)
+def test_38_every_spelling_of_half_a_step_is_the_same_tie(count, candidate):
+    """Half a step lies between zero and one step. Zero is no gain, so one step it is."""
+    assert accepted_both_ways(steps_of(count, candidate, 1))
+    assert refused_both_ways(steps_of(count, candidate, 2))
+    assert check_record(steps_of(count, candidate, 0)), "a gain of zero is never stated"
+
+
+@pytest.mark.parametrize(
+    ("count", "candidate", "stated"),
+    [
+        (2, math.nextafter(4.0, 0.0), 1),
+        (1, math.nextafter(2.0, 0.0), 1),
+        (3, 4, 1),
+        (1, 1, 1),
+        (5, 4, 1),
+        (7, 4, 2),
+        (1, 1.5, 1),
+    ],
+)
+def test_38_a_gain_above_half_a_step_has_its_nearest_double(count, candidate, stated):
+    assert accepted_both_ways(steps_of(count, candidate, stated))
+    assert refused_both_ways(steps_of(count, candidate, stated + 1))
+
+
+@pytest.mark.parametrize(
+    ("count", "candidate"),
+    [(1, 3), (1, 2.5), (1, 2.0 + 2.0**-30), (2, 4.0 + 2.0**-28), (1, 1e10), (1, 9e15), (3, 7)],
+)
+def test_38_a_gain_below_half_a_step_still_underflows(count, candidate):
+    """True underflow: zero is the nearest double, and zero is no gain."""
+    for stated in (1, 2):
+        assert out_of_range_both_ways(steps_of(count, candidate, stated)), stated
+
+
+def test_38_the_allowance_at_the_first_midpoint_is_the_one_of_every_midpoint():
+    """A writer's doubles can miss by 2**-38 of the gain, at the bottom as anywhere below."""
+    assert accepted_both_ways(steps_of(1, 2.0 + 2.0**-40, 1)), "inside the allowance"
+    assert out_of_range_both_ways(steps_of(1, 2.0 + 2.0**-34, 1)), "outside it"
+    assert accepted_both_ways(steps_of(1, math.nextafter(2.0, 3.0), 1))
+
+
+@pytest.mark.parametrize(
+    ("pairs", "verdict"),
+    [
+        # Three different ratios whose geometric mean is exactly half a step.
+        ([(1, 1), (1, 2), (1, 4)], "accepted"),
+        ([(2, 1), (1, 4), (1, 4)], "accepted"),
+        ([(4, 1), (1, 8), (1, 4)], "accepted"),
+        # The same, with ratios whose logarithms do not add up to the tie in doubles:
+        # in some order of the terms the exponential of their mean is zero.
+        ([(2, 4), (1, 3), (3, 4)], "accepted"),
+        ([(3, 6), (1, 3), (3, 4)], "accepted"),
+        ([(1, 3), (3, 4), (3, math.nextafter(6.0, 0.0))], "accepted"),
+        # Just above half a step, and well above it.
+        ([(1, 1), (1, 2), (1, math.nextafter(4.0, 0.0))], "accepted"),
+        ([(1, 1), (1, 2), (1, 3)], "accepted"),
+        ([(8, 1), (1, 2), (1, 16)], "accepted"),
+        # Below it: a quarter of a step, and a hair under the half.
+        ([(1, 1), (1, 2), (1, 32)], "out of range"),
+        ([(1, 1), (1, 2), (1, 4.0 + 2.0**-26)], "out of range"),
+        ([(1, 2), (1, 3), (1, 5)], "out of range"),
+    ],
+)
+def test_38_three_different_ratios_are_decided_on_their_product(pairs, verdict):
+    for order in itertools.permutations(pairs):
+        record = mixed(order, 1)
+        if verdict == "accepted":
+            assert accepted_both_ways(record), order
+            assert refused_both_ways(mixed(order, 2)), order
+        else:
+            assert out_of_range_both_ways(record), order
+
+
+def test_38_the_rest_of_the_range_is_as_it_was():
+    """Ordinary gains, the normal range and the upper limit do not go through the new test."""
+    assert accepted_both_ways(scored(2.0, 1.0, 2.0))
+    assert accepted_both_ways(scored(1e-290, 1e10, 1e-300))
+    assert refused_both_ways(scored(1e-290, 1e10, 1.001e-300))
+    assert out_of_range_both_ways(scored(1e15, 1e-15, 1.0)), "above the largest number"
+    assert accepted_both_ways(scored(1e-300, 1e15, 1e-315)), "small, and far above half a step"
+    text = (DOCS / "contracts.md").read_text(encoding="utf-8")
+    assert "below half a step" in text and "is decided on the cost ratios" in text
+
+
+# == R3-03 == resume runs with the binding it checked ======================================
+
+
+def watched(monkeypatch) -> tuple[list, list]:
+    """Every ledger the command opened or created, and every one it closed."""
+    made, closed = [], []
+    init, close = CampaignStore.__init__, CampaignStore.close
+
+    def remember(self, *args, **kwargs):
+        init(self, *args, **kwargs)
+        made.append(self)
+
+    def forget(self):
+        closed.append(self)
+        close(self)
+
+    monkeypatch.setattr(CampaignStore, "__init__", remember)
+    monkeypatch.setattr(CampaignStore, "close", forget)
+    return made, closed
+
+
+def all_closed(stores) -> bool:
+    made, closed = stores
+    return bool(made) and all(any(store is one for one in closed) for store in made)
+
+
+def edited_while_opening(monkeypatch, root, text):
+    """Rewrite the saved interval at the moment the ledger is opened."""
+    original = CampaignStore.open
+
+    def open_after_edit(path):
+        save_interval(root, text)
+        return original(path)
+
+    monkeypatch.setattr(CampaignStore, "open", staticmethod(open_after_edit))
+
+
+def test_r3_03_the_reproduction_of_the_finding(tmp_path, monkeypatch):
+    root = in_flight_on_disk(tmp_path)
+    edited_while_opening(monkeypatch, root, "1e40")
+    assert main(["resume", str(root)]) in (0, 2)
+
+
+@pytest.mark.parametrize("text", ["1e40", "NaN", "-1", "null", '"soon"', "3600.5"])
+def test_r3_03_resume_runs_with_the_binding_it_checked(tmp_path, capsys, monkeypatch, text):
+    """The file changes while the ledger opens. The run uses what it read and checked."""
+    root = in_flight_on_disk(tmp_path)
+    before = on_disk(root)
+    with monkeypatch.context() as patched:
+        edited_while_opening(patched, root, text)
+        stores = watched(patched)
+        assert main(["resume", str(root)]) == 0
+        assert all_closed(stores)
+    output = capsys.readouterr()
+    assert "nominated" in output.out and "Traceback" not in output.err
+    after = on_disk(root)
+    assert [event["kind"] for event in after["events"]].count("dispatch") == 3
+    assert after["events"][: len(before["events"])] == before["events"]
+    # The edit is still in the file, and the next command refuses it on entry.
+    assert main(["resume", str(root)]) == 2
+    assert '"poll_interval" in run.json' in capsys.readouterr().err
+
+
+def test_r3_03_a_binding_that_turns_valid_while_opening_is_still_the_one_refused(
+    tmp_path, capsys, monkeypatch
+):
+    """The other direction: what was read is what is judged."""
+    root = in_flight_on_disk(tmp_path)
+    save_interval(root, "1e40")
+    before = on_disk(root)
+    with monkeypatch.context() as patched:
+        edited_while_opening(patched, root, "0.01")
+        assert main(["resume", str(root)]) == 2
+    assert "must be at most 3600 seconds" in capsys.readouterr().err
+    assert on_disk(root) == before
+
+
+def frozen_on_disk(tmp_path) -> Path:
+    """A campaign directory that was frozen and never run: no worker directory yet."""
+    root = tmp_path / "campaign"
+    store = CampaignStore.create(root, manifest())
+    freeze(store, 1)
+    store.close()
+    return root
+
+
+@pytest.mark.parametrize("interval", [math.inf, 1e40, math.nan, 0, -1, "1", None])
+def test_r3_03_execute_refuses_an_unusable_binding_before_the_worker_is_made(
+    tmp_path, capsys, monkeypatch, interval
+):
+    """Whoever hands it over: a controlled status, a closed ledger and no worker."""
+    root = frozen_on_disk(tmp_path)
+    binding = {
+        "policy": POLICY,
+        "worker": {"kind": "sim", "config": {}},
+        "poll_interval": interval,
+    }
+    stores = watched(monkeypatch)
+    no_worker(monkeypatch)
+    assert cli._execute(root, CampaignStore.open(root), binding) == 2
+    assert all_closed(stores)
+    error = capsys.readouterr().err
+    assert '"poll_interval" must be' in error and "Traceback" not in error
+    assert not (root / "worker").exists() and not (root / "policy").exists()
+
+
+def test_r3_03_a_refusal_of_the_engine_is_a_status_and_not_a_traceback(
+    tmp_path, capsys, monkeypatch
+):
+    """The engine refuses in its constructor. The command reports it and closes the ledger."""
+    root = in_flight_on_disk(tmp_path)
+    before = on_disk(root)
+
+    def refuse(*_args, **_kwargs):
+        raise EngineError("the poll interval must be at most 3600 seconds")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(cli, "Engine", refuse)
+        stores = watched(patched)
+        assert main(["resume", str(root)]) == 2
+        assert all_closed(stores)
+    error = capsys.readouterr().err
+    assert "cannot be run as it was started" in error and "at most 3600" in error
+    assert on_disk(root) == before
+
+
+@pytest.mark.parametrize("worker", [None, "sim", {}, {"kind": "sim"}, []])
+def test_r3_03_a_worker_that_cannot_be_made_is_a_status_and_the_ledger_is_closed(
+    tmp_path, capsys, monkeypatch, worker
+):
+    """A binding without its worker, or with one that is no settings at all."""
+    root = in_flight_on_disk(tmp_path)
+    binding = json.loads((root / "run.json").read_text(encoding="utf-8"))
+    del binding["worker"]
+    if worker is not None:
+        binding["worker"] = worker
+    (root / "run.json").write_text(json.dumps(binding), encoding="utf-8")
+    before = on_disk(root)
+    stores = watched(monkeypatch)
+    assert main(["resume", str(root)]) == 2
+    assert all_closed(stores)
+    error = capsys.readouterr().err
+    assert "the worker's settings cannot be used" in error and "Traceback" not in error
+    assert on_disk(root) == before
+
+
+def test_r3_03_run_closes_the_ledger_it_could_not_freeze(tmp_path, capsys, monkeypatch):
+    command, root = run_command(tmp_path, "0.01")
+    assert not root.exists()
+
+    def refuse(*_args, **_kwargs):
+        raise EngineError("the seed is not one of the manifest's")
+
+    monkeypatch.setattr(cli, "freeze", refuse)
+    stores = watched(monkeypatch)
+    assert main(command) == 2
+    assert all_closed(stores)
+    assert "cannot start the campaign" in capsys.readouterr().err

@@ -52,7 +52,7 @@ def failed_checks(task: Mapping[str, Any], report: Mapping[str, Any]) -> tuple[s
     statuses: dict[str, list[str]] = {}
     for check in report["checks"]:
         statuses.setdefault(check["name"], []).append(check["status"])
-    return tuple(
+    failed = (
         check["name"]
         for check in task["checks"]
         if check["required"]
@@ -61,6 +61,7 @@ def failed_checks(task: Mapping[str, Any], report: Mapping[str, Any]) -> tuple[s
             and all(status == "pass" for status in statuses[check["name"]])
         )
     )
+    return tuple(dict.fromkeys(failed))
 
 
 def cost(report: Mapping[str, Any], wanted: Mapping[str, Any]) -> float | None:
@@ -84,16 +85,29 @@ def cost(report: Mapping[str, Any], wanted: Mapping[str, Any]) -> float | None:
 
 
 def unmeasured(objective: Mapping[str, Any], report: Mapping[str, Any]) -> tuple[str, ...]:
-    return tuple(wanted["metric"] for wanted in objective["costs"] if cost(report, wanted) is None)
+    """The metrics of the objective that the report does not measure as declared.
+
+    A metric is named once, however many of its declared conditions are
+    missing: an objective may ask for one metric in two modes, and a report
+    that has neither is short of one metric, not two.
+    """
+    missing = (wanted["metric"] for wanted in objective["costs"] if cost(report, wanted) is None)
+    return tuple(dict.fromkeys(missing))
 
 
 def qualifies(
     task: Mapping[str, Any], objective: Mapping[str, Any], report: Mapping[str, Any]
 ) -> tuple[str, ...]:
-    """Everything that keeps a report from serving as a reference: empty if nothing does."""
-    return failed_checks(task, report) + tuple(
+    """Everything that keeps a report from serving as a reference: empty if nothing does.
+
+    Each blocker is named once. A task may name a required check
+    ``objective.<metric>``; if that check fails and the metric is missing as
+    well, both say the same thing under the same name.
+    """
+    blockers = failed_checks(task, report) + tuple(
         f"objective.{name}" for name in unmeasured(objective, report)
     )
+    return tuple(dict.fromkeys(blockers))
 
 
 def log_gain(

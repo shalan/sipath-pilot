@@ -100,7 +100,7 @@ This runs the example manifest against the simulated worker with the grid policy
 .venv/bin/pilot run schemas/examples/valid/campaign.json --dir /tmp/pilot-demo -- .venv/bin/python policies/grid/policy.py --name grid-density --build 0.1.0a1
 ```
 
-The example allows two promotions, so the episode ends with reason `budget` after two trials. Inspect the ledger it wrote; this also verifies the hash chain.
+The example allows two promotions, so the episode ends with reason `budget` after three trials: the baseline and two promoted variants. It records 19 events and nominates `var.2`. Inspect the ledger it wrote; this also verifies the hash chain.
 
 ```bash
 .venv/bin/pilot inspect /tmp/pilot-demo --events

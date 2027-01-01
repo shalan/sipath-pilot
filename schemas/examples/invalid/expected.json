@@ -53,6 +53,12 @@
     "code": "semantic.unknown_condition",
     "pointer": "/measurement/objective/costs/0/corner"
   },
+  "campaign-cost-name-too-long.json": {
+    "base": "campaign",
+    "stage": "semantic",
+    "code": "semantic.cost_name_too_long",
+    "pointer": "/measurement/objective/costs/1/metric"
+  },
   "campaign-cost-named-twice.json": {
     "base": "campaign",
     "stage": "semantic",
@@ -395,6 +401,24 @@
     "code": "required",
     "pointer": ""
   },
+  "result-model-without-sampling.json": {
+    "base": "result-model-backed",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
+  },
+  "result-model-without-tokens.json": {
+    "base": "result-model-backed",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/costs"
+  },
+  "result-policy-lost-with-job.json": {
+    "base": "result-policy-lost",
+    "stage": "semantic",
+    "code": "semantic.no_proposal_with_job",
+    "pointer": "/execution/status"
+  },
   "result-policy-timeout-with-job.json": {
     "base": "result-policy-timeout",
     "stage": "semantic",
@@ -431,6 +455,12 @@
     "code": "semantic.self_retry",
     "pointer": "/retry_of"
   },
+  "result-step-timeout-without-key.json": {
+    "base": "result-step-timeout",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
+  },
   "result-success-with-failed-exit.json": {
     "base": "result-improved",
     "stage": "schema",
@@ -445,6 +475,72 @@
   },
   "result-success-without-key.json": {
     "base": "result-improved",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
+  },
+  "result-unanswered-as-a-retry.json": {
+    "base": "result-policy-timeout",
+    "stage": "semantic",
+    "code": "semantic.no_proposal_retry",
+    "pointer": "/retry_of"
+  },
+  "result-unanswered-charged-promotions.json": {
+    "base": "result-policy-timeout",
+    "stage": "semantic",
+    "code": "semantic.no_proposal_charged",
+    "pointer": "/costs/promotions"
+  },
+  "result-unanswered-charged-proposals.json": {
+    "base": "result-policy-timeout",
+    "stage": "semantic",
+    "code": "semantic.no_proposal_charged",
+    "pointer": "/costs/proposals"
+  },
+  "result-unanswered-charged-trials.json": {
+    "base": "result-policy-timeout",
+    "stage": "semantic",
+    "code": "semantic.no_proposal_charged",
+    "pointer": "/costs/trials"
+  },
+  "result-unanswered-without-code.json": {
+    "base": "result-policy-timeout",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
+  },
+  "result-undelivered-read-without-key.json": {
+    "base": "result-read-undelivered",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
+  },
+  "result-unparsed-as-a-retry.json": {
+    "base": "result-rejected-format",
+    "stage": "semantic",
+    "code": "semantic.no_proposal_retry",
+    "pointer": "/retry_of"
+  },
+  "result-unparsed-charged-promotions.json": {
+    "base": "result-rejected-format",
+    "stage": "semantic",
+    "code": "semantic.no_proposal_charged",
+    "pointer": "/costs/promotions"
+  },
+  "result-unparsed-charged-proposals.json": {
+    "base": "result-rejected-format",
+    "stage": "semantic",
+    "code": "semantic.no_proposal_charged",
+    "pointer": "/costs/proposals"
+  },
+  "result-unparsed-charged-trials.json": {
+    "base": "result-rejected-format",
+    "stage": "semantic",
+    "code": "semantic.no_proposal_charged",
+    "pointer": "/costs/trials"
+  },
+  "result-withdrawn-without-key.json": {
+    "base": "result-withdrawn",
     "stage": "schema",
     "code": "required",
     "pointer": ""

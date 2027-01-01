@@ -63,6 +63,7 @@ class Attempt:
     exit_code: int | None = None
     no_retry: str | None = None
     cancelling: str | None = None
+    quarantined: str | None = None
     graded: bool = False
     outcome: str | None = None
     log_gain: float | None = None
@@ -99,6 +100,7 @@ class Request:
     corrections: int = 0
     # Set by an accepted proposal until the event that settles it arrives.
     pending: dict[str, Any] | None = None
+    read: dict[str, Any] | None = None
 
 
 @dataclass
@@ -127,6 +129,7 @@ class State:
     # A delivered read the next observation carries: target, content digest, truncated.
     pending_read: dict[str, Any] | None = None
     stop_requested: bool = False
+    operator_stop: bool = False
     # The policy timed out or was lost mid-episode. The episode ends; nothing more is asked.
     protocol_lost: bool = False
     # A request whose reply an earlier controller process lost, to be asked again.
@@ -232,6 +235,8 @@ def _reservation(state: State, event: Mapping[str, Any], refuse: Any) -> None:
         raise refuse("reserves an attempt twice")
     if state.in_flight() is not None:
         raise refuse("reserves while another attempt is in flight")
+    if state.operator_stop:
+        raise refuse("reserves work after the operator stopped the episode")
     key = event.get("idempotency_key")
     request = None
     origin = purpose
@@ -287,6 +292,10 @@ def _dispatch(state: State, event: Mapping[str, Any], refuse: Any) -> None:
     attempt = _attempt(state, event, refuse)
     if attempt.status != "reserved":
         raise refuse("dispatches an attempt that is not merely reserved")
+    if attempt.quarantined is not None:
+        raise refuse("dispatches an attempt that was quarantined")
+    if state.operator_stop:
+        raise refuse("dispatches a job after the operator stopped the episode")
     if event["payload"]["lease"] != attempt.lease:
         raise refuse("dispatches under a lease other than the reserved one")
     attempt.status = "dispatched"
@@ -300,6 +309,17 @@ def _reconciliation(state: State, event: Mapping[str, Any], refuse: Any) -> None
     payload = event["payload"]
     if payload["lease"] != attempt.lease:
         raise refuse("reconciles under a lease other than the reserved one")
+    if attempt.quarantined is not None:
+        # The decision to set the work aside stands. Nothing found later undoes it.
+        raise refuse("reconciles an attempt that was already quarantined")
+    if payload["finding"] == "quarantined":
+        if payload["reason"] == "lease_refused" and (
+            attempt.status != "reserved" or "job" in payload
+        ):
+            # The one quarantine that charges no trial says the worker took
+            # nothing under the lease. It cannot follow a job under that lease.
+            raise refuse("a lease is refused only before any job was dispatched under it")
+        attempt.quarantined = payload["reason"]
     if payload["finding"] in ("reattached", "collected"):
         if "job" not in payload:
             raise refuse("reattaches without naming the job")
@@ -312,6 +332,10 @@ def _cancellation(state: State, event: Mapping[str, Any], refuse: Any) -> None:
     if not attempt.in_flight:
         raise refuse("cancels an attempt that is not in flight")
     attempt.cancelling = event["payload"]["reason"]
+    if attempt.cancelling == "operator":
+        # The operator stopped the episode, not one job. It stays stopped for
+        # every later process, whether or not the signal is still there.
+        state.operator_stop = True
 
 
 def _completion(state: State, event: Mapping[str, Any], refuse: Any) -> None:
@@ -324,6 +348,10 @@ def _completion(state: State, event: Mapping[str, Any], refuse: Any) -> None:
     if not attempt.in_flight:
         raise refuse("completes an attempt that is not in flight")
     status = payload["status"]
+    if (status == "quarantined") != (attempt.quarantined is not None):
+        # Work that was set aside ends as quarantined and as nothing else, and
+        # nothing ends as quarantined without the finding that set it aside.
+        raise refuse("a quarantine is completed exactly when it was decided")
     if status == "succeeded":
         if attempt.status != "dispatched" or "report" not in payload or "job" not in payload:
             raise refuse("succeeds without a dispatch and a report")
@@ -337,6 +365,8 @@ def _completion(state: State, event: Mapping[str, Any], refuse: Any) -> None:
         status == "failed" and payload.get("transient") and attempt.retry_of is None
     ):
         raise refuse("forgoes a retry that was never due")
+    if status == "quarantined":
+        _quarantine_charge(attempt, event["charge"], refuse)
     attempt.status = status
     attempt.no_retry = payload.get("no_retry")
     attempt.report = payload.get("report")
@@ -353,6 +383,27 @@ def _completion(state: State, event: Mapping[str, Any], refuse: Any) -> None:
             "attempt": name,
             "result": attempt.result,
         }
+
+
+def _quarantine_charge(attempt: Attempt, charge: Mapping[str, Any], refuse: Any) -> None:
+    """Hold the charge of a quarantine to the reason that was recorded for it.
+
+    A quarantine uses nothing the worker said, so it charges no time and no
+    promotion. It charges the trial, because a job may have run, in every
+    case but one: a lease the worker refused started nothing. Beside the
+    trial it charges the proposal, if the attempt carried one out. A ledger
+    that charged otherwise would make a trial appear or disappear on replay.
+    """
+    trials = 0 if attempt.quarantined == "lease_refused" else 1
+    if charge.get("trials") != trials:
+        raise refuse(
+            f"a quarantine for '{attempt.quarantined}' charges {trials} trial"
+            + ("" if trials == 1 else "s")
+        )
+    if charge.get("proposals", 0) != (1 if attempt.purpose == "variant" else 0):
+        raise refuse("a quarantine charges the proposal of a variant and of nothing else")
+    if set(charge) - {"trials", "proposals"}:
+        raise refuse("a quarantine charges nothing the worker reported")
 
 
 def _reply_completion(state: State, event: Mapping[str, Any], refuse: Any) -> None:
@@ -416,6 +467,8 @@ def _observation(state: State, event: Mapping[str, Any], refuse: Any) -> None:
         raise refuse("observes while an attempt is unsettled")
     if state.protocol_lost:
         raise refuse("asks a policy that was lost for the rest of the episode")
+    if state.operator_stop:
+        raise refuse("asks the policy after the operator stopped the episode")
     if event["payload"].get("reissue_of") != state.reissue:
         raise refuse("misstates the request it asks again")
     state.reissue = None
@@ -426,6 +479,9 @@ def _observation(state: State, event: Mapping[str, Any], refuse: Any) -> None:
         role=event["payload"]["role"],
         observation=event["payload"]["observation"],
         sent_at=event["at"],
+        # What this request delivers. If it is never answered, the request
+        # that replaces it delivers the same.
+        read=state.pending_read,
     )
     state.pending_read = None
 
@@ -469,6 +525,9 @@ def _rejection(state: State, event: Mapping[str, Any], refuse: Any) -> None:
             state.protocol_lost = True
         else:
             state.reissue = opened.request
+            # The request that replaces this one goes to a process that never
+            # saw it. It delivers what this one delivered.
+            state.pending_read = opened.read
     _settle(state, {"request": opened.request, "result": payload["result"]})
 
 
@@ -502,6 +561,11 @@ def _nomination(state: State, event: Mapping[str, Any], refuse: Any) -> None:
         raise refuse("nominates an attempt other than the incumbent")
     if event["payload"]["improved"] != (nominated is not None and nominated != state.baseline):
         raise refuse("misstates whether the nomination improves on the baseline")
+    if state.operator_stop and event["payload"]["reason"] != "cancelled":
+        # Nothing follows a recorded operator stop but the nomination it leads
+        # to. A stop that never reached the ledger, and a job that was stopped
+        # on its deadline, are not operator stops and bind nothing here.
+        raise refuse("an episode the operator stopped is nominated as cancelled")
     state.request = None
     state.nomination = {"attempt": nominated, **event["payload"]}
 

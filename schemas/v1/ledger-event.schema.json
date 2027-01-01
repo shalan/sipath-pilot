@@ -976,7 +976,8 @@
             "lease_mismatch",
             "spec_mismatch",
             "job_mismatch",
-            "unknown_job"
+            "unknown_job",
+            "lease_refused"
           ]
         }
       }

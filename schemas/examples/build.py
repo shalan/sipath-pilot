@@ -387,6 +387,54 @@ RESULT_STEP_TIMEOUT: Record = {
     "finished": "2027-01-04T09:47:00Z",
 }
 
+# The proposal was accepted and its resources reserved, and the campaign was
+# cancelled before the job started. Nothing ran, and the result still names
+# the proposal it answers.
+RESULT_WITHDRAWN: Record = {
+    **RESULT_STEP_TIMEOUT,
+    "request": "req-12",
+    "idempotency_key": "req-12-a",
+    "attempt": "place.4",
+    "outcome": "cancelled",
+    "execution": NOT_DISPATCHED,
+    "costs": {
+        "turns": 1,
+        "proposals": 1,
+        "promotions": 0,
+        "trials": 0,
+        "cpu_seconds": 0,
+        "wall_seconds": 0,
+    },
+    "started": "2027-01-04T09:48:00Z",
+    "finished": "2027-01-04T09:48:01Z",
+}
+del RESULT_WITHDRAWN["rejection_class"], RESULT_WITHDRAWN["rejection_code"]
+
+# A read was accepted and the worker could not deliver the file. No job is
+# involved; the proposal was read, so its key is recorded.
+RESULT_READ_UNDELIVERED: Record = {
+    **RESULT_POLICY_TIMEOUT,
+    "request": "req-13",
+    "idempotency_key": "req-13-a",
+    "attempt": "req-13.reply.0",
+    "outcome": "infrastructure_error",
+    "rejection_code": "infrastructure.tool_error",
+    "started": "2027-01-04T09:49:00Z",
+    "finished": "2027-01-04T09:49:02Z",
+}
+
+# The policy went away before it answered. Like a reply that timed out, there
+# is no proposal and no key, and the code is what says so.
+RESULT_POLICY_LOST: Record = {
+    **RESULT_POLICY_TIMEOUT,
+    "request": "req-14",
+    "attempt": "req-14.reply.0",
+    "outcome": "infrastructure_error",
+    "rejection_code": "infrastructure.policy_lost",
+    "started": "2027-01-04T09:50:00Z",
+    "finished": "2027-01-04T09:50:05Z",
+}
+
 
 def _check(name: str, required: bool, level: str | None, status: str, requested: str) -> Record:
     return {
@@ -667,6 +715,13 @@ REVIEW_RECORD_RESTRICTED = _review(
     BUNDLE_RESTRICTED, "2027-01-05T10:05:00Z", redaction=digest(REDACTION)
 )
 
+# A reply produced by a model states its tokens and whether constrained sampling was in
+# effect. Here that could not be confirmed, which is said, not left out.
+RESULT_MODEL_BACKED = copy.deepcopy(RESULT_IMPROVED)
+RESULT_MODEL_BACKED["revisions"]["model"] = "example-model-2027-01"
+RESULT_MODEL_BACKED["costs"].update(tokens_in=1840, tokens_out=212)
+RESULT_MODEL_BACKED["sampling"] = {"constrained": None, "settings": {"temperature": 0}}
+
 VALID: dict[str, Record] = {
     "observation-after-read": OBSERVATION_AFTER_READ,
     "result-baseline": RESULT_BASELINE,
@@ -686,10 +741,14 @@ VALID: dict[str, Record] = {
     "correction": CORRECTION,
     "close": CLOSE,
     "result-improved": RESULT_IMPROVED,
+    "result-model-backed": RESULT_MODEL_BACKED,
     "result-regressed": RESULT_REGRESSED,
     "result-rejected-format": RESULT_REJECTED_FORMAT,
     "result-policy-timeout": RESULT_POLICY_TIMEOUT,
     "result-step-timeout": RESULT_STEP_TIMEOUT,
+    "result-withdrawn": RESULT_WITHDRAWN,
+    "result-read-undelivered": RESULT_READ_UNDELIVERED,
+    "result-policy-lost": RESULT_POLICY_LOST,
     "verdict-ranked-l1": VERDICT_RANKED,
     "verdict-screening-l0": VERDICT_SCREENING,
     "verdict-failed-check": VERDICT_FAILED,
@@ -858,6 +917,48 @@ INVALID: dict[str, Case] = {
         "schema",
         "required",
         "",
+    ),
+    "result-step-timeout-without-key": (
+        "result-step-timeout",
+        drop("idempotency_key"),
+        "schema",
+        "required",
+        "",
+    ),
+    "result-withdrawn-without-key": (
+        "result-withdrawn",
+        drop("idempotency_key"),
+        "schema",
+        "required",
+        "",
+    ),
+    "result-undelivered-read-without-key": (
+        "result-read-undelivered",
+        drop("idempotency_key"),
+        "schema",
+        "required",
+        "",
+    ),
+    "result-unanswered-without-code": (
+        "result-policy-timeout",
+        drop("rejection_code"),
+        "schema",
+        "required",
+        "",
+    ),
+    "result-model-without-sampling": (
+        "result-model-backed",
+        drop("sampling"),
+        "schema",
+        "required",
+        "",
+    ),
+    "result-model-without-tokens": (
+        "result-model-backed",
+        drop("costs/tokens_out"),
+        "schema",
+        "required",
+        "/costs",
     ),
     "result-empty-costs": (
         "result-rejected-format",
@@ -1086,10 +1187,51 @@ INVALID: dict[str, Case] = {
     ),
     "result-policy-timeout-with-job": (
         "result-policy-timeout",
-        put("execution", {"status": "timed_out", "exit_code": None}),
+        # With a key, as a dispatched job must have: what is wrong is the job itself.
+        both(
+            put("execution", {"status": "timed_out", "exit_code": None}),
+            put("idempotency_key", "req-10-a"),
+        ),
         "semantic",
         "semantic.timeout_with_job",
         "/rejection_code",
+    ),
+    # A reply that gave no proposal caused no accepted work, whatever else it states.
+    **{
+        f"result-{kind}-charged-{name}": (
+            f"result-{base}",
+            put(f"costs/{name}", 1),
+            "semantic",
+            "semantic.no_proposal_charged",
+            f"/costs/{name}",
+        )
+        for kind, base in (("unanswered", "policy-timeout"), ("unparsed", "rejected-format"))
+        for name in ("proposals", "trials", "promotions")
+    },
+    "result-unanswered-as-a-retry": (
+        "result-policy-timeout",
+        put("retry_of", "place.1"),
+        "semantic",
+        "semantic.no_proposal_retry",
+        "/retry_of",
+    ),
+    "result-unparsed-as-a-retry": (
+        "result-rejected-format",
+        put("retry_of", "place.1"),
+        "semantic",
+        "semantic.no_proposal_retry",
+        "/retry_of",
+    ),
+    "result-policy-lost-with-job": (
+        "result-policy-lost",
+        # With a key, as a dispatched job must have: what is wrong is the job itself.
+        both(
+            put("execution", {"status": "failed", "exit_code": None}),
+            put("idempotency_key", "req-14-a"),
+        ),
+        "semantic",
+        "semantic.no_proposal_with_job",
+        "/execution/status",
     ),
     "campaign-endpoint-not-approved": (
         "campaign-model-backed",
@@ -1250,6 +1392,17 @@ INVALID: dict[str, Case] = {
         "semantic",
         "semantic.unknown_condition",
         "/measurement/objective/costs/0/corner",
+    ),
+    "campaign-cost-name-too-long": (
+        "campaign",
+        # 119 characters: an identifier, but 'objective.' before it is not one any more.
+        both(
+            put("measurement/objective/costs/1/metric", "m" * 119),
+            put("measurement/resolution/" + "m" * 119, 0.01),
+        ),
+        "semantic",
+        "semantic.cost_name_too_long",
+        "/measurement/objective/costs/1/metric",
     ),
     "campaign-cost-named-twice": (
         "campaign",
