@@ -17,7 +17,14 @@
     "policy": "0.1.0a1",
     "harness": "0.1.0a1"
   },
+  "execution": {
+    "status": "succeeded",
+    "exit_code": 0
+  },
   "costs": {
+    "turns": 0,
+    "proposals": 0,
+    "promotions": 0,
     "trials": 1,
     "cpu_seconds": 800.0,
     "wall_seconds": 236.5

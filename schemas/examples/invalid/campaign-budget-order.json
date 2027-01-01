@@ -189,6 +189,7 @@
     },
     "resolution": {
       "setup_slack": 0.001,
+      "effective_period": 0.001,
       "cell_area": 0.01,
       "energy_per_op": 0.001
     },
@@ -197,7 +198,8 @@
       "episode_seconds": 14400
     },
     "verification_scope": [
-      "development"
+      "development",
+      "final"
     ],
     "objective": {
       "costs": [

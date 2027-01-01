@@ -5,10 +5,19 @@ Every identity in Pilot is the SHA-256 of a record's canonical JSON form, so
 two rules hold everywhere:
 
 * Input that has more than one possible meaning is refused before it is
-  hashed: duplicate keys, non-finite numbers, integers a double cannot hold
-  exactly, and strings that are not valid Unicode.
+  hashed: duplicate keys, non-finite numbers, numbers beyond 2**53 - 1 in
+  magnitude, and strings that are not valid Unicode.
 * Serialization is delegated to one implementation of RFC 8785 and pinned by
   the test vectors in ``tests/test_canonical.py``.
+
+One number rule holds on every path: a number is finite and at most
+2**53 - 1 in magnitude, however it is spelled. Above that bound a double can
+no longer tell neighbouring integers apart, and the canonical form of such a
+value is an integer literal that could not be read back. ``strict_loads``
+applies the rule to text, ``check_value`` to an object built in memory and
+``canonical_bytes`` before it serializes. So a value one of them accepts is
+accepted by all three, and its canonical form parses back to the same value.
+Every refusal is a ``FormatError``.
 """
 
 from __future__ import annotations
@@ -22,6 +31,14 @@ import rfc8785
 
 DIGEST_PREFIX = "sha256:"
 MAX_SAFE_INTEGER = 2**53 - 1
+_MAX_INTEGER_DIGITS = len(str(MAX_SAFE_INTEGER))
+MAX_DEPTH = 64
+"""Deepest nesting of arrays and objects a value may have.
+
+No record comes near it. Without a stated bound the limit would be whatever
+the interpreter's recursion limit happens to allow, which differs between
+Python versions.
+"""
 
 
 class FormatError(ValueError):
@@ -50,27 +67,71 @@ def _reject_constant(_token: str) -> Any:
     raise FormatError("format.non_finite_number", "NaN and Infinity are not JSON")
 
 
-def _check_value(value: Any) -> None:
-    """Refuse values that survive ``json.loads`` but have no canonical form."""
-    stack = [value]
+def _parse_integer(token: str) -> int:
+    """Read an integer literal without converting one that is out of range.
+
+    JSON allows no leading zeros, so the digit count bounds the magnitude. A
+    literal of thousands of digits is refused here, before Python's own limit
+    on integer conversion could raise.
+    """
+    if len(token.lstrip("-")) > _MAX_INTEGER_DIGITS:
+        raise FormatError("format.integer_out_of_range", "integer exceeds 2**53 - 1")
+    return int(token)
+
+
+def check_value(value: Any) -> None:
+    """Refuse a value that has no canonical form. Raise ``FormatError``.
+
+    This is the rule ``strict_loads`` applies to parsed text, offered for a
+    record built in memory: a non-finite number, a number beyond 2**53 - 1 in
+    magnitude, a string with an unpaired surrogate, a key that is not a
+    string, nesting deeper than ``MAX_DEPTH``, or an object that is not a JSON
+    type at all.
+    """
+    stack = [(value, 0)]
     while stack:
-        item = stack.pop()
+        item, depth = stack.pop()
         if isinstance(item, bool) or item is None:
             continue
+        if depth > MAX_DEPTH:
+            raise FormatError("format.not_json", "nesting is too deep")
         if isinstance(item, int):
             if abs(item) > MAX_SAFE_INTEGER:
                 raise FormatError("format.integer_out_of_range", "integer exceeds 2**53 - 1")
         elif isinstance(item, float):
             if not math.isfinite(item):
-                raise FormatError("format.non_finite_number", "number overflows a double")
+                raise FormatError("format.non_finite_number", "number is not finite")
+            if abs(item) > MAX_SAFE_INTEGER:
+                # Every double this large is a whole number.
+                raise FormatError("format.integer_out_of_range", "number exceeds 2**53 - 1")
         elif isinstance(item, str):
             _check_text(item)
         elif isinstance(item, list):
-            stack.extend(item)
+            stack.extend((child, depth + 1) for child in item)
         elif isinstance(item, dict):
             for key, child in item.items():
+                if not isinstance(key, str):
+                    raise FormatError("format.not_json", "an object key is not a string")
                 _check_text(key)
-                stack.append(child)
+                stack.append((child, depth + 1))
+        else:
+            raise FormatError("format.not_json", "a value is not a JSON type")
+
+
+def integral(value: Any) -> int | None:
+    """The integer a JSON number stands for, or None if it is not one.
+
+    JSON has one number type: ``2``, ``2.0`` and ``2e0`` are the same value and
+    share one canonical form. Code that needs an integer reads it through this
+    function, so the spelling a writer chose never changes the answer.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if abs(value) <= MAX_SAFE_INTEGER else None
+    if isinstance(value, float) and value.is_integer() and abs(value) <= MAX_SAFE_INTEGER:
+        return int(value)
+    return None
 
 
 def _check_text(text: str) -> None:
@@ -90,27 +151,43 @@ def strict_loads(data: bytes | str) -> Any:
     else:
         text = data
     try:
-        value = json.loads(text, object_pairs_hook=_unique_pairs, parse_constant=_reject_constant)
+        value = json.loads(
+            text,
+            object_pairs_hook=_unique_pairs,
+            parse_constant=_reject_constant,
+            parse_int=_parse_integer,
+        )
     except FormatError:
         raise
     except json.JSONDecodeError as exc:
         raise FormatError("format.not_json", f"line {exc.lineno} column {exc.colno}") from None
     except RecursionError:
         raise FormatError("format.not_json", "nesting is too deep") from None
-    _check_value(value)
+    except ValueError:
+        # Nothing known reaches this. It keeps the promise that a reply can
+        # only ever be refused with a format code.
+        raise FormatError("format.not_json", "a number could not be read") from None
+    check_value(value)
     return value
 
 
 def canonical_bytes(value: Any) -> bytes:
-    """Serialize ``value`` to its RFC 8785 canonical form."""
+    """Serialize ``value`` to its RFC 8785 canonical form.
+
+    The value is held to ``check_value`` first, so nothing is serialized that
+    the parser would refuse to read back.
+    """
+    check_value(value)
     try:
         return rfc8785.dumps(value)
     except rfc8785.IntegerDomainError:
         raise FormatError("format.integer_out_of_range", "integer exceeds 2**53 - 1") from None
     except rfc8785.FloatDomainError:
         raise FormatError("format.non_finite_number", "number is not finite") from None
-    except rfc8785.CanonicalizationError as exc:
-        raise FormatError("format.not_json", str(exc)) from None
+    except rfc8785.CanonicalizationError:
+        raise FormatError("format.not_json", "a value has no canonical form") from None
+    except RecursionError:
+        raise FormatError("format.not_json", "nesting is too deep") from None
 
 
 def digest_bytes(data: bytes) -> str:

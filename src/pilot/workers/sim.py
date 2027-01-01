@@ -44,6 +44,8 @@ FAULTS = (
     "forget",  # the worker loses the job once it was started
     "corrupt",  # the lease ends up holding a different specification
     "bad_report",  # the job succeeds with a malformed report
+    "bad_exit",  # the job reports success and the process exit status "exit_code"
+    "unmetered",  # the job succeeds and reports none of the times named in "times"
 )
 
 
@@ -151,8 +153,10 @@ class SimWorker:
             job["state"] = "failed"
             job["code"] = fault.get("code", "infrastructure.tool_error")
             job["transient"] = bool(fault.get("transient", False))
+            job["exit_code"] = fault.get("exit_code", 1)
         else:
             job["state"] = "succeeded"
+            job["exit_code"] = fault.get("exit_code", 0)
 
     def _status(self, job: Mapping[str, Any]) -> JobStatus:
         fault = job["fault"] or {}
@@ -172,7 +176,8 @@ class SimWorker:
             report=report,
             code=job.get("code"),
             transient=job.get("transient", False),
-            costs=costs,
+            costs={name: costs[name] for name in costs if name not in fault.get("times", ())},
+            exit_code=job.get("exit_code"),
         )
 
     def _report(self, job: Mapping[str, Any]) -> dict[str, Any]:

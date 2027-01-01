@@ -356,11 +356,16 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "seed"
+        "seed",
+        "contracts"
       ],
       "properties": {
         "seed": {
           "$ref": "urn:sipath-pilot:v1:common#/$defs/count"
+        },
+        "contracts": {
+          "description": "The schema revision this ledger is written under. A controller does not continue a ledger of another revision.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/contracts"
         }
       }
     },
@@ -520,6 +525,12 @@
         "promoted": {
           "description": "Whether the candidate advanced past placement (plan section 16).",
           "type": "boolean"
+        },
+        "exit_code": {
+          "description": "Exit status of the flow process, when the worker reported one.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
         }
       }
     },
@@ -621,9 +632,7 @@
           "$ref": "urn:sipath-pilot:v1:common#/$defs/rejection_code"
         },
         "pointer": {
-          "type": "string",
-          "pattern": "^(/[^/]*)*$",
-          "maxLength": 256
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/pointer"
         },
         "reply": {
           "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"

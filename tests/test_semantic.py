@@ -169,15 +169,10 @@ def test_duplicate_names_in_a_campaign(example):
 
 
 def test_model_backed_policy_needs_a_brokered_endpoint(example):
-    manifest = example("campaign")
-    manifest["policy"]["model"] = {
-        "provider": "example-provider",
-        "revision": "example-model-1",
-        "constrained_sampling": {"available": True, "requested": False},
-    }
-    assert codes(manifest) == ["semantic.model_without_network"]
-    manifest["permissions"] = {"network": "broker", "endpoints": ["https://models.example"]}
+    manifest = example("campaign-model-backed")
     assert check_record(manifest) == []
+    manifest["permissions"] = {"network": "none"}
+    assert codes(manifest) == ["semantic.model_without_network"]
 
 
 def test_integer_knob_needs_whole_bounds(example):

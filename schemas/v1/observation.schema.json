@@ -52,7 +52,7 @@
       }
     },
     "deadline": { "$ref": "urn:sipath-pilot:v1:common#/$defs/timestamp" },
-    "remaining": { "$ref": "urn:sipath-pilot:v1:common#/$defs/resources" },
+    "remaining": { "$ref": "urn:sipath-pilot:v1:common#/$defs/remaining" },
     "last": {
       "description": "What became of the previous request of this session. Absent on the first observation.",
       "type": "object",

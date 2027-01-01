@@ -9,6 +9,7 @@ import pytest
 
 from pilot.canonical import canonical_bytes, digest_bytes
 from pilot.contracts import check_record
+from pilot.contracts.registry import contract_identity
 from pilot.controller.engine import Engine, EngineError, PreflightFailed, freeze
 from pilot.controller.store import CampaignStore
 from pilot.workers.base import WorkerError
@@ -609,6 +610,14 @@ def test_a_job_the_worker_forgot_is_lost_and_retried_under_a_new_lease(campaign,
     assert (lost["status"], lost["code"]) == ("failed", "infrastructure.worker_lost")
     assert state.incumbent == "var.1.r1"
     check_invariants(run)
+    # The job ran and nobody can say for how long: the times are unknown, not zero.
+    store = run.store()
+    result = store.get_record(lost["result"])
+    store.close()
+    assert result["execution"] == {"status": "lost", "exit_code": None}
+    assert (result["costs"]["trials"], result["costs"]["cpu_seconds"]) == (1, None)
+    assert result["costs"]["wall_seconds"] is None
+    assert "cpu_seconds" not in run.of("completion")[1]["charge"]
 
 
 def test_work_with_the_wrong_identity_is_quarantined_and_never_rerun(campaign, tmp_path):
@@ -785,7 +794,7 @@ def test_freeze_needs_a_declared_seed_and_an_objective(tmp_path):
     freeze(store, 2)
     with pytest.raises(EngineError, match="already frozen"):
         freeze(store, 2)
-    assert store.events()[0]["payload"] == {"seed": 2}
+    assert store.events()[0]["payload"] == {"seed": 2, "contracts": contract_identity()}
     store.close()
     bare = manifest()
     del bare["measurement"]["objective"]
@@ -802,3 +811,94 @@ def test_a_nominated_campaign_is_not_run_again(campaign):
     first = run.run()
     count = first.count
     assert run.run().count == count, "not even a preflight is added"
+
+
+# -- revision 2 of the contracts: execution status, unknown times, revision ---
+
+
+def test_every_result_states_its_execution_and_all_six_costs(campaign, tmp_path):
+    read = {"kind": "read", "target": "base.0/sta/setup"}
+    run = with_fault(campaign, tmp_path, steps=[read, variant(0.6), STOP])
+    run.run()
+    by_outcome = {result["outcome"]: result for result in run.results()}
+    assert set(by_outcome) >= {"baseline", "improved", "read", "stopped"}
+    for result in run.results():
+        assert check_record(result) == [], result["attempt"]
+        assert set(result["costs"]) == {
+            "turns",
+            "proposals",
+            "promotions",
+            "trials",
+            "cpu_seconds",
+            "wall_seconds",
+        }
+    assert by_outcome["baseline"]["execution"] == {"status": "succeeded", "exit_code": 0}
+    assert "idempotency_key" not in by_outcome["baseline"], "the baseline answers no request"
+    assert by_outcome["improved"]["execution"] == {"status": "succeeded", "exit_code": 0}
+    assert by_outcome["read"]["execution"] == {"status": "not_dispatched", "exit_code": None}
+    assert by_outcome["read"]["costs"]["trials"] == 0
+    assert by_outcome["read"]["costs"]["cpu_seconds"] == 0, "nothing ran: zero is known"
+
+
+def test_a_time_the_worker_did_not_report_is_unknown_not_zero(campaign, tmp_path):
+    fault = {"attempt": "var.1", "kind": "unmetered", "times": ["cpu_seconds"]}
+    run = with_fault(campaign, tmp_path, fault)
+    run.run()
+    completion = run.of("completion")[1]
+    assert "cpu_seconds" not in completion["charge"] and completion["charge"]["wall_seconds"] > 0
+    result = next(r for r in run.results() if r["attempt"] == "var.1")
+    assert result["costs"]["cpu_seconds"] is None
+    assert result["costs"]["wall_seconds"] == completion["charge"]["wall_seconds"]
+    check_invariants(run)
+
+
+def test_a_flow_that_exits_with_an_error_has_not_succeeded(campaign, tmp_path):
+    run = with_fault(campaign, tmp_path, {"attempt": "var.1", "kind": "bad_exit", "exit_code": 3})
+    state = run.run()
+    completion = run.of("completion")[1]["payload"]
+    assert (completion["status"], completion["code"]) == ("failed", "infrastructure.tool_error")
+    result = next(r for r in run.results() if r["attempt"] == "var.1")
+    assert result["outcome"] == "infrastructure_error"
+    assert result["execution"] == {"status": "failed", "exit_code": 3}
+    assert state.incumbent == "base.0", "its report is never graded"
+    check_invariants(run)
+
+
+def test_a_failed_job_records_its_exit_status(campaign, tmp_path):
+    run = with_fault(campaign, tmp_path, {"attempt": "var.1", "kind": "fail", "transient": False})
+    run.run()
+    result = next(r for r in run.results() if r["attempt"] == "var.1")
+    assert result["execution"] == {"status": "failed", "exit_code": 1}
+
+
+def test_a_step_timeout_is_told_apart_from_a_reply_timeout(campaign, tmp_path):
+    run = with_fault(campaign, tmp_path, {"attempt": "var.1", "kind": "hang"})
+    run.run()
+    result = next(r for r in run.results() if r["attempt"] == "var.1")
+    assert (result["outcome"], result["rejection_code"]) == (
+        "timed_out",
+        "infrastructure.step_timeout",
+    )
+    assert result["execution"]["status"] == "timed_out"
+    assert "idempotency_key" in result
+
+
+def test_a_ledger_of_another_contract_revision_is_not_continued(campaign, monkeypatch):
+    run = campaign(grid(points=2))
+    assert run.kinds() == ["campaign_frozen"]
+    assert run.of("campaign_frozen")[0]["payload"]["contracts"] == contract_identity()
+    other = {"revision": contract_identity()["revision"] + 1, "digest": "sha256:" + "0" * 64}
+    monkeypatch.setattr("pilot.controller.engine.contract_identity", lambda: other)
+    with pytest.raises(EngineError, match="contract revision"):
+        run.run()
+    assert run.kinds() == ["campaign_frozen"], "nothing is appended under another revision"
+    monkeypatch.undo()
+    assert run.run().closed
+
+
+def test_remaining_reports_a_token_budget_as_one_member():
+    from pilot.controller.budget import Budget
+
+    limits = {"max_turns": 4, "max_proposals": 2, "max_promotions": 1, "max_tokens": 1000}
+    budget = Budget(limits, charged={"turns": 1, "tokens_in": 300, "tokens_out": 50})
+    assert budget.remaining() == {"turns": 3, "proposals": 2, "promotions": 1, "tokens": 650}

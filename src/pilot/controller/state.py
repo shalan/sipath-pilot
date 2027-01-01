@@ -60,6 +60,7 @@ class Attempt:
     code: str | None = None
     transient: bool = False
     promoted: bool = False
+    exit_code: int | None = None
     cancelling: str | None = None
     graded: bool = False
     outcome: str | None = None
@@ -99,6 +100,7 @@ class State:
     campaign: str | None = None
     manifest: str | None = None
     seed: int | None = None
+    contracts: dict[str, Any] | None = None
     count: int = 0
     head: str | None = None
     preflight_ok: bool | None = None
@@ -201,6 +203,7 @@ def _frozen(state: State, event: Mapping[str, Any], refuse: Any) -> None:
     state.campaign = event["campaign"]
     state.manifest = event["manifest"]
     state.seed = event["payload"]["seed"]
+    state.contracts = dict(event["payload"]["contracts"])
 
 
 def _preflight(state: State, event: Mapping[str, Any], refuse: Any) -> None:
@@ -318,6 +321,7 @@ def _completion(state: State, event: Mapping[str, Any], refuse: Any) -> None:
     attempt.code = payload.get("code")
     attempt.transient = payload.get("transient", False)
     attempt.promoted = payload.get("promoted", False)
+    attempt.exit_code = payload.get("exit_code")
     attempt.charge = dict(event["charge"])
     state.reserved = less(state.reserved, attempt.reservation)
     if status != "succeeded" and attempt.origin != "baseline" and not attempt.retryable:

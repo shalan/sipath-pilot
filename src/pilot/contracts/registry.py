@@ -22,6 +22,8 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
 from referencing import Registry, Resource
 
+from pilot.canonical import digest
+
 RECORD_ID = re.compile(r"^pilot\.[a-z][a-z-]*/v[0-9]{1,3}$")
 SCHEMA_DIR_ENV = "PILOT_SCHEMA_DIR"
 
@@ -94,6 +96,55 @@ def record_ids() -> tuple[str, ...]:
 
 def load_schema(record_id: str) -> dict[str, Any]:
     return _load()[0][record_id]
+
+
+# -- revision of the contract set -------------------------------------------
+#
+# A contract name such as ``pilot.proposal/v1`` carries only a major version.
+# While v1 is provisional its schemas still change, so a persisted record also
+# states the revision of the whole set it was written under.
+
+REVISION_FILE = "revision.json"
+
+
+def contract_digest(version: str = "v1") -> str:
+    """Digest of every schema file of one major version, shared definitions included."""
+    files = sorted((schema_root() / version).glob("*.schema.json"))
+    return digest({path.name: digest(json.loads(path.read_text("utf-8"))) for path in files})
+
+
+@cache
+def _revisions(version: str = "v1") -> dict[str, Any]:
+    return json.loads((schema_root() / version / REVISION_FILE).read_text(encoding="utf-8"))
+
+
+def contract_revision(version: str = "v1") -> int:
+    """The revision number recorded for the schemas of one major version."""
+    return int(_revisions(version)["revision"])
+
+
+def contract_identity(version: str = "v1") -> dict[str, Any]:
+    """The ``contracts`` member a persisted record carries: revision and digest."""
+    return {"revision": contract_revision(version), "digest": contract_digest(version)}
+
+
+def revision_fault(version: str = "v1") -> str | None:
+    """Why the schemas on disk are not the recorded revision, or None if they are.
+
+    The last entry of the history must carry the current revision number and
+    the digest of the schema files as they stand. A schema edited without a
+    new entry is caught here, by a test and by ``pilot schemas --revision``.
+    """
+    record = _revisions(version)
+    history = record["history"]
+    numbers = [entry["revision"] for entry in history]
+    if numbers != list(range(1, len(history) + 1)):
+        return "history entries are not numbered 1, 2, 3, ..."
+    if record["revision"] != numbers[-1]:
+        return "'revision' is not the last history entry"
+    if history[-1]["digest"] != contract_digest(version):
+        return "the schemas changed since the last recorded revision"
+    return None
 
 
 @cache

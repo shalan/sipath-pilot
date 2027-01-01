@@ -9,6 +9,7 @@ import pytest
 
 from pilot.canonical import canonical_bytes, digest
 from pilot.contracts.evidence import GENESIS, seal, verify_chain
+from pilot.contracts.registry import contract_identity
 from pilot.controller.store import (
     CampaignStore,
     LedgerConflict,
@@ -20,6 +21,7 @@ from pilot.controller.store import (
 from support.harness import manifest
 
 AT = "2027-01-04T09:00:00Z"
+FROZEN = {"seed": 1, "contracts": contract_identity()}
 
 
 @pytest.fixture
@@ -44,7 +46,7 @@ def test_a_new_store_is_empty_and_anchored_at_genesis(store):
 
 
 def test_append_seals_chains_and_moves_the_head(store):
-    first = store.append("campaign_frozen", AT, {"seed": 1})
+    first = store.append("campaign_frozen", AT, FROZEN)
     second = store.append(
         "preflight",
         AT,
@@ -66,7 +68,7 @@ def test_append_seals_chains_and_moves_the_head(store):
 
 
 def test_a_reopened_store_continues_the_same_chain(store):
-    store.append("campaign_frozen", AT, {"seed": 1})
+    store.append("campaign_frozen", AT, FROZEN)
     again = CampaignStore.open(store.root)
     assert (again.count, again.head) == (store.count, store.head)
     assert again.manifest == store.manifest
@@ -75,7 +77,7 @@ def test_a_reopened_store_continues_the_same_chain(store):
 
 def test_an_invalid_event_is_refused_and_nothing_is_written(store):
     with pytest.raises(StoreError, match="invalid campaign_frozen"):
-        store.append("campaign_frozen", AT, {"seed": 1, "note": "free text"})
+        store.append("campaign_frozen", AT, {**FROZEN, "note": "free text"})
     with pytest.raises(StoreError, match="invalid dispatch"):
         store.append("dispatch", AT, {"lease": "l", "job": "j"})  # no attempt
     assert store.count == 0 and store.events() == []
@@ -83,11 +85,11 @@ def test_an_invalid_event_is_refused_and_nothing_is_written(store):
 
 def test_a_second_writer_cannot_fork_the_chain(store):
     other = CampaignStore.open(store.root)
-    store.append("campaign_frozen", AT, {"seed": 1})
+    store.append("campaign_frozen", AT, FROZEN)
     with pytest.raises(LedgerConflict):
-        other.append("campaign_frozen", AT, {"seed": 2})
+        other.append("campaign_frozen", AT, {**FROZEN, "seed": 2})
     other.close()
-    assert [event["payload"] for event in store.events()] == [{"seed": 1}]
+    assert [event["payload"] for event in store.events()] == [FROZEN]
 
 
 def test_the_manifest_must_be_valid_and_a_directory_is_used_once(tmp_path):
@@ -103,7 +105,7 @@ def test_the_manifest_must_be_valid_and_a_directory_is_used_once(tmp_path):
 
 
 def test_a_changed_event_is_found_on_open(store):
-    store.append("campaign_frozen", AT, {"seed": 1})
+    store.append("campaign_frozen", AT, FROZEN)
     event = store.events()[0]
     event["payload"]["seed"] = 2
     _edit(store, "UPDATE events SET body = ? WHERE sequence = 0", canonical_bytes(event))
@@ -113,7 +115,7 @@ def test_a_changed_event_is_found_on_open(store):
 
 
 def test_a_resealed_event_breaks_the_stored_head(store):
-    store.append("campaign_frozen", AT, {"seed": 1})
+    store.append("campaign_frozen", AT, FROZEN)
     event = store.events()[0]
     event["payload"]["seed"] = 2
     _edit(store, "UPDATE events SET body = ? WHERE sequence = 0", canonical_bytes(seal(event)))
@@ -123,7 +125,7 @@ def test_a_resealed_event_breaks_the_stored_head(store):
 
 
 def test_a_dropped_tail_is_found_on_open(store):
-    store.append("campaign_frozen", AT, {"seed": 1})
+    store.append("campaign_frozen", AT, FROZEN)
     _edit(store, "DELETE FROM events WHERE sequence = 0")
     with pytest.raises(LedgerCorrupt) as caught:
         CampaignStore.open(store.root)

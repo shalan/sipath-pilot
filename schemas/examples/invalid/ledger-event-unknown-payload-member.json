@@ -1,7 +1,7 @@
 {
   "schema": "pilot.ledger-event/v1",
   "campaign": "demo-01",
-  "manifest": "sha256:385bf0bf00b29768531a22c459844b59f49bb93d18d540757db46d71a0acccca",
+  "manifest": "sha256:d81f4fb2ce2d79ef481e75a7505ce66d5512a651cda1c391f2be35c67c660aaa",
   "sequence": 0,
   "event": "ev-0000",
   "kind": "campaign_frozen",
@@ -9,8 +9,12 @@
   "prev": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
   "payload": {
     "seed": 1,
+    "contracts": {
+      "revision": 3,
+      "digest": "sha256:91e1d7c9bec8f798ffa993248bb02fe7124b5f67e83ccdca401a50b3fdd811c5"
+    },
     "note": "free text"
   },
-  "digest": "sha256:8484f33282a5c38cb92667cce1981c7ab4bf9b67bb50b942435d918bceb32f54",
-  "inventory": "sha256:8f38ec3562f6879fc4f199ff1d0a5bc95342d7b9ae9130ca10cfdca6d9dd24f6"
+  "digest": "sha256:9a6a4f25d67867d0bdab400f998033c8001bf1a77105701eda4df1551ba7eec1",
+  "inventory": "sha256:fb90421c7e228c37ff765d65bf4b2171944e017dbb32e7b6f07fed3db9591734"
 }

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:sipath-pilot:v1:bundle",
   "title": "pilot.bundle/v1",
-  "description": "Index of an offline evidence bundle (plan section 18). Every object the bundle cites is listed with its digest and length, whether it is included or withheld.",
+  "description": "Index of an offline evidence bundle (plan section 18). Every object the bundle cites is listed with its digest and length, whether it is included or withheld. That includes each artifact a listed verdict graded and each evidence item it cites.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -10,6 +10,7 @@
     "campaign",
     "created",
     "scope",
+    "contracts",
     "manifest",
     "ledger",
     "candidate",
@@ -22,6 +23,7 @@
     "campaign": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
     "created": { "$ref": "urn:sipath-pilot:v1:common#/$defs/timestamp" },
     "scope": { "enum": ["candidate", "phase", "release"] },
+    "contracts": { "$ref": "urn:sipath-pilot:v1:common#/$defs/contracts" },
     "manifest": { "$ref": "#/$defs/file" },
     "ledger": {
       "type": "object",
@@ -97,10 +99,6 @@
         },
         "oneOf": [{ "required": ["path"] }, { "required": ["withheld"] }]
       }
-    },
-    "redaction": {
-      "description": "Digest of the redaction manifest that binds a restricted export to its original.",
-      "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
     },
     "inventory": {
       "description": "Canonical digest of this index with the inventory member removed.",

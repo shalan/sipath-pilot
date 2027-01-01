@@ -2,7 +2,7 @@
   "schema": "pilot.verdict/v1",
   "campaign": "demo-01",
   "verdict": "v-0002",
-  "manifest": "sha256:385bf0bf00b29768531a22c459844b59f49bb93d18d540757db46d71a0acccca",
+  "manifest": "sha256:d81f4fb2ce2d79ef481e75a7505ce66d5512a651cda1c391f2be35c67c660aaa",
   "candidate": {
     "run": "run-1",
     "graph": "g-43",
@@ -107,7 +107,7 @@
       "baseline": 10.0,
       "candidate": 9.5,
       "unit": "ns",
-      "log_ratio": 0.05129329438755048
+      "log_ratio": 0.05129329438755059
     },
     "area": {
       "baseline": 1500.0,
@@ -115,7 +115,7 @@
       "unit": "um^2",
       "log_ratio": 0.0
     },
-    "log_gain": 0.01709776479585016,
+    "log_gain": 0.017097764795850196,
     "gain": 1.017244768191101
   }
 }

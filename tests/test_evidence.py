@@ -61,15 +61,16 @@ def test_event_digest_matches_a_standard_library_computation():
         "kind": "campaign_frozen",
         "at": "2027-01-04T09:00:00Z",
         "prev": GENESIS,
-        "payload": {"seed": 1},
+        "payload": {"seed": 1, "contracts": {"revision": 3, "digest": "sha256:" + "cd" * 32}},
     }
     body = (
         '{"at":"2027-01-04T09:00:00Z","campaign":"c1","event":"ev-0",'
-        '"kind":"campaign_frozen","manifest":"sha256:' + "ab" * 32 + '","payload":{"seed":1},'
+        '"kind":"campaign_frozen","manifest":"sha256:' + "ab" * 32 + '","payload":{"contracts":'
+        '{"digest":"sha256:' + "cd" * 32 + '","revision":3},"seed":1},'
         '"prev":"sha256:' + "00" * 32 + '","schema":"pilot.ledger-event/v1","sequence":0}'
     )
     expected = "sha256:" + hashlib.sha256(bytes(32) + body.encode()).hexdigest()
-    assert expected == "sha256:32146220ffd3cb2066a76c05623c0425ab55b72c625acd3651a1923df56769dd"
+    assert expected == "sha256:f63a95e2c3c1f94a9da144ad0249d90911e006b103ae27cfa073c65814e8951f"
     assert event_digest(event) == expected
     sealed = seal(event)
     assert sealed["digest"] == expected
@@ -227,7 +228,7 @@ def test_inventory_binds_every_index_member(example):
     assert inventory_digest(bundle) == original
     for change in (
         lambda b: b["artifacts"].pop(),
-        lambda b: b["artifacts"][3]["withheld"].update(reason="size"),
+        lambda b: b["artifacts"][-1]["withheld"].update(reason="size"),
         lambda b: b["candidate"].update(attempt="place.2"),
         lambda b: b["verdicts"][0].update(path="verdicts/other.json"),
         lambda b: b.update(scope="release"),

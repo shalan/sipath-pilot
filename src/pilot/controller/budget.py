@@ -66,15 +66,17 @@ class Budget:
         return self.limits[limit] - used
 
     def remaining(self) -> Resources:
-        """What is left of each limited resource, never below zero.
+        """What is left of each budget the task sets, never below zero.
 
-        ``max_tokens`` limits input and output together, so it has no entry
-        of its own here; ``exhausted`` still accounts for it.
+        A budget the task does not set has no member: absent means unlimited.
+        ``max_tokens`` limits input and output together and is reported as
+        the one member ``tokens``.
         """
         out: Resources = {}
         for limit, names in LIMITS.items():
-            if limit in self.limits and len(names) == 1:
-                out[names[0]] = max(self._left(limit), 0)
+            if limit in self.limits:
+                name = names[0] if len(names) == 1 else "tokens"
+                out[name] = max(self._left(limit), 0)
         return out
 
     def exhausted(self) -> str | None:

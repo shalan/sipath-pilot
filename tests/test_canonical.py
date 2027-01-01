@@ -8,8 +8,10 @@ import json
 import struct
 
 import pytest
+import rfc8785
 
 from pilot.canonical import (
+    MAX_SAFE_INTEGER,
     FormatError,
     canonical_bytes,
     digest,
@@ -79,7 +81,18 @@ RFC_NUMBERS = [
 
 
 def test_rfc_sample_canonical_form():
-    assert canonical_bytes(strict_loads(RFC_SAMPLE)) == RFC_CANONICAL
+    """The RFC's own sample pins the serializer Pilot delegates to.
+
+    The sample holds 1E30. Pilot refuses a number that large (see
+    ``test_review_findings.py``, finding 04), so the sample is checked against
+    the serializer directly and, with that one number brought into range,
+    through Pilot's own entry points.
+    """
+    assert rfc8785.dumps(json.loads(RFC_SAMPLE)) == RFC_CANONICAL
+    with pytest.raises(FormatError):
+        strict_loads(RFC_SAMPLE)
+    in_range = strict_loads(RFC_SAMPLE.replace("1E30", "1E15"))
+    assert canonical_bytes(in_range) == RFC_CANONICAL.replace(b"1e+30", b"1000000000000000")
 
 
 def test_rfc_property_order_uses_utf16_code_units():
@@ -90,7 +103,15 @@ def test_rfc_property_order_uses_utf16_code_units():
 @pytest.mark.parametrize(("bits", "expected"), RFC_NUMBERS)
 def test_rfc_number_serialization(bits, expected):
     (value,) = struct.unpack(">d", bytes.fromhex(bits))
-    assert canonical_bytes(value) == expected.encode()
+    assert rfc8785.dumps(value) == expected.encode()
+    if abs(value) <= MAX_SAFE_INTEGER:
+        assert canonical_bytes(value) == expected.encode()
+        assert strict_loads(expected) == value
+    else:
+        for refuse, argument in ((canonical_bytes, value), (strict_loads, expected)):
+            with pytest.raises(FormatError) as caught:
+                refuse(argument)
+            assert caught.value.code == "format.integer_out_of_range"
 
 
 @pytest.mark.parametrize("bits", ["7fffffffffffffff", "7ff0000000000000"])

@@ -1,12 +1,12 @@
 {
   "schema": "pilot.ledger-event/v1",
   "campaign": "demo-01",
-  "manifest": "sha256:385bf0bf00b29768531a22c459844b59f49bb93d18d540757db46d71a0acccca",
+  "manifest": "sha256:d81f4fb2ce2d79ef481e75a7505ce66d5512a651cda1c391f2be35c67c660aaa",
   "sequence": 0,
   "event": "ev-0001",
   "kind": "reservation",
   "at": "2027-01-04T09:01:00Z",
-  "prev": "sha256:8484f33282a5c38cb92667cce1981c7ab4bf9b67bb50b942435d918bceb32f54",
+  "prev": "sha256:9a6a4f25d67867d0bdab400f998033c8001bf1a77105701eda4df1551ba7eec1",
   "attempt": "place.1",
   "parent_attempt": "place.0",
   "idempotency_key": "req-07-a",
@@ -25,5 +25,5 @@
     "seed": 1,
     "proposal": "sha256:bd71ed3fad11e40bfd2553cbc2ea2f62d403d0b1e8c0ec9590fc213a9d2fcb03"
   },
-  "digest": "sha256:33b91bb3a73e4ea1639a7c5dbe7888fbaeb83c19540143fe7e390e757d232f08"
+  "digest": "sha256:90117a56661df01497277cd457b83bf725e4144b7db7e18a81ce483f6a6765c9"
 }

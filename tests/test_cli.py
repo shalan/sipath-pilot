@@ -143,6 +143,7 @@ def test_run_inspect_and_resume(started, capsys):
     assert main(["inspect", str(root), "--events"]) == EXIT_OK
     text = capsys.readouterr().out
     assert "visible_grade   var.2" in text and "rejections   -" in text
+    assert f"contracts    v1 revision {info['contracts']['revision']}" in text
 
     assert main(["resume", str(root)]) == EXIT_OK, "resuming a finished campaign is a no-op"
     assert f"events       {info['events']}" in capsys.readouterr().out

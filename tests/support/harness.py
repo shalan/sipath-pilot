@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from conftest import ROOT, load_valid
+from pilot.contracts import check_record
 from pilot.controller.budget import total
 from pilot.controller.clock import ManualClock
 from pilot.controller.engine import Engine, freeze
@@ -166,7 +167,14 @@ def check_invariants(campaign: Campaign) -> State:
         ]
         attempts = [result["attempt"] for result in results]
         assert len(attempts) == len(set(attempts)), "an attempt has one result"
-        assert total(*(result["costs"] for result in results)) == _rounded(state.charged)
+        # A time the worker never reported is null in the result and absent from the charge.
+        known = [
+            {name: value for name, value in result["costs"].items() if value is not None}
+            for result in results
+        ]
+        assert total(*known) == _rounded(state.charged)
+        for result in results:
+            assert check_record(result) == [], result["attempt"]
         # One reservation per accepted key, and at most one retry of any attempt.
         originals = [
             e for e in events if e["kind"] == "reservation" and e["payload"]["purpose"] == "variant"

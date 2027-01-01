@@ -27,6 +27,7 @@ from typing import Any
 
 from pilot.canonical import digest, digest_bytes
 from pilot.contracts.evidence import GENESIS, inventory_digest, seal
+from pilot.contracts.registry import contract_identity
 
 HERE = Path(__file__).resolve().parent
 CAMPAIGN = "demo-01"
@@ -138,9 +139,14 @@ MANIFEST: Record = {
     "measurement": {
         "seeds": [1, 2],
         "scorer": {"name": "pilot-scorer", "revision": "example"},
-        "resolution": {"setup_slack": 0.001, "cell_area": 0.01, "energy_per_op": 0.001},
+        "resolution": {
+            "setup_slack": 0.001,
+            "effective_period": 0.001,
+            "cell_area": 0.01,
+            "energy_per_op": 0.001,
+        },
         "timeouts": {"step_seconds": 1800, "episode_seconds": 14400},
-        "verification_scope": ["development"],
+        "verification_scope": ["development", "final"],
         "objective": {"costs": ["effective_period", "cell_area"], "tolerance": 0.002},
     },
     "policy": {
@@ -153,6 +159,31 @@ MANIFEST: Record = {
     "permissions": {"network": "none"},
 }
 MANIFEST_DIGEST = digest(MANIFEST)
+
+# A model-backed campaign. Phase A runs none; the example shows what has to be
+# pinned before one could.
+ENDPOINT = "https://broker.example/v1/messages"
+MANIFEST_MODEL: Record = {
+    **MANIFEST,
+    "campaign": "demo-02",
+    "task": {**TASK, "campaign": "demo-02"},
+    "policy": {
+        "name": "example-generalist",
+        "kind": "pi",
+        "build": "0.1.0a1",
+        "protocols": ["pilot.policy/v1"],
+        "adapter": {"name": "example-adapter", "revision": "0.1.0a1"},
+        "prompt": label("frozen prompt set"),
+        "model": {
+            "provider": "example-provider",
+            "revision": "example-model-2027-01-01",
+            "endpoint": ENDPOINT,
+            "sampling": {"temperature": 0, "max_output_tokens": 2048, "top_p": None},
+            "constrained_sampling": {"available": True, "requested": True},
+        },
+    },
+    "permissions": {"network": "broker", "endpoints": [ENDPOINT]},
+}
 
 HELLO: Record = {
     "schema": "pilot.hello/v1",
@@ -256,6 +287,7 @@ RESULT_IMPROVED: Record = {
         {"name": "setup_slack", "value": 0.5, "unit": "ns", "corner": CORNER, "mode": "func"}
     ],
     "revisions": {"policy": "0.1.0a1", "harness": "0.1.0a1"},
+    "execution": {"status": "succeeded", "exit_code": 0},
     "costs": {
         "turns": 1,
         "proposals": 1,
@@ -268,6 +300,8 @@ RESULT_IMPROVED: Record = {
     "started": "2027-01-04T09:10:00Z",
     "finished": "2027-01-04T09:14:00.250Z",
 }
+
+NOT_DISPATCHED = {"status": "not_dispatched", "exit_code": None}
 
 RESULT_REGRESSED: Record = {
     **RESULT_IMPROVED,
@@ -294,10 +328,55 @@ RESULT_REJECTED_FORMAT: Record = {
     "artifacts": [],
     "measurements": [],
     "revisions": {"policy": "0.1.0a1", "harness": "0.1.0a1"},
-    "costs": {"turns": 1},
+    "execution": NOT_DISPATCHED,
+    "costs": {
+        "turns": 1,
+        "proposals": 0,
+        "promotions": 0,
+        "trials": 0,
+        "cpu_seconds": 0,
+        "wall_seconds": 0,
+    },
     "retry_of": None,
     "started": "2027-01-04T09:15:00Z",
     "finished": "2027-01-04T09:15:01Z",
+}
+
+# No reply arrived, so there is no key to record. The turn is still charged.
+RESULT_POLICY_TIMEOUT: Record = {
+    **RESULT_REJECTED_FORMAT,
+    "request": "req-10",
+    "attempt": "req-10.reply.0",
+    "outcome": "timed_out",
+    "rejection_class": "infrastructure",
+    "rejection_code": "infrastructure.policy_timeout",
+    "started": "2027-01-04T09:16:00Z",
+    "finished": "2027-01-04T09:16:30Z",
+}
+
+# The job ran past the step deadline and was cancelled. The worker reported
+# the wall time it used and no CPU time: that is unknown, not zero.
+RESULT_STEP_TIMEOUT: Record = {
+    **RESULT_IMPROVED,
+    "request": "req-11",
+    "idempotency_key": "req-11-a",
+    "attempt": "place.3",
+    "outcome": "timed_out",
+    "rejection_class": "infrastructure",
+    "rejection_code": "infrastructure.step_timeout",
+    "artifacts": [],
+    "measurements": [],
+    "execution": {"status": "timed_out", "exit_code": None},
+    "costs": {
+        "turns": 1,
+        "proposals": 1,
+        "promotions": 0,
+        "trials": 1,
+        "cpu_seconds": None,
+        "wall_seconds": 1800,
+    },
+    "started": "2027-01-04T09:17:00Z",
+    "finished": "2027-01-04T09:47:00Z",
 }
 
 
@@ -327,7 +406,7 @@ def _term(baseline: float, candidate: float, unit: str) -> Record:
         "baseline": baseline,
         "candidate": candidate,
         "unit": unit,
-        "log_ratio": math.log(baseline / candidate),
+        "log_ratio": math.log(baseline) - math.log(candidate),
     }
 
 
@@ -388,6 +467,9 @@ VERDICT_EXCLUDED = _verdict(
 )
 
 
+CONTRACTS = contract_identity()
+
+
 def _event(sequence: int, kind: str, prev: str, **rest: Any) -> Record:
     return seal(
         {
@@ -404,7 +486,7 @@ def _event(sequence: int, kind: str, prev: str, **rest: Any) -> Record:
     )
 
 
-EVENT_0 = _event(0, "campaign_frozen", GENESIS, payload={"seed": 1})
+EVENT_0 = _event(0, "campaign_frozen", GENESIS, payload={"seed": 1, "contracts": CONTRACTS})
 EVENT_1 = _event(
     1,
     "reservation",
@@ -432,12 +514,24 @@ EVENT_2 = _event(
 )
 
 
+def _report(check: Record) -> Record:
+    """Bundle entry for the synthetic report a check of the ranked verdict cites."""
+    (item,) = check["evidence"]
+    return {
+        "role": "report",
+        "digest": item,
+        "bytes": 2048,
+        "path": f"reports/{check['name'].replace('.', '-')}.rpt",
+    }
+
+
 def _bundle() -> Record:
     index: Record = {
         "schema": "pilot.bundle/v1",
         "campaign": CAMPAIGN,
         "created": "2027-01-04T10:00:00Z",
         "scope": "candidate",
+        "contracts": CONTRACTS,
         "manifest": {"path": "manifest.json", "digest": MANIFEST_DIGEST},
         "ledger": {
             "path": "ledger.ndjson",
@@ -454,6 +548,7 @@ def _bundle() -> Record:
             {**NETLIST, "path": "artifacts/place.1.v"},
             {**SPEF, "path": "artifacts/place.1.spef"},
             {**GDS, "path": "artifacts/place.1.gds"},
+            *[_report(check) for check in VERDICT_RANKED["checks"]],
             {
                 "role": "grading_sdc",
                 "digest": label("grading SDC"),
@@ -468,22 +563,49 @@ def _bundle() -> Record:
 
 BUNDLE = _bundle()
 
-REVIEW_RECORD: Record = {
-    "schema": "pilot.review-record/v1",
-    "campaign": CAMPAIGN,
-    "manifest": MANIFEST_DIGEST,
-    "ledger": {
-        key: value for key, value in BUNDLE["ledger"].items() if key not in {"path", "interval"}
-    },
-    "inventory": BUNDLE["inventory"],
-    "recorded": "2027-01-04T10:05:00Z",
-}
+
+def _review(bundle: Record, recorded: str, **rest: Any) -> Record:
+    return {
+        "schema": "pilot.review-record/v1",
+        "campaign": CAMPAIGN,
+        "manifest": bundle["manifest"]["digest"],
+        "ledger": {
+            key: value for key, value in bundle["ledger"].items() if key not in {"path", "interval"}
+        },
+        "inventory": bundle["inventory"],
+        **rest,
+        "recorded": recorded,
+    }
+
+
+REVIEW_RECORD = _review(BUNDLE, "2027-01-04T10:05:00Z")
+
+
+# A restricted export of the same bundle. The layout is withheld and one
+# manifest field is replaced, so the manifest it ships has another digest.
+# Order matters: both indexes are final first, then the redaction record names
+# their inventories, then the review record of the export cites the redaction.
+def _restricted() -> Record:
+    manifest = copy.deepcopy(MANIFEST)
+    manifest["task"]["constraints"]["grading_reference"] = "ref-redacted-01"
+    index = copy.deepcopy(BUNDLE)
+    index["created"] = "2027-01-05T10:00:00Z"
+    index["manifest"]["digest"] = digest(manifest)
+    for entry in index["artifacts"]:
+        if entry["digest"] == GDS["digest"]:
+            del entry["path"]
+            entry["withheld"] = {"reason": "private"}
+    index["inventory"] = inventory_digest(index)
+    return index
+
+
+BUNDLE_RESTRICTED = _restricted()
 
 REDACTION: Record = {
     "schema": "pilot.redaction/v1",
     "campaign": CAMPAIGN,
     "original_inventory": BUNDLE["inventory"],
-    "redacted_inventory": label("inventory of the restricted export"),
+    "redacted_inventory": BUNDLE_RESTRICTED["inventory"],
     "entries": [
         {"target": "artifact", "digest": GDS["digest"], "reason": "private"},
         {
@@ -518,11 +640,23 @@ RESULT_BASELINE: Record = {
         {"name": "setup_slack", "value": 0.0, "unit": "ns", "corner": CORNER, "mode": "func"}
     ],
     "revisions": {"policy": "0.1.0a1", "harness": "0.1.0a1"},
-    "costs": {"trials": 1, "cpu_seconds": 800.0, "wall_seconds": 236.5},
+    "execution": {"status": "succeeded", "exit_code": 0},
+    "costs": {
+        "turns": 0,
+        "proposals": 0,
+        "promotions": 0,
+        "trials": 1,
+        "cpu_seconds": 800.0,
+        "wall_seconds": 236.5,
+    },
     "retry_of": None,
     "started": "2027-01-04T09:02:00Z",
     "finished": "2027-01-04T09:06:00Z",
 }
+
+REVIEW_RECORD_RESTRICTED = _review(
+    BUNDLE_RESTRICTED, "2027-01-05T10:05:00Z", redaction=digest(REDACTION)
+)
 
 VALID: dict[str, Record] = {
     "observation-after-read": OBSERVATION_AFTER_READ,
@@ -532,6 +666,7 @@ VALID: dict[str, Record] = {
     "execution-effective": {**EXECUTION, "recorded": "effective"},
     "task": TASK,
     "campaign": MANIFEST,
+    "campaign-model-backed": MANIFEST_MODEL,
     "hello": HELLO,
     "ready": READY,
     "observation": OBSERVATION,
@@ -544,6 +679,8 @@ VALID: dict[str, Record] = {
     "result-improved": RESULT_IMPROVED,
     "result-regressed": RESULT_REGRESSED,
     "result-rejected-format": RESULT_REJECTED_FORMAT,
+    "result-policy-timeout": RESULT_POLICY_TIMEOUT,
+    "result-step-timeout": RESULT_STEP_TIMEOUT,
     "verdict-ranked-l1": VERDICT_RANKED,
     "verdict-screening-l0": VERDICT_SCREENING,
     "verdict-failed-check": VERDICT_FAILED,
@@ -553,7 +690,9 @@ VALID: dict[str, Record] = {
     "ledger-event-2": EVENT_2,
     "bundle": BUNDLE,
     "review-record": REVIEW_RECORD,
+    "bundle-restricted": BUNDLE_RESTRICTED,
     "redaction": REDACTION,
+    "review-record-restricted": REVIEW_RECORD_RESTRICTED,
 }
 
 
@@ -690,6 +829,146 @@ INVALID: dict[str, Case] = {
         "const",
         "/rejection_class",
     ),
+    "result-code-of-another-class": (
+        "result-regressed",
+        put("rejection_code", "policy.stale_parent"),
+        "schema",
+        "const",
+        "/rejection_code",
+    ),
+    "result-regressed-with-check-code": (
+        "result-regressed",
+        put("rejection_code", "engineering.check_failed"),
+        "schema",
+        "const",
+        "/rejection_code",
+    ),
+    "result-success-without-key": (
+        "result-improved",
+        drop("idempotency_key"),
+        "schema",
+        "required",
+        "",
+    ),
+    "result-empty-costs": (
+        "result-rejected-format",
+        put("costs", {}),
+        "schema",
+        "required",
+        "/costs",
+    ),
+    "result-without-execution": (
+        "result-improved",
+        drop("execution"),
+        "schema",
+        "required",
+        "",
+    ),
+    "result-rejected-with-job": (
+        "result-rejected-format",
+        put("execution", {"status": "succeeded", "exit_code": 0}),
+        "schema",
+        "const",
+        "/execution/status",
+    ),
+    "result-success-with-failed-exit": (
+        "result-improved",
+        put("execution/exit_code", 2),
+        "schema",
+        "enum",
+        "/execution/exit_code",
+    ),
+    "observation-empty-remaining": (
+        "observation",
+        put("remaining", {}),
+        "schema",
+        "required",
+        "/remaining",
+    ),
+    "correction-code-of-another-class": (
+        "correction",
+        put("code", "policy.stale_parent"),
+        "schema",
+        "pattern",
+        "/code",
+    ),
+    "correction-invalid-pointer-escape": (
+        "correction",
+        put("pointer", "/action/~2"),
+        "schema",
+        "pattern",
+        "/pointer",
+    ),
+    "redaction-invalid-pointer-escape": (
+        "redaction",
+        put("entries/1/pointer", "/task/constraints/~grading"),
+        "schema",
+        "pattern",
+        "/entries/1/pointer",
+    ),
+    "redaction-whole-record": (
+        "redaction",
+        put("entries/1/pointer", ""),
+        "schema",
+        "minLength",
+        "/entries/1/pointer",
+    ),
+    "execution-without-interpreter": (
+        "execution-declared",
+        put("runtimes", {"tcl": "8.6"}),
+        "schema",
+        "required",
+        "/runtimes",
+    ),
+    "campaign-empty-resolution": (
+        "campaign",
+        put("measurement/resolution", {}),
+        "schema",
+        "minProperties",
+        "/measurement/resolution",
+    ),
+    "campaign-unknown-grading-scope": (
+        "campaign",
+        put("measurement/verification_scope", ["sealed"]),
+        "schema",
+        "enum",
+        "/measurement/verification_scope/0",
+    ),
+    "campaign-model-without-sampling": (
+        "campaign-model-backed",
+        drop("policy/model/sampling"),
+        "schema",
+        "required",
+        "/policy/model",
+    ),
+    "campaign-model-without-prompt": (
+        "campaign-model-backed",
+        drop("policy/prompt"),
+        "schema",
+        "dependentRequired",
+        "/policy",
+    ),
+    "campaign-broker-without-endpoints": (
+        "campaign-model-backed",
+        drop("permissions/endpoints"),
+        "schema",
+        "required",
+        "/permissions",
+    ),
+    "bundle-cites-its-redaction": (
+        "bundle-restricted",
+        resealed(put("redaction", label("redaction record"))),
+        "schema",
+        "additionalProperties",
+        "",
+    ),
+    "bundle-without-contract-revision": (
+        "bundle",
+        resealed(drop("contracts")),
+        "schema",
+        "required",
+        "",
+    ),
     "execution-zero-threads": (
         "execution-declared",
         put("threads_per_trial", 0),
@@ -789,12 +1068,53 @@ INVALID: dict[str, Case] = {
         "semantic.knob_bounds",
         "/knobs/0",
     ),
-    "result-code-of-another-class": (
-        "result-regressed",
-        put("rejection_code", "policy.stale_parent"),
+    "result-self-retry": (
+        "result-improved",
+        put("retry_of", "place.1"),
         "semantic",
-        "semantic.rejection_code_class",
+        "semantic.self_retry",
+        "/retry_of",
+    ),
+    "result-policy-timeout-with-job": (
+        "result-policy-timeout",
+        put("execution", {"status": "timed_out", "exit_code": None}),
+        "semantic",
+        "semantic.timeout_with_job",
         "/rejection_code",
+    ),
+    "campaign-endpoint-not-approved": (
+        "campaign-model-backed",
+        put("permissions/endpoints", ["https://elsewhere.example/v1"]),
+        "semantic",
+        "semantic.endpoint_not_approved",
+        "/policy/model/endpoint",
+    ),
+    "verdict-pass-without-evidence": (
+        "verdict-ranked-l1",
+        put("checks/0/evidence", []),
+        "semantic",
+        "semantic.pass_without_evidence",
+        "/checks/0/evidence",
+    ),
+    "verdict-eligible-without-required-check": (
+        "verdict-screening-l0",
+        both(*[put(f"checks/{index}/required", False) for index in range(5)], put("level", None)),
+        "semantic",
+        "semantic.eligible_without_required_check",
+        "/eligible",
+    ),
+    "verdict-gain-not-representable": (
+        "verdict-ranked-l1",
+        both(
+            *[
+                put(f"score/{name}", _term(9007199254740991.0, 5e-324, unit))
+                for name, unit in (("energy", "pJ"), ("performance", "ns"), ("area", "um^2"))
+            ],
+            put("score/log_gain", math.log(9007199254740991.0) - math.log(5e-324)),
+        ),
+        "semantic",
+        "semantic.score_out_of_range",
+        "/score/gain",
     ),
     "result-finished-before-started": (
         "result-improved",
@@ -894,6 +1214,41 @@ INVALID: dict[str, Case] = {
         "required",
         "/measurement/objective",
     ),
+    "ledger-event-frozen-without-contracts": (
+        "ledger-event-0",
+        drop("payload/contracts"),
+        "schema",
+        "required",
+        "/payload",
+    ),
+    "campaign-ranked-cost-without-resolution": (
+        "campaign",
+        drop("measurement/resolution/effective_period"),
+        "semantic",
+        "semantic.resolution_missing",
+        "/measurement/objective/costs/0",
+    ),
+    "result-baseline-with-failed-job": (
+        "result-baseline",
+        put("execution", {"status": "failed", "exit_code": 1}),
+        "schema",
+        "const",
+        "/execution/status",
+    ),
+    "result-improved-without-request": (
+        "result-improved",
+        drop("request"),
+        "schema",
+        "required",
+        "",
+    ),
+    "result-baseline-answering-a-request": (
+        "result-baseline",
+        put("request", "req-01"),
+        "schema",
+        "not",
+        "",
+    ),
     "ledger-event-first-without-genesis": (
         "ledger-event-1",
         put("sequence", 0),
@@ -951,6 +1306,10 @@ INVALID_TEXT: dict[str, tuple[str, str]] = {
     ),
     "parse-integer-out-of-range": (
         _PROPOSAL_TEXT.replace('"max_trials": 1', '"max_trials": 9007199254740993'),
+        "format.integer_out_of_range",
+    ),
+    "parse-integer-too-long-to-convert": (
+        _PROPOSAL_TEXT.replace('"max_trials": 1', '"max_trials": ' + "9" * 4301),
         "format.integer_out_of_range",
     ),
     "parse-truncated": (_PROPOSAL_TEXT[: len(_PROPOSAL_TEXT) // 2], "format.not_json"),

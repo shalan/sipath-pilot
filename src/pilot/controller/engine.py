@@ -35,10 +35,11 @@ from pathlib import Path
 from typing import Any
 
 from pilot import __version__
-from pilot.canonical import canonical_bytes, digest
+from pilot.canonical import MAX_SAFE_INTEGER, canonical_bytes, digest
 from pilot.contracts import check_record
 from pilot.contracts.manifest import execution_mismatch
 from pilot.contracts.protocol import PROTOCOLS, classify_reply
+from pilot.contracts.registry import contract_identity
 from pilot.controller.budget import total
 from pilot.controller.checks import VARIANT_RESERVATION, check_proposal
 from pilot.controller.clock import Clock, SystemClock, stamp
@@ -59,6 +60,29 @@ POLL_ERRORS = 3
 """Consecutive transient poll failures after which a job is given up as lost."""
 
 SETTLED_OUTCOMES = {"read": "read", "stop": "stopped", "abstain": "abstained"}
+
+TIMES = ("cpu_seconds", "wall_seconds")
+
+NOT_DISPATCHED: Mapping[str, Any] = {"status": "not_dispatched", "exit_code": None}
+"""Execution of a result that no job stands behind: a reply, or work never handed over."""
+
+REPLY_COSTS: Mapping[str, Any] = {
+    "turns": 1,
+    "proposals": 0,
+    "promotions": 0,
+    "trials": 0,
+    "cpu_seconds": 0,
+    "wall_seconds": 0,
+}
+"""Costs of a result that settles one reply of the policy without a job."""
+
+
+def _exit_code(status: JobStatus | None) -> int | None:
+    """The exit status a worker reported, if it is one a record can hold."""
+    code = status.exit_code if status is not None else None
+    if isinstance(code, int) and not isinstance(code, bool) and 0 <= code <= 255:
+        return code
+    return None
 
 
 class EngineError(Exception):
@@ -88,7 +112,8 @@ def freeze(store: CampaignStore, seed: int, clock: Clock | None = None) -> None:
         raise EngineError("the seed is not one the manifest declares")
     if "objective" not in manifest["measurement"]:
         raise EngineError("the manifest declares no measurement.objective to search against")
-    store.append("campaign_frozen", stamp(clock.now()), {"seed": seed})
+    payload = {"seed": seed, "contracts": contract_identity()}
+    store.append("campaign_frozen", stamp(clock.now()), payload)
 
 
 class Engine:
@@ -125,6 +150,13 @@ class Engine:
         self.state = replay(self.store.events())
         if self.state.count == 0:
             raise EngineError("the campaign is not frozen")
+        written = self.state.contracts
+        if written != contract_identity():
+            raise EngineError(
+                f"the ledger was written under contract revision {written['revision']} "
+                f"({written['digest']}); this build implements revision "
+                f"{contract_identity()['revision']} and will not continue it"
+            )
         if self.state.closed:
             return self.state
         self.objective = self.manifest["measurement"]["objective"]
@@ -164,7 +196,8 @@ class Engine:
             "artifacts": [],
             "measurements": [],
             "revisions": {"policy": self.manifest["policy"]["build"], "harness": __version__},
-            "costs": {},
+            "execution": NOT_DISPATCHED,
+            "costs": REPLY_COSTS,
             "retry_of": None,
             "started": started,
             "finished": stamp(self.clock.now()),
@@ -481,20 +514,21 @@ class Engine:
             return self._fail(attempt, code, status.transient, status)
         if self._report_problem(status.report) is not None:
             return self._fail(attempt, "infrastructure.tool_error", False, status)
+        if _exit_code(status) not in (0, None):
+            # A flow that exits with an error has not succeeded, whatever it reported.
+            return self._fail(attempt, "infrastructure.tool_error", False, status)
         report = status.report
         promoted = bool(report["promoted"]) and attempt.origin == "variant"
         charge = self._charge(attempt, status, promoted)
-        self._emit(
-            "completion",
-            {
-                "status": "succeeded",
-                "job": status.job,
-                "report": self.store.put_record(report),
-                "promoted": promoted,
-            },
-            attempt=attempt.attempt,
-            charge=charge,
-        )
+        payload = {
+            "status": "succeeded",
+            "job": status.job,
+            "report": self.store.put_record(report),
+            "promoted": promoted,
+        }
+        if _exit_code(status) is not None:
+            payload["exit_code"] = _exit_code(status)
+        self._emit("completion", payload, attempt=attempt.attempt, charge=charge)
         return None
 
     def _report_problem(self, report: Any) -> str | None:
@@ -505,11 +539,12 @@ class Engine:
             "schema": "pilot.result/v1",
             "campaign": self.store.campaign,
             "attempt": "probe",
-            "outcome": "neutral",
+            "outcome": "baseline",
             "artifacts": report["artifacts"],
             "measurements": report["measurements"],
             "revisions": {"policy": "probe", "harness": "probe"},
-            "costs": {},
+            "execution": {"status": "succeeded", "exit_code": None},
+            "costs": {**REPLY_COSTS, "turns": 0},
             "retry_of": None,
             "started": "2027-01-01T00:00:00Z",
             "finished": "2027-01-01T00:00:00Z",
@@ -522,24 +557,61 @@ class Engine:
         return "holds an invalid measurement or artifact" if issues else None
 
     def _charge(self, attempt: Attempt, status: JobStatus | None, promoted: bool) -> dict:
-        """What an ended attempt actually used (plan section 5: debit actual resources)."""
+        """What an ended attempt actually used (plan section 5: debit actual resources).
+
+        A time is charged only if the worker reported it. A reported zero is
+        kept as a zero; a time that is missing stays out of the charge, and
+        the attempt's result then records it as unknown.
+        """
         charge: dict[str, Any] = {}
         if attempt.purpose == "variant":
             charge["proposals"] = 1
-        if status is not None or attempt.job is not None:
-            charge["trials"] = 1
+        charge["trials"] = 1 if status is not None or attempt.job is not None else 0
         if promoted:
             charge["promotions"] = 1
         if status is not None:
-            for name in ("cpu_seconds", "wall_seconds"):
-                value = status.costs.get(name, 0)
-                if isinstance(value, int | float) and not isinstance(value, bool) and value > 0:
+            for name in TIMES:
+                value = status.costs.get(name)
+                if (
+                    isinstance(value, int | float)
+                    and not isinstance(value, bool)
+                    and 0 <= value <= MAX_SAFE_INTEGER
+                ):
                     charge[name] = value
         return charge
 
     def _attempt_costs(self, attempt: Attempt, charge: Mapping[str, Any]) -> dict:
-        """Costs for the attempt's result: its job, plus the turn its proposal took."""
-        return total(charge, {"turns": 1} if attempt.purpose == "variant" else {})
+        """Costs for the attempt's result: its job, plus the turn its proposal took.
+
+        Every accounting member is stated. Where a job ran and the worker gave
+        no time for it, the time is null: unknown, not zero.
+        """
+        ran = charge.get("trials", 0) > 0
+        costs: dict[str, Any] = {
+            "turns": 1 if attempt.purpose == "variant" else 0,
+            "proposals": charge.get("proposals", 0),
+            "promotions": charge.get("promotions", 0),
+            "trials": charge.get("trials", 0),
+        }
+        for name in TIMES:
+            costs[name] = charge.get(name, None if ran else 0)
+        return costs
+
+    def _execution(
+        self, attempt: Attempt, status_name: str, status: JobStatus | None, code: str | None
+    ) -> dict[str, Any]:
+        """What became of the attempt's job, for its result (plan section 5: exit status)."""
+        if status is None and attempt.job is None:
+            return NOT_DISPATCHED
+        reported = _exit_code(status)
+        if status_name in ("timed_out", "cancelled", "quarantined"):
+            return {"status": status_name, "exit_code": reported}
+        if status is None or code == "infrastructure.worker_lost":
+            return {"status": "lost", "exit_code": None}
+        if status.state == "succeeded" and reported in (0, None):
+            # The flow finished; what it returned could not be used.
+            return {"status": "succeeded", "exit_code": reported}
+        return {"status": "failed", "exit_code": reported or None}
 
     def _finish(
         self,
@@ -562,6 +634,7 @@ class Engine:
             request=attempt.request,
             idempotency_key=attempt.key,
             rejection_code=code if outcome != "cancelled" else None,
+            execution=self._execution(attempt, status_name, status, code),
             costs=self._attempt_costs(attempt, charge),
             retry_of=attempt.retry_of,
         )
@@ -610,6 +683,7 @@ class Engine:
             "idempotency_key": attempt.key,
             "artifacts": report["artifacts"],
             "measurements": report["measurements"],
+            "execution": {"status": "succeeded", "exit_code": attempt.exit_code},
             "costs": self._attempt_costs(attempt, attempt.charge),
             "retry_of": attempt.retry_of,
         }
@@ -812,14 +886,13 @@ class Engine:
             opened.sent_at,
             request=opened.request,
             idempotency_key=key,
-            costs={"turns": 1},
         )
         self._emit(
             "completion",
             {"status": "succeeded", "result": result},
             request=opened.request,
             attempt=name,
-            charge={},
+            charge={"trials": 0},  # the turn was charged with the proposal; nothing ran
         )
         return True
 
@@ -847,8 +920,9 @@ class Engine:
             request=opened.request,
             idempotency_key=key,
             rejection_code=code,
-            costs={"turns": 1},
         )
+        # A pointer is sent whole or not at all: cutting one could split an escape.
+        pointer = pointer if len(pointer) <= 256 else ""
         payload: dict[str, Any] = {
             "class": rejection_class,
             "code": code,
@@ -857,7 +931,7 @@ class Engine:
             "corrected": corrected,
         }
         if pointer:
-            payload["pointer"] = pointer[:256]
+            payload["pointer"] = pointer
         if raw is not None:
             payload["reply"] = raw
         self._emit("rejection", payload, request=opened.request, charge=charge)
@@ -872,7 +946,7 @@ class Engine:
             "corrections_left": left - 1,
         }
         if pointer:
-            correction["pointer"] = pointer[:256]
+            correction["pointer"] = pointer
         try:
             self._session.send(correction)
         except SessionLost:
@@ -890,7 +964,6 @@ class Engine:
             opened.sent_at,
             request=opened.request,
             rejection_code=code,
-            costs={"turns": 1},
         )
         self._emit(
             "rejection",

@@ -11,6 +11,12 @@
     "code": "oneOf",
     "pointer": "/artifacts/0"
   },
+  "bundle-cites-its-redaction.json": {
+    "base": "bundle-restricted",
+    "stage": "schema",
+    "code": "additionalProperties",
+    "pointer": ""
+  },
   "bundle-lineage-outside-interval.json": {
     "base": "bundle",
     "stage": "semantic",
@@ -22,6 +28,18 @@
     "stage": "semantic",
     "code": "semantic.interval_not_full",
     "pointer": "/ledger/interval"
+  },
+  "bundle-without-contract-revision.json": {
+    "base": "bundle",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
+  },
+  "campaign-broker-without-endpoints.json": {
+    "base": "campaign-model-backed",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/permissions"
   },
   "campaign-budget-order.json": {
     "base": "campaign",
@@ -35,6 +53,18 @@
     "code": "semantic.execution_not_declared",
     "pointer": "/execution/recorded"
   },
+  "campaign-empty-resolution.json": {
+    "base": "campaign",
+    "stage": "schema",
+    "code": "minProperties",
+    "pointer": "/measurement/resolution"
+  },
+  "campaign-endpoint-not-approved.json": {
+    "base": "campaign-model-backed",
+    "stage": "semantic",
+    "code": "semantic.endpoint_not_approved",
+    "pointer": "/policy/model/endpoint"
+  },
   "campaign-impossible-date.json": {
     "base": "campaign",
     "stage": "semantic",
@@ -47,17 +77,53 @@
     "code": "semantic.knob_not_in_platform",
     "pointer": "/task/allowed_edits/knobs/1"
   },
+  "campaign-model-without-prompt.json": {
+    "base": "campaign-model-backed",
+    "stage": "schema",
+    "code": "dependentRequired",
+    "pointer": "/policy"
+  },
+  "campaign-model-without-sampling.json": {
+    "base": "campaign-model-backed",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/policy/model"
+  },
   "campaign-objective-without-tolerance.json": {
     "base": "campaign",
     "stage": "schema",
     "code": "required",
     "pointer": "/measurement/objective"
   },
+  "campaign-ranked-cost-without-resolution.json": {
+    "base": "campaign",
+    "stage": "semantic",
+    "code": "semantic.resolution_missing",
+    "pointer": "/measurement/objective/costs/0"
+  },
   "campaign-task-of-another-campaign.json": {
     "base": "campaign",
     "stage": "semantic",
     "code": "semantic.campaign_mismatch",
     "pointer": "/task/campaign"
+  },
+  "campaign-unknown-grading-scope.json": {
+    "base": "campaign",
+    "stage": "schema",
+    "code": "enum",
+    "pointer": "/measurement/verification_scope/0"
+  },
+  "correction-code-of-another-class.json": {
+    "base": "correction",
+    "stage": "schema",
+    "code": "pattern",
+    "pointer": "/code"
+  },
+  "correction-invalid-pointer-escape.json": {
+    "base": "correction",
+    "stage": "schema",
+    "code": "pattern",
+    "pointer": "/pointer"
   },
   "correction-with-free-text.json": {
     "base": "correction",
@@ -70,6 +136,12 @@
     "stage": "semantic",
     "code": "semantic.emulation_flag",
     "pointer": "/emulated"
+  },
+  "execution-without-interpreter.json": {
+    "base": "execution-declared",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/runtimes"
   },
   "execution-zero-threads.json": {
     "base": "execution-declared",
@@ -95,6 +167,12 @@
     "code": "semantic.genesis_prev",
     "pointer": "/prev"
   },
+  "ledger-event-frozen-without-contracts.json": {
+    "base": "ledger-event-0",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/payload"
+  },
   "ledger-event-reservation-without-lease.json": {
     "base": "ledger-event-1",
     "stage": "schema",
@@ -106,6 +184,12 @@
     "stage": "schema",
     "code": "additionalProperties",
     "pointer": "/payload"
+  },
+  "observation-empty-remaining.json": {
+    "base": "observation",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/remaining"
   },
   "observation-metric-without-unit.json": {
     "base": "observation",
@@ -126,6 +210,12 @@
     "pointer": ""
   },
   "parse-integer-out-of-range.json": {
+    "base": "proposal-variant",
+    "stage": "parse",
+    "code": "format.integer_out_of_range",
+    "pointer": ""
+  },
+  "parse-integer-too-long-to-convert.json": {
     "base": "proposal-variant",
     "stage": "parse",
     "code": "format.integer_out_of_range",
@@ -209,11 +299,35 @@
     "code": "required",
     "pointer": ""
   },
+  "redaction-invalid-pointer-escape.json": {
+    "base": "redaction",
+    "stage": "schema",
+    "code": "pattern",
+    "pointer": "/entries/1/pointer"
+  },
   "redaction-unchanged-inventory.json": {
     "base": "redaction",
     "stage": "semantic",
     "code": "semantic.redaction_unchanged",
     "pointer": "/redacted_inventory"
+  },
+  "redaction-whole-record.json": {
+    "base": "redaction",
+    "stage": "schema",
+    "code": "minLength",
+    "pointer": "/entries/1/pointer"
+  },
+  "result-baseline-answering-a-request.json": {
+    "base": "result-baseline",
+    "stage": "schema",
+    "code": "not",
+    "pointer": ""
+  },
+  "result-baseline-with-failed-job.json": {
+    "base": "result-baseline",
+    "stage": "schema",
+    "code": "const",
+    "pointer": "/execution/status"
   },
   "result-baseline-with-rejection.json": {
     "base": "result-baseline",
@@ -223,15 +337,45 @@
   },
   "result-code-of-another-class.json": {
     "base": "result-regressed",
-    "stage": "semantic",
-    "code": "semantic.rejection_code_class",
+    "stage": "schema",
+    "code": "const",
     "pointer": "/rejection_code"
+  },
+  "result-empty-costs.json": {
+    "base": "result-rejected-format",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/costs"
   },
   "result-finished-before-started.json": {
     "base": "result-improved",
     "stage": "semantic",
     "code": "semantic.time_order",
     "pointer": "/finished"
+  },
+  "result-improved-without-request.json": {
+    "base": "result-improved",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
+  },
+  "result-policy-timeout-with-job.json": {
+    "base": "result-policy-timeout",
+    "stage": "semantic",
+    "code": "semantic.timeout_with_job",
+    "pointer": "/rejection_code"
+  },
+  "result-regressed-with-check-code.json": {
+    "base": "result-regressed",
+    "stage": "schema",
+    "code": "const",
+    "pointer": "/rejection_code"
+  },
+  "result-rejected-with-job.json": {
+    "base": "result-rejected-format",
+    "stage": "schema",
+    "code": "const",
+    "pointer": "/execution/status"
   },
   "result-rejection-without-class.json": {
     "base": "result-rejected-format",
@@ -245,10 +389,34 @@
     "code": "const",
     "pointer": "/rejection_class"
   },
+  "result-self-retry.json": {
+    "base": "result-improved",
+    "stage": "semantic",
+    "code": "semantic.self_retry",
+    "pointer": "/retry_of"
+  },
+  "result-success-with-failed-exit.json": {
+    "base": "result-improved",
+    "stage": "schema",
+    "code": "enum",
+    "pointer": "/execution/exit_code"
+  },
   "result-success-with-rejection.json": {
     "base": "result-improved",
     "stage": "schema",
     "code": "not",
+    "pointer": ""
+  },
+  "result-success-without-key.json": {
+    "base": "result-improved",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
+  },
+  "result-without-execution.json": {
+    "base": "result-improved",
+    "stage": "schema",
+    "code": "required",
     "pointer": ""
   },
   "review-record-wrong-count.json": {
@@ -275,17 +443,35 @@
     "code": "semantic.eligible_with_open_check",
     "pointer": "/eligible"
   },
+  "verdict-eligible-without-required-check.json": {
+    "base": "verdict-screening-l0",
+    "stage": "semantic",
+    "code": "semantic.eligible_without_required_check",
+    "pointer": "/eligible"
+  },
   "verdict-exclusion-not-declared.json": {
     "base": "verdict-excluded-scope",
     "stage": "semantic",
     "code": "semantic.exclusion_missing",
     "pointer": "/checks/4/status"
   },
+  "verdict-gain-not-representable.json": {
+    "base": "verdict-ranked-l1",
+    "stage": "semantic",
+    "code": "semantic.score_out_of_range",
+    "pointer": "/score/gain"
+  },
   "verdict-level-overstated.json": {
     "base": "verdict-screening-l0",
     "stage": "semantic",
     "code": "semantic.level_mismatch",
     "pointer": "/level"
+  },
+  "verdict-pass-without-evidence.json": {
+    "base": "verdict-ranked-l1",
+    "stage": "semantic",
+    "code": "semantic.pass_without_evidence",
+    "pointer": "/checks/0/evidence"
   },
   "verdict-ranked-at-l0.json": {
     "base": "verdict-screening-l0",

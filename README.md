@@ -22,11 +22,13 @@ Nothing in Phase A needs a model or a paid API. Nothing in this increment runs a
 - Sixteen versioned record contracts as JSON Schema files in [`schemas/v1`](schemas/v1), covering the campaign manifest, the policy wire protocol, results, verdicts and the evidence bundle.
 - Strict parsing, RFC 8785 canonical serialization and SHA-256 digests, so a record has exactly one identity.
 - Cross-field rules a schema cannot express, such as the independence level of a verdict and the arithmetic of a score.
+- Qualification of a verdict against the campaign it claims to grade: identity, permitted scope, coverage of the required checks, minimum levels and calibration.
 - The definition of the ledger hash chain and of the bundle anchor.
 - Valid and invalid example records in [`schemas/examples`](schemas/examples), each invalid one labelled with the reason it must be refused.
-- An offline `pilot` command to validate records.
+- A revision number and digest for the schema set, so a stored record states which schemas it was written under while v1 is provisional.
+- An offline `pilot` command to validate records and qualify verdicts.
 
-[`docs/contracts.md`](docs/contracts.md) describes each contract, the versioning rules and the known limitations.
+[`docs/contracts.md`](docs/contracts.md) describes each contract, the versioning rules and the known limitations. [`CONTRIBUTING.md`](CONTRIBUTING.md) describes how a change is reviewed and merged.
 
 ## What A2 adds
 
@@ -66,10 +68,22 @@ An invalid record is reported with the stage that refused it, a code and a JSON 
 .venv/bin/pilot validate schemas/examples/invalid/verdict-ranked-at-l0.json
 ```
 
+Validation looks at one record at a time. A verdict can be valid on its own and still not cover what its campaign requires. Qualify it against the frozen manifest:
+
+```bash
+.venv/bin/pilot qualify schemas/examples/valid/verdict-ranked-l1.json --campaign schemas/examples/valid/campaign.json
+```
+
 List the contracts this build understands, with the digest of each schema.
 
 ```bash
 .venv/bin/pilot schemas
+```
+
+Print the revision of the schema set and its digest. The exit status is 1 if a schema changed without a new revision entry.
+
+```bash
+.venv/bin/pilot schemas --revision
 ```
 
 Print the canonical digest of a JSON file. The campaign manifest's digest is the campaign's identity.

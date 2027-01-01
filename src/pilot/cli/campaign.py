@@ -164,6 +164,7 @@ def describe(state: State, store: CampaignStore) -> dict[str, Any]:
         "campaign": store.campaign,
         "manifest": store.manifest_digest,
         "seed": state.seed,
+        "contracts": state.contracts,
         "events": state.count,
         "head": state.head,
         "phase": phase,
@@ -183,7 +184,10 @@ def describe(state: State, store: CampaignStore) -> dict[str, Any]:
 
 def _summary(state: State, store: CampaignStore, out: Any) -> None:
     info = describe(state, store)
-    for key in ("campaign", "manifest", "seed", "events", "head", "phase"):
+    for key in ("campaign", "manifest", "seed"):
+        print(f"{key:<12} {info[key]}", file=out)
+    print(f"{'contracts':<12} v1 revision {info['contracts']['revision']}", file=out)
+    for key in ("events", "head", "phase"):
         print(f"{key:<12} {info[key]}", file=out)
     print(f"{'baseline':<12} {info['baseline'] or '-'}", file=out)
     print(f"{'incumbent':<12} {info['incumbent'] or '-'}", file=out)

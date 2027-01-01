@@ -29,11 +29,41 @@ Every record is a JSON object whose `schema` member names its contract.
 
 A record passes three stages in order. A later stage runs only if the earlier ones pass.
 
-1. **Parse.** The text must be one unambiguous JSON value. Duplicate keys, `NaN` and `Infinity`, numbers that overflow a double, integers beyond ±(2^53 − 1), unpaired surrogates and invalid UTF-8 are refused.
+1. **Parse.** The text must be one unambiguous JSON value. Duplicate keys, `NaN` and `Infinity`, numbers beyond ±(2^53 − 1), nesting deeper than 64 levels, unpaired surrogates and invalid UTF-8 are refused.
 2. **Schema.** The record must conform to the JSON Schema (Draft 2020-12) for its contract. Unknown contracts and unknown members are refused.
 3. **Semantic.** Rules across members that a schema cannot express, listed under each contract below.
 
 Each problem is reported as a stage, a code, a JSON Pointer and a message. Messages name fields and rules and never repeat a value from the record, so a report about a private campaign can be logged.
+
+Validation returns problems; it does not raise. That holds for text of any content within the size limit and for a record built in memory, including one that holds `NaN`, an oversized integer or a value that is not a JSON type.
+
+### One rule for numbers
+
+A number is finite and at most 2^53 − 1 in magnitude, however it is spelled: `9007199254740992`, `9007199254740992.0` and `1e16` are all refused with `format.integer_out_of_range`. Above that bound a double cannot tell neighbouring integers apart, and the canonical form of such a value is an integer literal that could not be read back.
+
+The rule is applied in three places, and they agree:
+
+| Path | Function |
+| --- | --- |
+| Text | `strict_loads` |
+| A record built in memory | `check_value`, which `check_record` runs first |
+| Serialization | `canonical_bytes` |
+
+So a value one of them accepts is accepted by all three, its canonical form parses back to the same value, and an accepted record always has a digest. An integer written with a fraction or an exponent (`2.0`, `2e0`) is the integer `2` everywhere: to the schema, to the hash and to code that reads a sequence number.
+
+### What standalone validation cannot show
+
+`pilot validate` and `check_record` see one record. They show that a record is consistent with itself. They cannot show that it is consistent with another record:
+
+| Question | Needs | Answered by |
+| --- | --- | --- |
+| Does this verdict cover the checks its campaign requires? | The frozen manifest | `qualify_verdict`, `pilot qualify` |
+| Does this bundle list everything its verdict cites? | The verdict | `bundle_gaps` |
+| Does this redaction record fit the two bundles it names? | Both bundle indexes | `redaction_mismatch` |
+| Does this bundle match what the reviewer recorded? | The review record | `anchor_mismatch` |
+| Do the cited objects exist and hash to their digests? | The objects | `pilot verify` (A4) |
+
+A record that passes standalone validation is well formed. It is not thereby evidence of anything.
 
 ## Identity and digests
 
@@ -50,21 +80,39 @@ The digest of the frozen campaign manifest identifies the campaign. Every ledger
 - The policy wire protocol has its own version, `pilot.policy/v1`. The controller offers versions in `hello`; the policy picks one in `ready`.
 - **The v1 contracts are provisional until the Phase A acceptance report.** PRs A2 to A4 may amend them without a version change. After acceptance they are frozen.
 
-### Amendments made in PR A2
+### Revisions while v1 is provisional
 
-Building the controller showed what the A1 contracts lacked. Each change is additive except the last two.
+A contract name carries only the major version, so two records named `pilot.result/v1` may have been written under different schemas while v1 is still changing. The schema set therefore has a revision number.
+
+- [`schemas/v1/revision.json`](../schemas/v1/revision.json) records the current revision and a history. Each entry has a number, a one-line summary and the digest of the schema set at that revision.
+- The digest covers every `*.schema.json` file of the version, the shared definitions included.
+- `pilot schemas --revision` prints the revision and the digest, and exits 1 if the schemas no longer match the last history entry. A test does the same, so a schema cannot change without a new entry.
+- A persisted record states what it was written under in a `contracts` member: `{"revision": N, "digest": "sha256:..."}`. The bundle index carries it, and so does the first event of a ledger. The controller refuses to continue a ledger that was written under another revision.
+
+To amend a schema: edit it, add a history entry, and copy the digest `pilot schemas --revision` prints into the entry.
+
+| Revision | Change |
+| --- | --- |
+| 1 | First review draft (PR A1 as first submitted). |
+| 2 | Changes from the independent review of PR A1. They are marked "revision 2" below. |
+| 3 | Amendments made in PR A2, listed below. |
+
+### Revision 3: amendments made in PR A2
+
+Building the controller showed what the contracts lacked. Each change is additive except the two marked as changed.
 
 | Contract | Change |
 | --- | --- |
 | `pilot.campaign/v1` | `measurement.objective` names the costs a visible grade compares and the gating tolerance. `policy.roles` fixes the role set. |
 | `pilot.platform/v1` | A knob may not be named in a protected namespace (`sdc.`, `constraints.`, `checks.`, `grader.`, `workload.`, `budgets.`, `limits.`). |
 | `pilot.observation/v1` | `last` reports what became of the previous request. `read` carries the content of a granted read. |
-| `pilot.result/v1` | New outcome `baseline`. `request` is optional, because the baseline answers none. |
+| `pilot.result/v1` | New outcome `baseline`, from a job that succeeded. It names no request and no idempotency key. `request` is optional only for the baseline and for what becomes of its job; every outcome a reply produces still requires it. |
 | `pilot.close/v1` | New reasons `infrastructure` and `unqualified_baseline`. |
-| Rejection codes | New code `infrastructure.step_timeout`. |
 | `pilot.ledger-event/v1` | New member `request`. The payload of every kind the controller writes is now defined and closed. |
 | `pilot.ledger-event/v1` | **Changed:** a `campaign_frozen` payload holds the seed, not a copy of the manifest digest. |
 | `pilot.ledger-event/v1` | **Changed:** a `completion` cites the worker's report; the attempt's result is cited by the grade that follows. |
+| `pilot.ledger-event/v1` | A `campaign_frozen` payload states the `contracts` revision the ledger is written under. A `completion` may state the `exit_code` the worker reported. A rejection's `pointer` is the shared RFC 6901 pointer. |
+| `pilot.campaign/v1` | Every cost named in `measurement.objective` must have a reporting resolution (`semantic.resolution_missing`). |
 
 ## Campaign manifest
 
@@ -75,9 +123,20 @@ Building the controller showed what the A1 contracts lacked. Each change is addi
 | `task` | The embedded `pilot.task/v1`. |
 | `platform` | The embedded `pilot.platform/v1`. |
 | `execution` | The embedded `pilot.execution/v1`, with `recorded` set to `declared`. |
-| `measurement` | Seeds, scorer revision, reporting resolution per metric, timeouts and verification scope. `objective` lists the positive cost metrics a visible grade compares and the gating tolerance a gain must clear (§4 A5, §15.2). A campaign without an objective validates but cannot be run. |
-| `policy` | Policy name, kind, build, protocols and roles. A model-backed policy adds its provider, revision, sampling settings and whether constrained sampling is available and requested. |
+| `measurement` | Seeds, scorer revision, reporting resolution per metric, timeouts and the grading scopes (`development`, `final`) a verdict of this campaign may claim. `objective` lists the positive cost metrics a visible grade compares and the gating tolerance a gain must clear (§4 A5, §15.2). A campaign without an objective validates but cannot be run. |
+| `policy` | Policy name, kind, build, protocols and roles. A model-backed policy adds its adapter, prompt digest, provider, model revision, endpoint, sampling settings and whether constrained sampling is available and requested. |
 | `permissions` | Policy network access: `none`, or `broker` with the approved endpoints. |
+
+### A complete profile (revision 2)
+
+A manifest is complete when nothing that can change a result is left to a default. The schema and the rules below enforce these conditions:
+
+| Profile | Condition |
+| --- | --- |
+| Execution | `runtimes` records at least the `python` interpreter that runs the harness. Images are pinned by digest; thread counts are stated per trial and per tool. |
+| Measurement | `resolution` has an entry for every cost the objective names, and at least one entry in any case. |
+| Model-backed policy | `adapter`, `prompt`, and a `model` with `provider`, `revision`, `endpoint`, `sampling` and `constrained_sampling`. `sampling` lists every setting sent to the provider; a setting left to the provider's default is recorded as `null`, not omitted. |
+| Permissions | `broker` lists at least one endpoint, and the model's endpoint is among them. `none` lists no endpoints. |
 
 Semantic rules:
 
@@ -87,7 +146,7 @@ Semantic rules:
 - A numeric knob needs `min` ≤ `max`; an integer knob needs whole bounds.
 - `max_promotions` ≤ `max_proposals` ≤ `max_turns`.
 - A step timeout cannot exceed the episode timeout.
-- A model-backed policy needs brokered network access.
+- A model-backed policy needs brokered network access, and its endpoint must be one of the approved endpoints.
 - If the host and container architectures differ, `emulated` must be true.
 - No platform knob is named in a protected namespace. Constraints, checks, workloads and quotas are not knobs, so no proposal can reach them (§5).
 
@@ -157,6 +216,12 @@ Beside the evidence and the legal actions, an observation may carry two members 
 
 A correction carries a rejection class, a code, an optional JSON Pointer into the policy's own reply, and the number of corrections left. It has no free-text member, so it cannot carry hidden data back to a policy.
 
+The class is `format` or `policy`, and the code must belong to it: a `format` correction cannot carry `policy.stale_parent` (revision 2).
+
+### JSON Pointers (revision 2)
+
+`correction.pointer` and a redaction entry's `pointer` share one definition, which follows [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901): a pointer is empty or a sequence of `/`-prefixed tokens, and a `~` may only appear in the escapes `~0` and `~1`. `/~2` and `/a~` are refused. A redaction pointer is never empty, because it names a member and not the whole record.
+
 ## Result
 
 Each attempt has one `outcome` and, when it failed, one `rejection_class` (§14 G4). The schema enforces the pairing:
@@ -169,7 +234,62 @@ Each attempt has one `outcome` and, when it failed, one `rejection_class` (§14 
 | `regressed`, `check_failed` | `engineering` |
 | `infrastructure_error`, `timed_out` | `infrastructure` |
 
-`rejection_code` is optional and must belong to the stated class. `costs` records everything the attempt was charged, including a rejected or stale reply. `retry_of` links a retry to the attempt it repeats. `sampling.constrained` records whether provider-side constrained sampling was in effect, or null when that could not be confirmed (§14 G1).
+`retry_of` links a retry to the attempt it repeats, and never names the attempt itself. `sampling.constrained` records whether provider-side constrained sampling was in effect, or null when that could not be confirmed (§14 G1).
+
+### Codes (revision 2)
+
+`rejection_code` is optional. When present it must agree with the outcome, not only with the class:
+
+| Outcome | Permitted codes |
+| --- | --- |
+| `rejected_format` | `format.*` |
+| `rejected_policy` | `policy.*` |
+| `regressed` | `engineering.regression` |
+| `check_failed` | `engineering.check_failed` |
+| `timed_out` | `infrastructure.policy_timeout`, `infrastructure.step_timeout` |
+| `infrastructure_error` | any other `infrastructure.*` |
+
+### Identity of the proposal (revision 2)
+
+`idempotency_key` is required for every outcome that carried out a proposal: `improved`, `neutral`, `regressed`, `check_failed`, `pruned`, `read`, `stopped`, `abstained` and `rejected_policy`. It is absent only when no proposal was read: a reply that could not be parsed, or one that never arrived.
+
+### Execution status (revision 2)
+
+`execution` is required. It records what became of the job the attempt sent to a worker (§5: exit status).
+
+| Member | Content |
+| --- | --- |
+| `status` | `not_dispatched`, `succeeded`, `failed`, `timed_out`, `cancelled`, `lost` or `quarantined`. |
+| `exit_code` | Exit status of the flow process, 0 to 255. Null when nothing ran or the worker did not report one. |
+
+The schema ties it to the outcome:
+
+| Outcome | Status |
+| --- | --- |
+| `rejected_format`, `rejected_policy`, `read`, `stopped`, `abstained` | `not_dispatched` |
+| `improved`, `neutral`, `regressed` | `succeeded` |
+| `check_failed` | `succeeded` or `failed` |
+| `timed_out` | `timed_out`, or `not_dispatched` when it was the reply that timed out |
+| `cancelled` | `cancelled` or `not_dispatched` |
+| `pruned`, `infrastructure_error` | any |
+
+A `succeeded` job has exit code 0 or null, a `failed` one anything but 0, and an attempt that dispatched nothing has none. A step-timeout code needs a job; a reply-timeout code needs there to be none.
+
+### Costs (revision 2)
+
+`costs` records everything the attempt was charged, including a rejected or stale reply. Six members are always present: `turns`, `proposals`, `promotions`, `trials`, `cpu_seconds` and `wall_seconds`. A zero is therefore stated and never implied by absence.
+
+| Value | Meaning |
+| --- | --- |
+| `0` | Nothing was used. |
+| `null` (times only) | The worker did not report it. Unknown, not zero. |
+| absent (`tokens_in`, `tokens_out`, `spend_micros`) | Not metered: the policy is not model-backed. |
+
+A result that names a model revision must state `tokens_in` and `tokens_out`. A count is never null.
+
+An observation's `remaining` always states the three budgets every task sets: `turns`, `proposals` and `promotions`. A member for an optional budget is present exactly when the task sets that budget; absent means unlimited, never zero.
+
+A ledger event's `reservation` and `charge` are changes to the account. Each has at least one member, and a member that is absent was not changed.
 
 ## Verdict
 
@@ -181,10 +301,36 @@ Semantic rules:
 
 - `level` is the lowest level achieved across the required checks, or null if a required check did not run.
 - A candidate is `eligible` only if every required check passed at or above its requested level. A failed, inconclusive, missing or excluded required check blocks eligibility.
+- A check that passed cites at least one evidence digest, whether or not the verdict carries a score (revision 2). A check that failed, was missing or was excluded may cite none.
+- A verdict with no required check is diagnostic. It makes nothing eligible and carries no score (revision 2).
 - An `excluded` check must have an entry in `exclusions`, and an exclusion must name a check. An exclusion is never a pass.
 - A check that ran has an achieved level; one that did not has none.
 - A `score` requires eligibility and an aggregate level of L1 or higher. An L0 verdict may be eligible for screening but cannot be ranked (§15.1).
 - Each `log_ratio` must equal ln(baseline / candidate), `log_gain` the mean of the three, and `gain` its exponential (§15.2). The 10 ns example of §15 is a shipped example and a test.
+- The arithmetic is checked as a difference of logarithms, which is finite for any two positive costs. Costs so far apart that no gain can express them are reported as `semantic.score_out_of_range` (revision 2).
+
+### Qualifying a verdict against its campaign (revision 2)
+
+The rules above make a verdict consistent with itself. They cannot make it sufficient. A verdict that lists one passing check is valid on its own, and worthless if the campaign required five. Nor can a verdict alone show that its campaign permits final grading.
+
+`qualify_verdict(verdict, manifest)` and `pilot qualify VERDICT --campaign MANIFEST` check the pair. Both records must first pass standalone validation. Problems are reported with stage `qualification`.
+
+| Rule | Code |
+| --- | --- |
+| The verdict names this campaign. | `qualification.campaign_mismatch` |
+| Its `manifest` is the digest of this manifest. | `qualification.manifest_mismatch` |
+| Its `scope` is in `measurement.verification_scope`. | `qualification.scope_not_permitted` |
+| Every check of the task appears in the verdict. | `qualification.check_not_covered` |
+| The verdict has no check the task does not define. | `qualification.unknown_check` |
+| Each check is marked `required` as the task marks it. | `qualification.required_flag_mismatch` |
+| A verdict that carries a score, or makes a candidate eligible in the `final` scope, reached the task's `min_level` on every required check. | `qualification.level_below_minimum` |
+| A score needs a task with a `tolerance_report`. | `qualification.uncalibrated` |
+| A score states its costs in the platform's units of energy, time and area. | `qualification.unit_mismatch` |
+| The manifest is itself a valid record. | `qualification.manifest_invalid` |
+
+A development verdict below the minimum level and without a score still qualifies. That is the L0 screening use of §5: it may prune and diagnose, and it cannot rank.
+
+Qualification does not open the evidence a verdict cites, rerun a check or confirm that the calibration report exists. Those need the artifacts and belong to the grader and to `pilot verify` in A4.
 
 ## Ledger
 
@@ -197,6 +343,8 @@ digest = SHA-256( raw32(prev) || canonical(event without its digest member) )
 `prev` is the previous event's digest. The first event of a campaign uses 32 zero bytes. The hashed body includes `sequence`, `campaign`, `event` and `prev` itself.
 
 `verify_chain` walks an ordered run of events and returns the first fault: `sequence` (a gap, repeat or reordering), `campaign`, `prev` (a broken link) or `digest` (changed content). A segment is verified from its retained predecessor digest.
+
+A sequence number is read as the integer it stands for. An event whose `sequence` is spelled `2.0` has the same digest as one spelled `2`, passes the schema, and verifies in a chain (revision 2).
 
 A clean chain shows internal consistency only. It cannot show that the tail was dropped or that the whole chain was rewritten; tests demonstrate both. That needs the review record.
 
@@ -227,13 +375,26 @@ A chain of valid events can still describe a history no controller could have wr
 
 `pilot.bundle/v1` is the index of an export. It lists the manifest, the ledger interval with its bounds and head, the selected candidate and its lineage, the verdicts, and every cited artifact with its digest, length and role.
 
+- `contracts` states the schema revision the bundle was written under (revision 2).
 - An artifact is either included, with a `path`, or `withheld`, with a reason. A withheld object is unverified.
+- The artifact list covers everything a carried verdict depends on: the artifacts it graded and the evidence each of its checks cites. `bundle_gaps(bundle, verdict)` returns the pointers into the verdict that the bundle does not account for. The example bundle lists the six reports its ranked verdict cites, and a test holds the two together (revision 2).
 - `ledger.interval` is `full` or `segment`. A full interval starts at sequence 0 from the genesis value. Claims about total cost, discarded attempts or winner selection need a full interval.
 - `inventory` is the canonical digest of the index with the `inventory` member removed, so it binds every other member.
 
 `pilot.review-record/v1` holds the manifest digest, the ledger bounds and head, the event count and the inventory digest, and is kept outside the bundle under separate control. `anchor_mismatch(bundle, review)` lists the members that differ.
 
 `pilot.redaction/v1` lists each field and artifact replaced in a restricted export, with the replacement and the reason, and binds the redacted inventory to the original one. It never carries the private value.
+
+### Order of a restricted export (revision 2)
+
+The redaction record is detached (§18: "a separately recorded redaction manifest"). A bundle index has no member that cites it. In revision 1 the index could carry the record's digest while the record carried the index's inventory, which neither could be computed first.
+
+1. The original bundle index is final. Its inventory is computed.
+2. The restricted index is written, with private artifacts withheld and private fields replaced. Its inventory is computed.
+3. The redaction record is written. It names both inventories.
+4. The review record of the restricted export is written. It anchors the restricted inventory and cites the redaction record by digest in its `redaction` member.
+
+`redaction_mismatch(redaction, original, restricted)` returns the pointers into the record that the two indexes do not bear out: an inventory that does not match, or an artifact listed as removed that the original never had or the export still includes. The examples `bundle`, `bundle-restricted`, `redaction` and `review-record-restricted` form one consistent set.
 
 ## Decisions made in A1
 
@@ -246,7 +407,11 @@ The plan leaves these open. Each is a choice to review, and each can still chang
 | A result has an explicit `outcome` enum paired with the rejection class. | §14 G4 asks for one outcome and an optional class per attempt; the pairing makes mislabelled attempts unrepresentable. |
 | A reply timeout is classed as `infrastructure`. | §14 G4 has no class for it, and it is not evidence about engineering quality. |
 | Money is an integer count of millionths of a declared currency. | Avoids floating-point money in hashed records. |
-| Integers are limited to ±(2^53 − 1). | RFC 8785 numbers are doubles; a larger integer has no exact canonical form. |
+| Every number is limited to ±(2^53 − 1), whatever its spelling. | RFC 8785 numbers are doubles. Above the bound a double cannot separate neighbouring integers, and its canonical form is an integer literal that a reader limited to exact integers must refuse. One bound for all spellings is the only rule under which accepting, serializing and reading back agree. Any physical quantity fits by choice of unit. |
+| A time that was not measured is `null`; a count is never null. | §5 asks for actual resources to be debited. A worker that is lost cannot report its CPU time, and recording zero would understate the cost. Counts are the controller's own and are always known. |
+| The exit status is a `status` and a nullable `exit_code`. | §5 lists an exit status. A worker reached over MCP reports a job state and may not expose the process exit code. |
+| A development verdict below the task's minimum level qualifies if it carries no score. | §5 permits L0 for screening, diagnosis and pruning. Requiring the minimum level of every verdict would leave no record for those uses. |
+| The schema set has a revision number and digest, recorded in `schemas/v1/revision.json`. | While v1 is provisional, a name such as `pilot.result/v1` does not say which schema a stored record was written under. |
 | `max_promotions` ≤ `max_proposals` ≤ `max_turns`. | Every promotion follows a proposal and every proposal takes a turn, as in the §16 envelopes. |
 | A score needs L1; eligibility alone does not. | §5 allows L0 for screening and requires L1 for rankings. |
 | The event digest covers `prev` twice: as raw bytes and as a member. | The raw prefix follows §18; keeping the member in the body costs nothing and removes a special case. |
@@ -254,6 +419,9 @@ The plan leaves these open. Each is a choice to review, and each can still chang
 
 ## Known limitations
 
+- **Standalone validation is not qualification.** See "What standalone validation cannot show". `pilot validate` accepts a verdict that omits required checks; `pilot qualify` does not.
+- **Qualification does not open evidence.** It checks that a passing check cites evidence and that the verdict covers the task. Whether the cited objects exist and say what is claimed is for the grader and `pilot verify` (A4).
+- **`remaining` is checked by the controller, not the schema.** That an optional budget's member is present exactly when the task sets it is enforced by the controller that writes the observation, and by a test of it.
 - **No bundle verifier.** `verify_chain`, `inventory_digest` and `anchor_mismatch` are the building blocks. Walking a bundle on disk and checking artifact bytes is `pilot verify` in A4.
 - **Three ledger payloads are still open:** `charge`, `final_grade` and `export`, which later components write.
 - **The worker's job report has no contract yet.** Its shape is checked in code and is bound to a schema with the SiPath worker in A3.

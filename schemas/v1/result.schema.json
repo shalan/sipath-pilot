@@ -13,6 +13,7 @@
     "artifacts",
     "measurements",
     "revisions",
+    "execution",
     "costs",
     "retry_of",
     "started",
@@ -26,7 +27,7 @@
       "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
     },
     "idempotency_key": {
-      "description": "Absent when the reply could not be parsed far enough to read a key.",
+      "description": "The key of the proposal this attempt carried out. Absent only when no proposal was read: the reply could not be parsed, or none arrived.",
       "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
     },
     "attempt": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
@@ -51,9 +52,39 @@
         "model": { "$ref": "urn:sipath-pilot:v1:common#/$defs/text" }
       }
     },
+    "execution": {
+      "description": "What became of the job this attempt sent to a worker (plan section 5: exit status).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "exit_code"],
+      "properties": {
+        "status": {
+          "description": "not_dispatched: the attempt sent nothing to a worker. lost: the worker no longer knows the job. quarantined: the work was set aside because its identity did not match.",
+          "enum": ["not_dispatched", "succeeded", "failed", "timed_out", "cancelled", "lost", "quarantined"]
+        },
+        "exit_code": {
+          "description": "Exit status of the flow process. Null when nothing ran or the worker did not report one.",
+          "oneOf": [{ "type": "integer", "minimum": 0, "maximum": 255 }, { "type": "null" }]
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "status": { "const": "not_dispatched" } } },
+          "then": { "properties": { "exit_code": { "type": "null" } } }
+        },
+        {
+          "if": { "properties": { "status": { "const": "succeeded" } } },
+          "then": { "properties": { "exit_code": { "enum": [0, null] } } }
+        },
+        {
+          "if": { "properties": { "status": { "const": "failed" } } },
+          "then": { "properties": { "exit_code": { "not": { "const": 0 } } } }
+        }
+      ]
+    },
     "costs": {
       "description": "Everything this attempt was charged, including a rejected or stale reply.",
-      "$ref": "urn:sipath-pilot:v1:common#/$defs/resources"
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/costs"
     },
     "sampling": {
       "description": "Effective sampling settings for a model-backed reply.",
@@ -85,29 +116,154 @@
       "if": { "properties": { "outcome": { "const": "rejected_format" } } },
       "then": {
         "required": ["rejection_class"],
-        "properties": { "rejection_class": { "const": "format" } }
+        "properties": {
+          "rejection_class": { "const": "format" },
+          "rejection_code": { "pattern": "^format\\." }
+        }
       }
     },
     {
       "if": { "properties": { "outcome": { "const": "rejected_policy" } } },
       "then": {
         "required": ["rejection_class"],
-        "properties": { "rejection_class": { "const": "policy" } }
+        "properties": {
+          "rejection_class": { "const": "policy" },
+          "rejection_code": { "pattern": "^policy\\." }
+        }
       }
     },
     {
-      "if": { "properties": { "outcome": { "enum": ["regressed", "check_failed"] } } },
+      "if": { "properties": { "outcome": { "const": "regressed" } } },
       "then": {
         "required": ["rejection_class"],
-        "properties": { "rejection_class": { "const": "engineering" } }
+        "properties": {
+          "rejection_class": { "const": "engineering" },
+          "rejection_code": { "const": "engineering.regression" }
+        }
       }
     },
     {
-      "if": { "properties": { "outcome": { "enum": ["infrastructure_error", "timed_out"] } } },
+      "if": { "properties": { "outcome": { "const": "check_failed" } } },
       "then": {
         "required": ["rejection_class"],
-        "properties": { "rejection_class": { "const": "infrastructure" } }
+        "properties": {
+          "rejection_class": { "const": "engineering" },
+          "rejection_code": { "const": "engineering.check_failed" },
+          "execution": { "properties": { "status": { "enum": ["succeeded", "failed"] } } }
+        }
       }
+    },
+    {
+      "if": { "properties": { "outcome": { "const": "infrastructure_error" } } },
+      "then": {
+        "required": ["rejection_class"],
+        "properties": {
+          "rejection_class": { "const": "infrastructure" },
+          "rejection_code": {
+            "pattern": "^infrastructure\\.",
+            "not": { "enum": ["infrastructure.policy_timeout", "infrastructure.step_timeout"] }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "outcome": { "const": "timed_out" } } },
+      "then": {
+        "required": ["rejection_class"],
+        "properties": {
+          "rejection_class": { "const": "infrastructure" },
+          "rejection_code": {
+            "enum": ["infrastructure.policy_timeout", "infrastructure.step_timeout"]
+          },
+          "execution": { "properties": { "status": { "enum": ["timed_out", "not_dispatched"] } } }
+        }
+      }
+    },
+    {
+      "description": "An attempt that carried out a proposal names the proposal's key. The baseline and its retries answer no request and have none.",
+      "if": {
+        "required": ["request"],
+        "properties": {
+          "outcome": {
+            "enum": [
+              "improved",
+              "neutral",
+              "regressed",
+              "check_failed",
+              "pruned",
+              "read",
+              "stopped",
+              "abstained",
+              "rejected_policy"
+            ]
+          }
+        }
+      },
+      "then": { "required": ["idempotency_key"] }
+    },
+    {
+      "description": "Only the baseline and what becomes of its job answer no request. Every outcome a reply produces names the request it answers.",
+      "if": {
+        "properties": {
+          "outcome": {
+            "enum": [
+              "improved",
+              "neutral",
+              "regressed",
+              "pruned",
+              "read",
+              "stopped",
+              "abstained",
+              "rejected_format",
+              "rejected_policy"
+            ]
+          }
+        }
+      },
+      "then": { "required": ["request"] }
+    },
+    {
+      "if": { "properties": { "outcome": { "const": "baseline" } } },
+      "then": {
+        "not": { "anyOf": [{ "required": ["request"] }, { "required": ["idempotency_key"] }] }
+      }
+    },
+    {
+      "description": "An attempt that ran nothing has no job.",
+      "if": {
+        "properties": {
+          "outcome": {
+            "enum": ["rejected_format", "rejected_policy", "read", "stopped", "abstained"]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "execution": { "properties": { "status": { "const": "not_dispatched" } } }
+        }
+      }
+    },
+    {
+      "description": "A measured outcome comes from a job that finished.",
+      "if": {
+        "properties": { "outcome": { "enum": ["baseline", "improved", "neutral", "regressed"] } }
+      },
+      "then": {
+        "properties": { "execution": { "properties": { "status": { "const": "succeeded" } } } }
+      }
+    },
+    {
+      "if": { "properties": { "outcome": { "const": "cancelled" } } },
+      "then": {
+        "properties": {
+          "execution": { "properties": { "status": { "enum": ["cancelled", "not_dispatched"] } } }
+        }
+      }
+    },
+    {
+      "description": "A model-backed reply states its token counts.",
+      "if": { "properties": { "revisions": { "required": ["model"] } } },
+      "then": { "properties": { "costs": { "required": ["tokens_in", "tokens_out"] } } }
     },
     {
       "if": {

@@ -75,7 +75,9 @@ class JobStatus:
     """What a worker holds for a lease.
 
     ``report`` is set once the job has succeeded. ``code`` and ``transient``
-    describe a failure. ``costs`` is what the job has used so far.
+    describe a failure. ``costs`` is what the job has used so far; a time the
+    worker cannot report is left out, never given as zero. ``exit_code`` is
+    the exit status of the flow process, or None if the worker has none to give.
     """
 
     job: str
@@ -86,6 +88,7 @@ class JobStatus:
     code: str | None = None
     transient: bool = False
     costs: Mapping[str, Any] = field(default_factory=dict)
+    exit_code: int | None = None
 
     @property
     def finished(self) -> bool:
