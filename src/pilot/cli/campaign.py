@@ -20,6 +20,7 @@ from pilot.controller.clock import MAX_POLL_SECONDS, interval_problem
 from pilot.controller.engine import Engine, EngineError, PreflightFailed, freeze
 from pilot.controller.state import LedgerError, State, replay
 from pilot.controller.store import LEDGER_FILE, CampaignStore, StoreError
+from pilot.workers.base import SettingsError
 from pilot.workers.sim import SimWorker
 
 EXIT_OK = 0
@@ -87,8 +88,8 @@ def _execute(root: Path, store: CampaignStore, binding: dict[str, Any]) -> int:
             # unusable ones before it creates anything. The worker is made
             # before the engine reads or writes: no job, no event.
             return _fail(
-                f"{root}: the worker's settings cannot be used: {exc}. No job was started; "
-                f"correct them in {BINDING}, then run 'pilot resume'",
+                f"{root}: the worker's settings cannot be used: {_unusable(exc)}. No job was "
+                f"started; correct them in {BINDING}, then run 'pilot resume'",
                 EXIT_USAGE,
             )
         except EngineError as exc:
@@ -169,8 +170,88 @@ def _worker_fault(kind: str, manifest: dict[str, Any], config: Any) -> tuple[str
         with tempfile.TemporaryDirectory() as scratch:
             SimWorker(Path(scratch) / "worker", manifest, config)
     except (ValueError, TypeError) as exc:
-        return f"the worker's settings cannot be used: {exc}", EXIT_USAGE
+        return f"the worker's settings cannot be used: {_unusable(exc)}", EXIT_USAGE
     return None
+
+
+def _unusable(exc: Exception) -> str:
+    """What to say of settings a worker refused, without repeating any of them.
+
+    A worker's own refusal names the setting and what is expected of it and
+    nothing that was supplied. Any other exception may carry a supplied
+    value in its text, so its text is not shown.
+    """
+    if isinstance(exc, SettingsError):
+        return str(exc)
+    return "they are not settings this worker can read"
+
+
+WORKER_SHAPE = (
+    f'"worker" in {BINDING} must be an object that holds the worker\'s settings as an '
+    'object under "config"'
+)
+
+
+def _binding_problem(binding: dict[str, Any]) -> str | None:
+    """Why a saved binding cannot be used, as far as the binding alone shows it.
+
+    The interval comes first and keeps its own words. What the worker's
+    settings must be is the worker's to say, once the manifest is at hand.
+    Here they must be an object: ``null`` in the file is not "no settings",
+    which only a caller of the worker's constructor can say.
+    """
+    problem = interval_problem(binding.get("poll_interval", 0.5))
+    if problem:
+        return f'"poll_interval" in {BINDING} {problem}'
+    policy = binding.get("policy")
+    if not (isinstance(policy, list) and policy and all(isinstance(word, str) for word in policy)):
+        return f'"policy" in {BINDING} must be the policy command, a list of words'
+    worker = binding.get("worker")
+    if not isinstance(worker, dict) or not isinstance(worker.get("config"), dict):
+        return f"the worker's settings cannot be used: {WORKER_SHAPE}"
+    if worker.get("kind", "sim") != "sim":
+        return (
+            f'the worker\'s settings cannot be used: "kind" of "worker" in {BINDING} names '
+            "no worker of this version"
+        )
+    return None
+
+
+def _saved(root: Path) -> tuple[dict[str, Any], str | None]:
+    """The binding ``run`` saved, and why it cannot be used. Read once, and strictly.
+
+    The file is read as ``run`` reads a settings file: a repeated key, a
+    number that is not finite or beyond 2**53 - 1 and text that is not JSON
+    are refused, because each of them reads differently to different
+    readers. Nothing is taken from a file that is refused. A file that is
+    not there gives an empty binding and no fault: that directory is
+    reported as not started here, once the ledger has been looked at.
+
+    One exception keeps an older diagnostic. A saved interval written as a
+    number no strict reader accepts (``NaN``, ``1e999``) is still reported
+    as an unusable interval, which is what it is.
+    """
+    try:
+        data = (root / BINDING).read_bytes()
+    except FileNotFoundError:
+        return {}, None
+    except OSError as exc:
+        return {}, f"{BINDING} cannot be read: {exc.strerror}"
+    try:
+        binding = strict_loads(data)
+    except FormatError as exc:
+        try:
+            loose = json.loads(data)
+        except (ValueError, RecursionError):
+            loose = None
+        if isinstance(loose, dict):
+            problem = interval_problem(loose.get("poll_interval", 0.5))
+            if problem:
+                return {}, f'"poll_interval" in {BINDING} {problem}'
+        return {}, f"{BINDING} is not the strict JSON that 'pilot run' wrote ({exc})"
+    if not isinstance(binding, dict):
+        return {}, f"{BINDING} must hold an object"
+    return binding, _binding_problem(binding)
 
 
 def _binding(root: Path) -> dict[str, Any]:
@@ -193,14 +274,14 @@ def _resume(args: argparse.Namespace) -> int:
     # run.json is read once, here. This copy is the one that is checked and
     # the one the campaign runs with: a file that changes while the ledger is
     # opened changes nothing about this run.
-    binding = _binding(root)
-    # The saved interval is checked before the ledger is opened, the worker
-    # made or the policy started. A directory that holds no ledger is
-    # reported as that, below.
-    problem = interval_problem(binding.get("poll_interval", 0.5))
+    binding, problem = _saved(root)
+    # Everything the file alone shows is checked before the ledger is opened,
+    # the worker made or the policy started: that it is strict JSON, the
+    # interval, the policy command and that the worker's settings are an
+    # object. A directory that holds no ledger is reported as that, below.
     if problem and (root / LEDGER_FILE).is_file():
         return _fail(
-            f'{args.dir}: "poll_interval" in {BINDING} {problem}. Nothing was started or '
+            f"{args.dir}: {problem}. Nothing was started or "
             "changed; correct the value in that file, then run 'pilot resume' again",
             EXIT_USAGE,
         )
@@ -208,9 +289,12 @@ def _resume(args: argparse.Namespace) -> int:
         store = CampaignStore.open(root)
     except StoreError as exc:
         return _fail(f"{args.dir}: {exc}", EXIT_INVALID)
-    if "policy" not in binding:
+    if not binding:
         store.close()
         return _fail(f"{args.dir}: no {BINDING}; the campaign was not started here", EXIT_USAGE)
+    # What the settings themselves must be needs the manifest, which is in
+    # the ledger. ``_execute`` makes the worker, which checks them, before
+    # the engine reads or writes anything.
     return _execute(root, store, binding)
 
 
