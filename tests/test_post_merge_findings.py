@@ -8,7 +8,9 @@ names.
 
 The sections after 25 come from the review of those fixes: one per finding of
 its first round (R1-01 to R1-04), and one for each of the two issues that
-review opened (32 and 33).
+review opened (32 and 33). Its second round adds R2-01, R2-02 and issues 34
+and 35. Issues 36 and 37 were opened against the same merged commit while
+PR A3 was retested, and their sections close the file.
 """
 
 from __future__ import annotations
@@ -20,17 +22,22 @@ import math
 import subprocess
 import sys
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
 from conftest import ROOT
+from pilot.canonical import canonical_bytes
+from pilot.cli.main import main
 from pilot.contracts import check_record, qualify_verdict
-from pilot.controller.engine import EngineError
+from pilot.controller.clock import ManualClock
+from pilot.controller.engine import Engine, EngineError, freeze
 from pilot.controller.grade import failed_checks, qualifies, unmeasured
 from pilot.controller.state import LedgerError, replay
+from pilot.controller.store import CampaignStore
 from pilot.workers.base import JobStatus, LeaseConflict, WorkerError, exit_kind, identity_problem
 from pilot.workers.sim import SimWorker
-from support.harness import check_invariants, variant
+from support.harness import check_invariants, manifest, variant
 from support.harness import fault as fault_policy
 from test_engine_review_findings import (
     QUICK,
@@ -45,7 +52,7 @@ from test_engine_review_findings import (
     sim,
     started,
 )
-from test_recovery import crash, resume
+from test_recovery import GRID, Crash, CrashingStore, crash, resume
 
 VALID = ROOT / "schemas" / "examples" / "valid"
 
@@ -2441,3 +2448,516 @@ def test_r2_the_recovery_notes_say_what_the_ledger_cannot_bring_back():
     recovery = text.split("\n## Recovery", 1)[1].split("\n## ", 1)[0]
     assert "**What recovery cannot bring back.**" in recovery
     assert "did not live to record" in recovery
+
+
+# == 36 == an interval that cannot be slept is refused before anything exists ===============
+
+TOO_LONG = "must be at most 3600 seconds"
+NOT_POSITIVE = "must be a positive number of seconds"
+UNUSABLE = [
+    ("inf", TOO_LONG),
+    ("1e999", TOO_LONG),
+    ("1e40", TOO_LONG),
+    ("3600.5", TOO_LONG),
+    ("nan", NOT_POSITIVE),
+    ("-1", NOT_POSITIVE),
+    ("0", NOT_POSITIVE),
+    ("-inf", NOT_POSITIVE),
+]
+POLICY = [sys.executable, str(GRID), "--points", "2"]
+FIVE_POLLS = {"optimum": {"place.density": 0.6}, "duration_polls": 5}
+
+
+def run_command(tmp_path, interval: str) -> tuple[list[str], Path]:
+    (tmp_path / "manifest.json").write_bytes(canonical_bytes(manifest()))
+    (tmp_path / "sim.json").write_text(json.dumps(FIVE_POLLS), encoding="utf-8")
+    root = tmp_path / "campaign"
+    command = [
+        "run", str(tmp_path / "manifest.json"), "--dir", str(root),
+        "--worker-config", str(tmp_path / "sim.json"), "--poll-interval", interval,
+        "--", *POLICY,
+    ]  # fmt: skip
+    if interval == "-inf":
+        # Written apart, this one reads as an option and never reaches the check.
+        command[6:8] = ["--poll-interval=-inf"]
+    return command, root
+
+
+def no_worker(monkeypatch, ledger=False):
+    """Make any use of a worker, and on request of the ledger, a failure of the test."""
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("the command went on to use what it should not have touched")
+
+    monkeypatch.setattr(SimWorker, "__init__", refuse)
+    if ledger:
+        monkeypatch.setattr(CampaignStore, "open", refuse)
+
+
+@pytest.mark.parametrize(("value", "reason"), UNUSABLE)
+def test_36_run_refuses_an_interval_it_could_not_sleep(
+    tmp_path, capsys, monkeypatch, value, reason
+):
+    """The issue's values: a usage error, no campaign directory and no job."""
+    command, root = run_command(tmp_path, value)
+    no_worker(monkeypatch)
+    assert main(command) == 2
+    assert capsys.readouterr().err.strip() == f"--poll-interval {reason}"
+    assert not root.exists(), "nothing was created, so nothing is left to resume"
+
+
+def test_36_a_usable_interval_runs_and_is_saved_as_given(tmp_path, capsys):
+    from pilot.controller.clock import MAX_POLL_SECONDS
+
+    command, root = run_command(tmp_path, "0.01")
+    assert main(command) == 0
+    assert json.loads((root / "run.json").read_text(encoding="utf-8"))["poll_interval"] == 0.01
+    assert main(["resume", str(root)]) == 0, "a closed campaign with a usable binding resumes"
+    assert "nominated" in capsys.readouterr().out
+    assert MAX_POLL_SECONDS == 3600 and f"at most {MAX_POLL_SECONDS:g}" in TOO_LONG
+
+
+@pytest.mark.parametrize(
+    ("value", "reason"),
+    [
+        (0.01, None),
+        (1, None),
+        (3600, None),
+        (3600.0, None),
+        (5e-324, None),
+        (3600.0000001, TOO_LONG),
+        (1e40, TOO_LONG),
+        (10**400, TOO_LONG),
+        (math.inf, TOO_LONG),
+        (math.nan, NOT_POSITIVE),
+        (0, NOT_POSITIVE),
+        (-0.0, NOT_POSITIVE),
+        (-1, NOT_POSITIVE),
+        (-math.inf, NOT_POSITIVE),
+        (True, NOT_POSITIVE),
+        ("1", NOT_POSITIVE),
+        (None, NOT_POSITIVE),
+        ([1], NOT_POSITIVE),
+    ],
+)
+def test_36_one_check_says_what_an_interval_must_be(value, reason):
+    from pilot.controller.clock import interval_problem
+
+    assert interval_problem(value) == reason
+
+
+@pytest.mark.parametrize("value", [math.inf, 1e40, 3600.5, math.nan, 0, -1])
+def test_36_the_engine_refuses_the_interval_before_it_touches_the_campaign(tmp_path, value):
+    """Whoever builds the engine: it is refused where nothing has been recorded yet."""
+    run = campaign(tmp_path)
+    with pytest.raises(EngineError, match="the poll interval must be"):
+        run.run(poll_interval=value)
+    assert run.kinds() == ["campaign_frozen"] and not run.jobs()
+
+
+def in_flight_on_disk(tmp_path) -> Path:
+    """A campaign directory as ``pilot run`` leaves it when it dies with its first job running."""
+    root = tmp_path / "campaign"
+    record = manifest()
+    binding = {
+        "policy": POLICY,
+        "worker": {"kind": "sim", "config": FIVE_POLLS},
+        "poll_interval": 0.01,
+    }
+    store = CampaignStore.create(root, record)
+    (root / "run.json").write_text(json.dumps(binding, indent=2) + "\n", encoding="utf-8")
+    freeze(store, 1)
+    store.close()
+    store = CrashingStore.open(root)
+    store.crash_at, store.mode = 3, "after"
+    try:
+        with pytest.raises(Crash, match="dispatch"):
+            Engine(store, SimWorker(root / "worker", record, FIVE_POLLS), POLICY).run()
+    finally:
+        store.close()
+    return root
+
+
+def on_disk(root) -> dict:
+    """Everything a refused command must leave as it was."""
+    store = CampaignStore.open(root)
+    try:
+        events = store.events()
+    finally:
+        store.close()
+    jobs = {path.name: path.read_bytes() for path in sorted((root / "worker").glob("*.json"))}
+    return {"events": events, "jobs": jobs, "policy": (root / "policy").exists()}
+
+
+def save_interval(root, text: str) -> None:
+    """Put ``text`` where the saved interval is, as JSON text, which may be no number."""
+    binding = json.loads((root / "run.json").read_text(encoding="utf-8"))
+    binding["poll_interval"] = "@@"
+    saved = json.dumps(binding, indent=2).replace('"@@"', text)
+    (root / "run.json").write_text(saved + "\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("saved", "reason"),
+    [
+        ("Infinity", TOO_LONG),
+        ("1e999", TOO_LONG),
+        ("1e+40", TOO_LONG),
+        ("3600.5", TOO_LONG),
+        ("NaN", NOT_POSITIVE),
+        ("-1", NOT_POSITIVE),
+        ("0", NOT_POSITIVE),
+        ("-Infinity", NOT_POSITIVE),
+        ('"0.5"', NOT_POSITIVE),
+        ("null", NOT_POSITIVE),
+        ("true", NOT_POSITIVE),
+    ],
+)
+def test_36_resume_refuses_a_saved_interval_before_any_side_effect(
+    tmp_path, capsys, monkeypatch, saved, reason
+):
+    """What an earlier build saved, and anything an edit could leave there."""
+    root = in_flight_on_disk(tmp_path)
+    save_interval(root, saved)
+    before = on_disk(root)
+    assert [event["kind"] for event in before["events"]][-1] == "dispatch"
+    with monkeypatch.context() as patched:
+        no_worker(patched, ledger=True)
+        assert main(["resume", str(root)]) == 2
+    message = capsys.readouterr().err.strip()
+    assert f'"poll_interval" in run.json {reason}' in message
+    assert "correct the value" in message and "Traceback" not in message
+    assert message.count("\n") == 0, "one line says what to do"
+    assert on_disk(root) == before
+
+    # Correcting the one value is all it takes, and the job that was running is not sent again.
+    save_interval(root, "0.01")
+    assert main(["resume", str(root)]) == 0
+    after = on_disk(root)
+    assert [event["kind"] for event in after["events"]].count("dispatch") == 3
+    assert after["events"][: len(before["events"])] == before["events"]
+    assert len(after["jobs"]) == 3 and set(before["jobs"]) <= set(after["jobs"])
+
+
+def test_36_a_binding_without_an_interval_keeps_the_default(tmp_path, capsys):
+    root = in_flight_on_disk(tmp_path)
+    binding = json.loads((root / "run.json").read_text(encoding="utf-8"))
+    del binding["poll_interval"]
+    (root / "run.json").write_text(json.dumps(binding), encoding="utf-8")
+    assert main(["resume", str(root)]) == 0
+    capsys.readouterr()
+
+
+def test_36_a_directory_without_a_ledger_is_still_reported_as_that(tmp_path, capsys):
+    (tmp_path / "run.json").write_text('{"policy": ["x"], "poll_interval": -1}', encoding="utf-8")
+    assert main(["resume", str(tmp_path)]) == 1
+    assert "does not exist" in capsys.readouterr().err
+
+
+def test_36_the_option_and_the_document_state_the_range(capsys):
+    with pytest.raises(SystemExit):
+        main(["run", "--help"])
+    assert "above 0, at most 3600" in " ".join(capsys.readouterr().out.split())
+    text = (DOCS / "engine.md").read_text(encoding="utf-8")
+    commands = text.split("\n## Commands", 1)[1].split("\n## ", 1)[0]
+    assert "[--poll-interval SECONDS]" in commands
+    for phrase in (
+        "above 0 and at most 3600",
+        "before the campaign directory exists",
+        "before it opens the ledger",
+        "exits with status 2",
+    ):
+        assert phrase in commands, phrase
+
+
+# == 37 == the step deadline does not move with the poll interval ===========================
+
+STEP_OF_ONE = {"measurement/timeouts": {"step_seconds": 1, "episode_seconds": 100}}
+CADENCES = [0.25, 0.5, 1.0, 30.0, 3600.0]
+
+
+def on_a_clock(run, seconds, deaf=lambda elapsed: False, obeys=True):
+    """Make each job of ``run`` end ``seconds`` after its start on the controller's clock.
+
+    How often the job is polled changes nothing about when it ends, which is
+    what a real job is like. The clock of the campaign moves only when the
+    controller waits. Returned is every poll and cancel the worker received,
+    with the time since the job was submitted. ``deaf`` says at which of
+    those times a poll goes unanswered, and a worker that does not obey
+    leaves a job running when asked to cancel it.
+    """
+    clock = run.clock = ManualClock()
+    began: dict[str, float] = {}
+    calls: list[tuple[str, float]] = []
+
+    class Timed(SimWorker):
+        def _age(self, job: str) -> float:
+            elapsed = clock.monotonic() - began[job]
+            self.config["duration_polls"] = 1 if elapsed >= seconds else 10**9
+            return elapsed
+
+        def submit(self, lease, spec):
+            status = super().submit(lease, spec)
+            began.setdefault(status.job, clock.monotonic())
+            return status
+
+        def lookup(self, lease):
+            status = super().lookup(lease)
+            if status is not None and status.state == "running":
+                self._age(status.job)
+                SimWorker.poll(self, status.job)  # what the job did meanwhile
+            return super().lookup(lease)
+
+        def poll(self, job):
+            elapsed = self._age(job)
+            calls.append(("poll", elapsed))
+            if deaf(elapsed):
+                raise WorkerError("the worker did not answer", transient=True)
+            return super().poll(job)
+
+        def cancel(self, job):
+            calls.append(("cancel", self._age(job)))
+            if deaf(calls[-1][1]):
+                raise WorkerError("the worker did not answer", transient=True)
+            return super().cancel(job) if obeys else SimWorker.poll(self, job)
+
+    with_worker(run, Timed)
+    return calls
+
+
+def timed(tmp_path, seconds, **options):
+    run = campaign(tmp_path, **STEP_OF_ONE)
+    return run, on_a_clock(run, seconds, **options)
+
+
+def of_the_baseline(calls):
+    """The calls about the first job, which starts when the clock reads zero."""
+    rest = calls[1:]
+    end = next((i + 1 for i, call in enumerate(rest) if call == ("poll", 0.0)), len(calls))
+    return calls[:end]
+
+
+def timed_out(run, attempt="base.0"):
+    completion = completion_of(run, attempt)["payload"]
+    result = result_of(run, attempt)
+    return (
+        completion["status"] == "timed_out"
+        and completion["code"] == "infrastructure.step_timeout"
+        and result["outcome"] == "timed_out"
+        and result["execution"]["status"] == "timed_out"
+    )
+
+
+@pytest.mark.parametrize("interval", [0.25, 30.0])
+def test_37_the_reproduction_of_the_issue(tmp_path, interval):
+    """A job that needs two seconds, a deadline of one: the cadence decides nothing."""
+    run, calls = timed(tmp_path, 2)
+    state = run.run(poll_interval=interval)
+    assert timed_out(run) and state.baseline is None
+    assert [at for call, at in calls if call == "cancel"] == [1.0]
+    assert run.clock.monotonic() == 1.0, "the controller did not wait past the deadline"
+    check_invariants(run)
+
+
+@pytest.mark.parametrize("seconds", [0.5, 1.0, 1.25, 2.0, 500.0])
+@pytest.mark.parametrize("interval", CADENCES)
+def test_37_whether_a_job_was_in_time_does_not_depend_on_the_cadence(tmp_path, interval, seconds):
+    run, calls = timed(tmp_path, seconds)
+    run.run(poll_interval=interval)
+    assert result_of(run, "base.0")["outcome"] == ("baseline" if seconds <= 1 else "timed_out")
+    polls = [at for call, at in of_the_baseline(calls) if call == "poll"]
+    assert max(polls) <= 1.0, "no poll is sent after the one made at the deadline"
+    assert ("cancel", 1.0) in calls or seconds <= 1
+    check_invariants(run)
+
+
+@pytest.mark.parametrize("interval", [0.25, 30.0])
+def test_37_an_answer_in_time_is_kept(tmp_path, interval):
+    """The control: a job that ends in time is scored, and is not waited for any longer."""
+    run, calls = timed(tmp_path, 0.5)
+    state = run.run(poll_interval=interval)
+    assert state.baseline == "base.0" and state.closed
+    assert [result["outcome"] for result in run.results()][:2] == ["baseline", "improved"]
+    assert not [call for call in calls if call[0] == "cancel"] and not run.of("cancellation")
+    assert max(at for _call, at in calls) <= 1.0
+
+
+def test_37_the_poll_made_at_the_deadline_is_the_last_that_can_end_a_job_in_time(tmp_path):
+    """The rule the engine document states, at its edge."""
+    run, calls = timed(tmp_path / "at", 1.0)
+    run.run(poll_interval=30)
+    assert of_the_baseline(calls) == [("poll", 0.0), ("poll", 1.0)]
+    assert result_of(run, "base.0")["outcome"] == "baseline"
+
+    run, calls = timed(tmp_path / "after", 1.25)
+    run.run(poll_interval=30)
+    assert calls == [("poll", 0.0), ("poll", 1.0), ("cancel", 1.0)]
+    assert timed_out(run)
+
+
+def test_37_a_wait_is_cut_to_what_is_left_of_the_step(tmp_path):
+    run, calls = timed(tmp_path, 2)
+    run.run(poll_interval=0.75)
+    assert calls == [("poll", 0.0), ("poll", 0.75), ("poll", 1.0), ("cancel", 1.0)]
+
+
+def test_37_a_poll_that_failed_is_not_repeated_past_the_deadline(tmp_path):
+    """The retry of a transient failure is a wait like any other."""
+    run, calls = timed(tmp_path, 2, deaf=lambda elapsed: elapsed == 0.0)
+    run.run(poll_interval=30)
+    assert calls == [("poll", 0.0), ("poll", 1.0), ("cancel", 1.0)]
+    assert timed_out(run)
+
+
+def test_37_a_repeated_poll_answered_in_time_still_counts(tmp_path):
+    run, calls = timed(tmp_path, 0.5, deaf=lambda elapsed: elapsed == 0.0)
+    state = run.run(poll_interval=30)
+    assert of_the_baseline(calls)[:2] == [("poll", 0.0), ("poll", 1.0)]
+    assert result_of(run, "base.0")["outcome"] == "baseline" and state.closed
+
+
+def test_37_a_poll_that_fails_at_the_deadline_ends_the_step(tmp_path):
+    """Nothing says the job ended in time, so the controller does not ask again."""
+    run, calls = timed(tmp_path, 0.5, deaf=lambda elapsed: elapsed == 1.0)
+    # The job had ended, and the cancel call is what says so. It is a timeout all the same.
+    with pytest.raises(EngineError, match="may still be running"):
+        run.run(poll_interval=30)
+    assert calls == [("poll", 0.0), ("poll", 1.0), ("cancel", 1.0)]
+    assert run.of("cancellation")[0]["payload"]["reason"] == "deadline"
+    run.clock.advance(5)
+    resume(run)
+    assert timed_out(run) and job_of(run, "base.0")["state"] == "succeeded"
+
+
+def test_37_a_worker_silent_up_to_the_deadline_is_a_timeout_and_not_a_new_start(tmp_path):
+    """Out of time before out of patience: stopping there would hand the job a new step."""
+    run, calls = timed(tmp_path, 2, deaf=lambda elapsed: elapsed < 1.0)
+    with pytest.raises(EngineError, match="stopped answering"):
+        run.run(poll_interval=0.25)
+    assert [at for _call, at in calls] == [0.0, 0.25, 0.5] and not run.of("cancellation")
+
+    run, calls = timed(tmp_path / "longer", 2, deaf=lambda elapsed: elapsed < 1.0)
+    run.run(poll_interval=0.75)
+    assert calls == [("poll", 0.0), ("poll", 0.75), ("poll", 1.0), ("cancel", 1.0)]
+    assert timed_out(run)
+
+    run, calls = timed(tmp_path / "silent", 2, deaf=lambda elapsed: True)
+    with pytest.raises(EngineError, match="may still be running"):
+        run.run(poll_interval=0.75)
+    assert calls[-1] == ("cancel", 1.0) and len(calls) == 4
+    assert run.of("cancellation")[0]["payload"]["reason"] == "deadline"
+
+
+def test_37_a_later_answer_does_not_turn_an_overdue_job_into_a_success(tmp_path):
+    """The worker does not stop the job, and the job then reports a clean success."""
+    run, calls = timed(tmp_path, 5, obeys=False)
+    state = run.run(poll_interval=30)
+    assert calls == [("poll", 0.0), ("poll", 1.0), ("cancel", 1.0), ("poll", 31.0)]
+    assert job_of(run, "base.0")["state"] == "succeeded"
+    assert timed_out(run) and state.baseline is None
+    assert not [e for e in run.of("grade") if e.get("attempt") == "base.0"]
+    check_invariants(run)
+
+
+def test_37_the_wait_for_a_cancelled_job_to_stop_keeps_its_own_count(tmp_path):
+    """Confirmation is not part of the step: it is polled at the full interval, 20 times."""
+    run, calls = timed(tmp_path, 10_000, obeys=False)
+    with pytest.raises(EngineError, match="still running"):
+        run.run(poll_interval=30)
+    assert [at for call, at in calls if call == "poll"][2:] == [1.0 + 30 * n for n in range(1, 21)]
+    run.clock.advance(20_000)
+    resume(run)
+    assert timed_out(run) and job_of(run, "base.0")["state"] == "succeeded"
+
+
+def killed_at(tmp_path, kind, mode, seconds, **options):
+    """A campaign on a clock whose controller died at its first event of ``kind``."""
+    probe, _calls = timed(tmp_path / "probe", seconds)
+    with contextlib.suppress(EngineError):
+        probe.run(**options)
+    at = probe.kinds().index(kind)
+    run, calls = timed(tmp_path / "run", seconds)
+    store = run.store(CrashingStore.open)
+    store.crash_at, store.mode = at, mode
+    try:
+        with pytest.raises(Crash, match=kind):
+            run.engine(store, **options).run()
+    finally:
+        store.close()
+    return run, calls
+
+
+@pytest.mark.parametrize("interval", [0.25, 30.0])
+def test_37_a_restart_while_the_cancellation_is_pending_keeps_the_timeout(tmp_path, interval):
+    """The cancellation is recorded, the process dies, and the job ends cleanly meanwhile."""
+    run, calls = killed_at(tmp_path, "cancellation", "after", 2, poll_interval=interval)
+    assert not [call for call in calls if call[0] == "cancel"], "the worker was never asked"
+    run.clock.advance(60)
+    asked = len(calls)
+    run.worker = run.new_worker()
+    state = run.run(poll_interval=interval)
+    assert job_of(run, "base.0")["state"] == "succeeded"
+    assert timed_out(run) and state.baseline is None and state.closed
+    assert calls[asked:] == [], "the answer that found the job ended is the confirmation"
+    assert run.of("reconciliation")[0]["payload"]["finding"] == "collected"
+    check_invariants(run)
+
+
+@pytest.mark.parametrize(("wait", "ended"), [(0.5, "cancelled"), (400, "succeeded")])
+@pytest.mark.parametrize("interval", [0.25, 30.0])
+def test_37_a_cancellation_the_worker_did_not_confirm_keeps_the_timeout(
+    tmp_path, interval, wait, ended
+):
+    """Resumed while the job still runs, or after it ended by itself: a timeout both times."""
+    run, calls = timed(tmp_path, 2, deaf=lambda elapsed: elapsed == 1.0)
+    with pytest.raises(EngineError, match="may still be running"):
+        run.run(poll_interval=interval)
+    assert run.state().in_flight().cancelling == "deadline"
+    asked = len(calls)
+    run.clock.advance(wait)
+    run.worker = run.new_worker()
+    state = run.run(poll_interval=interval)
+    assert job_of(run, "base.0")["state"] == ended
+    assert calls[asked:] == ([("cancel", 1.5)] if ended == "cancelled" else [])
+    assert timed_out(run) and state.baseline is None and state.closed
+    assert len(run.of("cancellation")) == 1 and len(run.of("completion")) == 1
+
+
+def test_37_the_step_of_an_adopted_job_is_counted_from_its_adoption(tmp_path):
+    """Adoption starts a wait, and that wait is bounded like the first one."""
+    run, calls = killed_at(tmp_path / "running", "dispatch", "after", 2, poll_interval=30)
+    run.worker = run.new_worker()
+    run.run(poll_interval=30)
+    assert run.of("reconciliation")[0]["payload"]["finding"] == "reattached"
+    assert calls == [("poll", 0.0), ("poll", 1.0), ("cancel", 1.0)] and timed_out(run)
+
+    # Ended while no controller was waiting: the answer that finds it settles it (issue 32).
+    run, calls = killed_at(tmp_path / "ended", "dispatch", "after", 2, poll_interval=30)
+    run.clock.advance(50)
+    run.worker = run.new_worker()
+    run.run(poll_interval=30)
+    assert run.of("reconciliation")[0]["payload"]["finding"] == "collected"
+    assert result_of(run, "base.0")["outcome"] == "baseline"
+    assert ("poll", 50.0) not in calls
+
+
+def test_37_a_final_answer_to_submit_is_in_time(tmp_path):
+    """Issue 32 and this one together: nothing is waited for, so nothing is overdue."""
+    run = campaign(tmp_path, settings=sim(duration_polls=0), **STEP_OF_ONE)
+    run.clock = ManualClock()
+    state = run.run(poll_interval=3600)
+    assert state.closed and state.baseline == "base.0" and run.clock.monotonic() == 0.0
+
+
+def test_37_the_engine_document_says_what_in_time_means():
+    text = (DOCS / "engine.md").read_text(encoding="utf-8")
+    rule = text.split("**In time.**", 1)[1].split("\n\n", 1)[0]
+    for phrase in (
+        "cut to the time that is left",
+        "the poll sent when the deadline is reached",
+        "whatever the poll interval",
+        "cannot see when a job ended",
+    ):
+        assert phrase in rule, phrase
+    clocks = text.split("### Two clocks", 1)[1].split("\n### ", 1)[0]
+    assert "**In time.**" in clocks

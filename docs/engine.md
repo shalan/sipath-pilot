@@ -83,6 +83,8 @@ The episode ends with reason `budget` when any limit has nothing left, and with 
 
 Charged time does not advance while the controller is stopped, so an interrupted run and an uninterrupted one spend the same. Elapsed deadlines bound a single wait and are never added to a budget. No limit here is a wall-clock date: the `deadline` shown in an observation is advisory.
 
+**In time.** The controller cannot see when a job ended. It knows what the worker answered and when it asked. The step deadline is therefore applied to the asking: a job ended in time if an answer says it ended and the poll that returned the answer was sent no later than the poll sent when the deadline is reached. That poll is always sent, whatever the poll interval. Every wait between two polls, and every wait before a failed poll is repeated, is cut to the time that is left of the step, so the controller never sleeps past the deadline and never steps over it. If the answer to that poll says the job ended, the attempt is settled as the job ended. If it says the job is still running, or the worker does not answer, the `cancellation` is recorded with reason `deadline`. From then on no answer makes the attempt anything but `timed_out`: not the answer to the cancel request, not a later poll and not the `lookup` of a restarted controller, even where it reports a clean success. A worker that is silent up to the deadline is treated the same way, and not as a worker that stopped answering, because stopping there would give the job a new step. The time a worker takes to answer is not measured apart: the answer to a poll sent in time counts however long it took, and a `running` answer that arrives after the deadline ends the step at once. A final answer from `submit` or `lookup` is in time by the same rule, because the controller had not waited for that job yet. For the same reason a job adopted after a restart is given a whole step from its adoption: the wait of a process that no longer exists is not in the ledger.
+
 ### A retry draws on the same budget
 
 A retry is a job like any other. When a job fails in a way the worker confirms was transient, the controller decides at that moment, from the budget as it stands with that job's use charged, whether one retry is covered:
@@ -177,14 +179,14 @@ A baseline that fails a required check, or lacks a rankable cost, ends the episo
 | --- | --- |
 | Job fails, and the worker confirms it was transient | One retry, as a new attempt under a new lease, linked by `retry_of`. Both histories are kept (§18). |
 | Job fails again, or the failure was not transient | Final. The result is `infrastructure_error` and the episode continues. |
-| Job runs past `timeouts.step_seconds` | The job is cancelled. The result is `timed_out`. No retry. |
+| Job runs past `timeouts.step_seconds` | The job is cancelled. The result is `timed_out`. No retry. Whether a job ran past it does not depend on the poll interval: see [In time](#two-clocks). |
 | The worker ends the job on a limit of its own and reports `infrastructure.step_timeout` | The result is `timed_out` with that code and `execution.status` `timed_out`, as if the controller had cancelled it. No retry. |
 | The worker reports a failure with no code, or with a code other than `infrastructure.tool_error` and `infrastructure.worker_lost` | The job failed all the same. The result is `infrastructure_error` with `infrastructure.tool_error`. Whether it is retried depends, as for any failure, on whether the worker said it was transient. The trial and the reported times are charged. |
 | The worker reports success with a clean exit, or with no exit status, and a report that is malformed or from which no valid result or observation can be built | `infrastructure.tool_error`, final. Nothing in it is used, and it is not retried, because running the job again would give the same report. This is decided before success is recorded, so such a report can never leave the campaign unable to continue. |
 | The worker reports success and a process exit status from 1 to 255, or a negative one that names a signal (-1 to -64) | `infrastructure.tool_error`. The report is not graded and not looked at: the exit is judged first, so it makes no difference whether a report came with it, or a usable one. A process that was killed owes none. It is a failed job like any other: if the worker called it transient, it gets the one retry, under the same budget rule. |
 | The worker reports success and an exit status that is none: not an integer, above 255 or below -64 | The answer is malformed, and the attempt is quarantined with reason `malformed_status`. See [Worker identity](#worker-identity). |
 | The worker no longer knows a job it was given | `infrastructure.worker_lost`, then the one retry. |
-| The worker cannot be reached | The run stops and leaves the ledger as it is. Resume continues from there. The engine does not guess. |
+| The worker cannot be reached | The run stops and leaves the ledger as it is. Resume continues from there. The engine does not guess. A poll is repeated up to three times, and only while the step deadline of the job lies ahead. Once it is reached the job is overdue instead: the `cancellation` is recorded before the run stops, so the resumed run finishes a timeout and does not start a new step. See [In time](#two-clocks). |
 | The worker's answer does not belong to the attempt | The attempt is quarantined. See [Worker identity](#worker-identity). |
 | The baseline cannot be run | The episode ends with reason `infrastructure` and no candidate. |
 
@@ -300,7 +302,7 @@ Nothing from such an answer is used: no report, no measurement, no cost. The tri
 ## Commands
 
 ```text
-pilot run MANIFEST --dir DIR [--seed N] [--worker-config FILE] -- POLICY ...
+pilot run MANIFEST --dir DIR [--seed N] [--worker-config FILE] [--poll-interval SECONDS] -- POLICY ...
 pilot resume DIR
 pilot inspect DIR [--events] [--format json]
 pilot cancel DIR
@@ -316,6 +318,8 @@ pilot conformance [--deadline SECONDS] -- POLICY ...
 Interrupting `run` leaves the campaign resumable. `pilot cancel` is the permanent stop: the running job is cancelled and the incumbent is nominated with reason `cancelled`.
 
 The policy command follows `--`. Its program and any argument that names an existing file are made absolute, because the policy runs in its own directory. Links are not followed: a virtual environment's `python` is a link to the base interpreter, and following it would run the policy outside the environment the operator chose. The command is saved in `DIR/run.json` so that `resume` needs no arguments.
+
+`--poll-interval` is the wait between two polls of a job, in seconds: a number above 0 and at most 3600, with a default of 0.5. Zero, a negative value, `nan`, `inf` and anything above an hour are usage errors. `run` exits with status 2 before the campaign directory exists, so no campaign is left behind and no job was started. The interval is saved in `run.json` with the policy command. `resume` checks the saved value before it opens the ledger, and if it cannot be used it exits with status 2, names the member `poll_interval` and changes nothing. Correcting the value in `run.json` makes the campaign resumable again. The interval decides how often the worker is asked and never how long a job may take: see [In time](#two-clocks).
 
 ## Policy conformance
 
