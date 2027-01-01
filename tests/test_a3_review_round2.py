@@ -20,7 +20,6 @@ from conftest import ROOT
 from pilot.cli import campaign as cli
 from pilot.cli.main import main
 from pilot.contracts import check_record
-from pilot.controller.clock import MAX_POLL_SECONDS
 from pilot.evaluation import calibrate
 from pilot.workers.base import WorkerError
 from pilot.workers.sim import SimWorker
@@ -547,7 +546,7 @@ def test_r2_07_the_longest_interval_is_accepted(tmp_path):
     clock = Clock()
     w = SimWorker(tmp_path, m, {"wall_seconds": 0.5})
     rows = calibrate.measure(
-        m, sim_plan(m), lambda _: w, None, MAX_POLL_SECONDS, sleep=clock.sleep, clock=clock
+        m, sim_plan(m), lambda _: w, None, 3600.0, sleep=clock.sleep, clock=clock
     )
     assert all(run["state"] == "succeeded" for run in rows[0]["runs"])
 
