@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Regression tests for the independent review of PR A1.
 
-One section per finding, numbered as in the review. Each test fails on the
-commit that was reviewed (73f408e) and passes here.
+One section per finding, numbered as in the review. Each section pins the
+behaviour the reviewed commit (73f408e) got wrong, and the neighbouring
+behaviour that must keep working.
 """
 
 from __future__ import annotations

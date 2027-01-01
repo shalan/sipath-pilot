@@ -39,6 +39,12 @@ jobs:
         run: pytest
       - name: Validate the shipped examples
         run: pilot validate schemas/examples/valid
+      - name: The schemas are the recorded revision
+        run: pilot schemas --revision
+      - name: Qualify the example verdict against the example campaign
+        run: >
+          pilot qualify schemas/examples/valid/verdict-ranked-l1.json
+          --campaign schemas/examples/valid/campaign.json
 
   minimum:
     name: Lowest supported dependencies
@@ -77,3 +83,4 @@ jobs:
           test "$(venv/bin/pilot schemas | wc -l)" -eq 16
           venv/bin/python -c "from pilot.contracts.registry import schema_root; assert 'site-packages' in str(schema_root())"
           venv/bin/pilot validate "$GITHUB_WORKSPACE/schemas/examples/valid"
+          venv/bin/pilot schemas --revision

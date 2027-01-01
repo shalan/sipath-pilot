@@ -44,7 +44,7 @@ packages = ["src/pilot"]
 "schemas/v1" = "pilot/_schemas/v1"
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "schemas", "tests", "docs", "README.md", "LICENSE", "pyproject.toml"]
+include = ["src", "schemas", "tests", "docs", "README.md", "CONTRIBUTING.md", "LICENSE", "pyproject.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
