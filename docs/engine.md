@@ -146,7 +146,7 @@ The turn is charged in every case: the reply was received.
 - **Correction.** After a rejected reply the policy is sent one `pilot.correction/v1`, if the task allows one and a turn is left to pay for the answer. It carries the code and a pointer and no other text. The attempt before the correction keeps its own result.
 - **Exact repeat.** A proposal whose key and content repeat an accepted operation, of any kind, is answered from the ledger. The event records which attempt it repeats, a turn is charged and nothing is dispatched.
 - **Timeout or loss.** The turn is charged, the process is killed and the episode ends with reason `protocol_error`. Work accepted before the loss is kept. The rejection is recorded with `fatal: true`, and that is what ends the episode: a controller restarted between the rejection and the nomination sends no further request, charges no further turn and goes straight to the nomination.
-- **Request lost by the controller.** If the controller stops while a request is open, the policy that was asked is gone. On resume the turn is charged (`infrastructure.policy_lost`, `fatal: false`) and the question is asked again under a new request. The new `observation` event names the request it replaces in `reissue_of`, so the lineage is in the ledger. Each reissue costs a turn, so `max_turns` bounds how often it can happen; there is no separate allowance.
+- **Request lost by the controller.** If the controller stops while a request is open, the policy that was asked is gone. On resume the turn is charged (`infrastructure.policy_lost`, `fatal: false`) and the question is asked again under a new request. The new `observation` event names the request it replaces in `reissue_of`, so the lineage is in the ledger. Each reissue costs a turn, so `max_turns` bounds how often it can happen; there is no separate allowance. A reissue delivers what the lost request delivered: if that request carried the text of a `read`, the replacement carries the same target, text and truncation flag, taken from the store and not fetched again. Everything else in it is its own: the request identifier, the deadline, the remaining budget after the lost turn. This holds across any number of interruptions. The request after an answered one carries no read unless that answer was itself a read.
 
 ### Closing the session
 
@@ -157,7 +157,7 @@ When a session ends, for any reason, nothing of the policy is left behind. The c
 During search a candidate is compared with the incumbent from the reports the worker returned.
 
 1. Every required check must have passed. A check the report omits did not pass. A check reported for several corners or modes passes only if every one of them passes.
-2. Every cost in `measurement.objective.costs` must be reported exactly once under the declared conditions, in a unit that converts to the declared unit, finite and positive.
+2. Every cost in `measurement.objective.costs` must be reported exactly once under the declared conditions, in a unit that converts to the declared unit, finite and positive. A cost that is not is named in `failed_checks` as `objective.<metric>`, once per metric: an objective may ask for one metric under two conditions, and a report with neither is short of one metric. A blocker is named once in all: a required check that is itself called `objective.<metric>` and the missing metric share the one entry.
 3. The gain is the mean of ln(incumbent cost / candidate cost) over those costs, each compared in its declared unit (§15.2).
 4. A gain above the tolerance is `improved` and replaces the incumbent. A gain below its negative is `regressed`. Anything between is `neutral`.
 
@@ -178,8 +178,11 @@ A baseline that fails a required check, or lacks a rankable cost, ends the episo
 | Job fails, and the worker confirms it was transient | One retry, as a new attempt under a new lease, linked by `retry_of`. Both histories are kept (§18). |
 | Job fails again, or the failure was not transient | Final. The result is `infrastructure_error` and the episode continues. |
 | Job runs past `timeouts.step_seconds` | The job is cancelled. The result is `timed_out`. No retry. |
+| The worker ends the job on a limit of its own and reports `infrastructure.step_timeout` | The result is `timed_out` with that code and `execution.status` `timed_out`, as if the controller had cancelled it. No retry. |
+| The worker reports a failure with no code, or with a code other than `infrastructure.tool_error` and `infrastructure.worker_lost` | The job failed all the same. The result is `infrastructure_error` with `infrastructure.tool_error`. Whether it is retried depends, as for any failure, on whether the worker said it was transient. The trial and the reported times are charged. |
 | The worker returns a malformed report, or one from which no valid result or observation can be built | `infrastructure.tool_error`. Nothing in it is used. This is decided before success is recorded, so such a report can never leave the campaign unable to continue. |
-| The worker reports success and a process exit status other than zero | `infrastructure.tool_error`. The report is not graded. |
+| The worker reports success and a process exit status from 1 to 255, or a negative one that names a signal (-1 to -64) | `infrastructure.tool_error`. The report is not graded. |
+| The worker reports success and an exit status that is none: not an integer, above 255 or below -64 | The answer is malformed, and the attempt is quarantined with reason `malformed_status`. See [Worker identity](#worker-identity). |
 | The worker no longer knows a job it was given | `infrastructure.worker_lost`, then the one retry. |
 | The worker cannot be reached | The run stops and leaves the ledger as it is. Resume continues from there. The engine does not guess. |
 | The worker's answer does not belong to the attempt | The attempt is quarantined. See [Worker identity](#worker-identity). |
@@ -202,6 +205,18 @@ Each result records what became of its job in `execution`:
 
 A reply timeout and a step timeout are separate codes: `infrastructure.policy_timeout` has no job, `infrastructure.step_timeout` has one.
 
+**Exit status.** A worker that cannot know the exit status of a job reports none, and a job with none can succeed. A status that is reported is evidence and is classified before anything else is done with it:
+
+| Reported | Meaning | Recorded `exit_code` |
+| --- | --- | --- |
+| nothing | Unknown. Supported. | `null` |
+| `0` | Clean exit. | `0` |
+| `1` to `255` | The process exited with an error. The job did not succeed. | As reported |
+| `-1` to `-64` | The process was ended by that signal. The job did not succeed. | `null`: a result holds exit statuses, and a signal is not one. The status is `failed`. |
+| anything else | Not an exit status. A success that carries it is not used. | `null`, status `quarantined` |
+
+The classification decides something only for a job the worker calls succeeded. For a job that failed, was cancelled or is still running, the exit status changes nothing: it is recorded if it is a status from 0 to 255 and left as `null` otherwise, and the attempt settles as its state says. A failed job with a status of 256 is a failed job, retried if the worker called the failure transient.
+
 ### Cancellation
 
 A job is cancelled for one of two reasons: it ran past `step_seconds`, or the operator cancelled the campaign. Either way the `cancellation` event is written first, and the attempt then stays in flight until the worker confirms the job has stopped.
@@ -215,6 +230,8 @@ A job is cancelled for one of two reasons: it ran past `step_seconds`, or the op
 | An answer about another job | The attempt is quarantined. |
 
 An open campaign is resumable. Resume finds the recorded cancellation and comes back to this table, so a campaign is never closed over a job that may still be running, and never records a cancellation as done on the strength of a request alone. A worker's `cancel` has stopped a job only if the state it returns is final.
+
+**An operator's stop ends the episode, not one job.** Once a `cancellation` with reason `operator` is in the ledger, the campaign is stopped for every later process, whether or not the signal that caused it can still be seen. A restarted controller finishes the cancellation it finds, grades a job that had already completed, and then nominates with reason `cancelled`. It sends no request, reserves no retry and dispatches no job, and `replay` refuses a ledger in which any of the three follows such a cancellation. A `cancellation` with reason `deadline` is the step timeout of one job and stops nothing else. A stop signal that a process saw and never recorded is not part of the campaign: the next process acts on what the ledger and its own signal say.
 
 **A pending cancellation starts nothing.** If the campaign is cancelled while an attempt is reserved and the worker holds nothing for its lease, the attempt is withdrawn: a `cancellation` and a `cancelled` completion are recorded, no job is submitted and no trial is charged. The lease is still looked up first, so a job that an interrupted process did start is adopted and then cancelled rather than orphaned.
 
@@ -230,8 +247,13 @@ Every status the worker returns, from `lookup`, `submit`, `poll` or `cancel`, mu
 | `spec_mismatch` | The answer names another specification. |
 | `job_mismatch` | The answer names a job other than the one dispatched. |
 | `unknown_job` | The worker does not know the job it was asked to cancel. |
+| `lease_refused` | The worker refused the lease, because it holds other work under it. Nothing was started, so this is the one quarantine that charges no trial. |
+
+A success with an exit status that is not one (see [Failures](#failures)) is a `malformed_status`.
 
 Nothing from such an answer is used: no report, no measurement, no cost. The trial is charged, because a job may have run, and the times are recorded as unknown. Quarantined work is never retried. The job an answer named is kept in the `reconciliation` event as a finding; the `completion` names only the job the controller dispatched, and `replay` refuses one that names another.
+
+**A quarantine is final from the moment it is recorded.** The finding and the completion are two events, and a controller can stop between them. The next one reads the finding from the ledger and writes the completion without asking the worker anything: the trial is charged once, nothing is graded and nothing is retried, and the campaign ends as it would have without the interruption. No later answer can change this, however well formed. `replay` refuses a ledger in which a quarantined attempt is reconciled again, dispatched, or completed as anything but `quarantined`, and one in which an attempt is completed as `quarantined` without the finding.
 
 ## Recovery
 
@@ -244,8 +266,10 @@ Nothing from such an answer is used: no report, no measurement, no cost. The tri
 | Reserved, and the worker holds the job | Adopt it. | `reconciliation` `reattached` or `collected` |
 | Dispatched, and the worker holds the same job | Adopt it. | `reconciliation` `reattached` or `collected` |
 | The worker's answer does not belong to the attempt, or it has lost a dispatched job | Set the work aside. It is charged and never run again. | `reconciliation` `quarantined` with a `reason`, `completion` |
+| A quarantine was recorded and its completion was not | Complete it. The worker is not asked. | `completion` `quarantined` |
+| An operator's cancellation was recorded | Finish it, then nominate. Nothing else is started. | `completion`, `nomination` `cancelled` |
 | A cancellation was recorded and the job not yet ended | Ask the worker again and wait for its confirmation. | `completion`, once confirmed |
-| A request is open with no reply recorded | The policy that was asked is gone. Charge the turn and ask again under a new request that names the old one. | `rejection` `infrastructure.policy_lost`, `observation` with `reissue_of` |
+| A request is open with no reply recorded | The policy that was asked is gone. Charge the turn and ask again under a new request that names the old one and delivers the same read, if it delivered one. | `rejection` `infrastructure.policy_lost`, `observation` with `reissue_of` |
 | The policy was lost for good and nothing was nominated yet | Nominate. No request is sent. | `nomination` `protocol_error` |
 | A proposal was recorded and not yet decided | Decide it now, under its key, from the stored copy. | `reservation`, `completion` or `rejection` |
 | A job completed and was not yet graded | Grade it before anything else, including a pending cancellation. | `visible_grade` |
@@ -324,6 +348,9 @@ The plan leaves these open. Each is a choice to review.
 | Evidence references must come from the observation. | §5 asks for IDs to be resolved. An unresolvable citation is not evidence. |
 | Knob names in protected namespaces are refused as `policy.constraint_change`. | §14 G4 counts changed constraints among policy rejections; this gives them their own code. |
 | Interrupting `run` is resumable. Cancelling is a separate command. | Stopping a process and ending a campaign are different intentions. |
+| A recorded operator cancellation stops the episode for good. | Revised after the retest. The stop is the operator's decision about the campaign. Tying it to a signal that a restart loses would let the restart overrule the operator. |
+| A recorded quarantine is completed from the ledger, without the worker. | Revised after the retest. The reason to quarantine is that the worker's answers about this work cannot be trusted. Asking again and believing a better answer would undo exactly that. |
+| A worker's failure code is translated at the boundary. | Revised after the retest. The result contract states a closed set of codes. A worker is outside the controller and may say anything; what it says must not be able to produce a record the store refuses. |
 | The policy command is local; the manifest pins the name and build. | A path is not portable. The handshake checks the identity, and the ledger keeps the command's digest. |
 | An unreachable worker stops the run. The same holds for a cancellation: it is complete only when the worker confirms the job stopped. | Not knowing whether a job exists is not grounds to start another (§4 A4), and not knowing whether it stopped is not grounds to close the campaign. |
 | Quarantined work is charged and never rerun. | §4 A4: ambiguous work stays aside until identities agree. |
