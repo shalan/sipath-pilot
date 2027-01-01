@@ -346,6 +346,38 @@ Two to the power of -38 is 3.6e-12.
 """
 
 
+def _nearest_to(steps: Fraction) -> tuple[Fraction, Fraction]:
+    """The gains, in steps, for which a stated gain of ``steps`` steps is accepted."""
+    lowest = min((steps - _HALF) / (1 + _ARITHMETIC), steps * (1 - _RELATIVE))
+    highest = max((steps + _HALF) / (1 - _ARITHMETIC), steps / (1 - _RELATIVE))
+    return lowest, highest
+
+
+def _in_steps(ratios: Sequence[Fraction]) -> Fraction:
+    """The product of the cost ratios, each counted in steps. Nothing is rounded."""
+    product = Fraction(1)
+    for ratio in ratios:
+        product *= ratio / _STEP
+    return product
+
+
+def _underflows(mean: float, ratios: Sequence[Fraction]) -> bool:
+    """Whether the gain of these cost ratios is too small for any positive double.
+
+    The smallest positive double is one step. It is the nearest double of
+    every gain from half a step up, and of exactly half a step together
+    with zero, which is no gain. So a gain underflows when it lies below the
+    least gain for which one step is accepted, and that is decided on the
+    ratios, as the comparison itself is. ``math.exp`` cannot decide it: it
+    rounds the mean logarithm first, and returns zero for gains that are
+    above half a step.
+    """
+    if math.exp(mean) >= _SMALLEST_NORMAL:
+        return False  # nowhere near: no rounding of the mean reaches from here to the bottom
+    lowest, _highest = _nearest_to(Fraction(1))
+    return _in_steps(ratios) < lowest ** len(ratios)
+
+
 def _close_gain(actual: float, log_gain: float, ratios: Sequence[Fraction]) -> bool:
     """Whether a stated gain is exp(``log_gain``), at the scale of the gain itself.
 
@@ -383,14 +415,9 @@ def _close_gain(actual: float, log_gain: float, ratios: Sequence[Fraction]) -> b
         return abs(actual - expected) <= _RELATIVE_TOLERANCE * max(actual, expected)
     # Everything from here on is exact. In units of the step, the stated gain
     # is a whole number and the true gain is the root of ``product``.
-    steps = Fraction(actual) / _STEP
     power = len(ratios)
-    product = Fraction(1)
-    for ratio in ratios:
-        product *= ratio / _STEP
-    lowest = min((steps - _HALF) / (1 + _ARITHMETIC), steps * (1 - _RELATIVE))
-    highest = max((steps + _HALF) / (1 - _ARITHMETIC), steps / (1 - _RELATIVE))
-    return lowest**power <= product <= highest**power
+    lowest, highest = _nearest_to(Fraction(actual) / _STEP)
+    return lowest**power <= _in_steps(ratios) <= highest**power
 
 
 _MAX_LOG_GAIN = math.log(MAX_SAFE_INTEGER)
@@ -429,10 +456,10 @@ def _score(score: Mapping[str, Any]) -> list[Issue]:
         out.append(
             _issue("score_arithmetic", ("score", "log_gain"), "must equal the mean log ratio")
         )
-    # exp() raises on overflow and returns zero on underflow. Neither is a gain
-    # a record can state, so both are reported instead of computed.
-    gain = math.exp(mean) if mean <= _MAX_LOG_GAIN else None
-    if not gain:
+    # A gain above the largest number a record holds, or too small for any
+    # positive double, is one no record can state. Both are reported instead
+    # of compared. The lower end is decided on the cost ratios themselves.
+    if mean > _MAX_LOG_GAIN or _underflows(mean, ratios):
         out.append(
             _issue(
                 "score_out_of_range",
