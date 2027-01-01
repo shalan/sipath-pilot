@@ -162,14 +162,14 @@ def process_started(pid: int, proc: Path = Path("/proc")) -> str | None:
     raise Unknown(f"ps ended with status {found.returncode}")
 
 
-def same_process(pid: Any, started: Any) -> bool:
+def same_process(pid: Any, started: Any, proc: Path = Path("/proc")) -> bool:
     """Whether the process recorded as ``pid`` and ``started`` is still running.
 
     Raises ``Unknown`` if that cannot be determined.
     """
     if not isinstance(started, str) or not started:
         return False
-    return process_started(pid) == started
+    return process_started(pid, proc) == started
 
 
 def end_containers(run_dir: Path) -> list[str]:

@@ -780,7 +780,7 @@ def test_a_ps_that_cannot_answer_is_not_an_absent_process(tmp_path, monkeypatch)
     with pytest.raises(jobs.Unknown):
         jobs.process_started(4242, nowhere)
     with pytest.raises(jobs.Unknown):
-        jobs.same_process(4242, "Thu Jan 1 00:00:01 1970")
+        jobs.same_process(4242, "Thu Jan 1 00:00:01 1970", nowhere)
 
 
 def test_a_full_disk_is_a_worker_error(tmp_path, record, fake, monkeypatch):
