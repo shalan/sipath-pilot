@@ -132,10 +132,11 @@ Building the controller showed what the contracts lacked. Each change is additiv
 | Contract | Change |
 | --- | --- |
 | `pilot.result/v1` | **Changed:** a result of origin `proposal` whose `execution.status` is anything but `not_dispatched` requires `idempotency_key`. A job that was dispatched proves a proposal was accepted, whatever became of the job: it timed out, was cancelled, failed, was lost or was quarantined. Revision 4 required the key only for a list of outcomes, which left those five out. |
+| `pilot.result/v1` | **Changed:** a result of origin `proposal` requires `idempotency_key` unless the record itself says that no proposal was read: its outcome is `rejected_format`, or its `rejection_code` is `infrastructure.policy_timeout` or `infrastructure.policy_lost`. This replaces the list of outcomes, and it reaches accepted work that dispatched no job: a reservation withdrawn before its job started (`cancelled`) and a read the worker could not deliver (`infrastructure_error` with `infrastructure.tool_error`). A keyless `timed_out` or `infrastructure_error` result must therefore carry one of the two codes, although `rejection_code` is otherwise optional. See [Identity of the proposal](#identity-of-the-proposal-revision-2). |
 | `pilot.result/v1` | **Changed:** a result that names `revisions.model` requires `sampling`, and so `sampling.constrained`: `true`, `false`, or `null` when it could not be confirmed. Revision 4 let a model-backed result leave the member out, which made "not recorded" look like "unknown". A result without `revisions.model` is unaffected. |
 | `pilot.ledger-event/v1` | `reconciliation`: new quarantine reason `lease_refused`, for a lease the worker would not accept because it holds other work under it. It replaces the use of `spec_mismatch` for that case, so the ledger alone says that nothing was started and no trial is due. |
 | `pilot.campaign/v1` | Semantic rule only, no schema change: a metric named in `measurement.objective.costs` has at most 118 characters (`semantic.cost_name_too_long`). A missing cost is reported as `objective.<metric>`, and that name must itself be an identifier of at most 128. A longer name validated under revision 4 and then left the baseline ungradeable. |
-| `pilot.verdict/v1` | Semantic rule only, no schema change: `score.gain` is compared with `exp(log_gain)` at the scale of the gain. See [Score arithmetic](#score-arithmetic-revision-5). |
+| `pilot.verdict/v1` | Semantic rule only, no schema change: `score.gain` is compared with `exp(log_gain)` at the scale of the gain, and below the normal range of a double with the double nearest to it. See [Score arithmetic](#score-arithmetic-revision-5). |
 
 ### Compatibility between revisions
 
@@ -331,9 +332,24 @@ A result that names `revisions.model` must carry `sampling`, so one of the three
 
 ### Identity of the proposal (revision 2)
 
-`idempotency_key` is required for every outcome that carried out a proposal: `improved`, `neutral`, `regressed`, `check_failed`, `pruned`, `read`, `stopped`, `abstained` and `rejected_policy`. Since revision 4 this holds where the origin is `proposal`; a baseline result never has a key. It is otherwise absent only when no proposal was read: a reply that could not be parsed, or one that never arrived.
+A result of origin `proposal` names the proposal it carried out by `idempotency_key`. A baseline result never has a key (revision 4).
 
-Since revision 5 the key is also required wherever the origin is `proposal` and `execution.status` is not `not_dispatched`. A dispatched job is evidence that a proposal was accepted, so its result names that proposal by key even when the outcome is `timed_out`, `cancelled` or `infrastructure_error`. The two rules together leave exactly three keyless cases: a baseline, a reply that could not be parsed, and a request that was never answered (`infrastructure.policy_timeout` or `infrastructure.policy_lost`, both `not_dispatched`).
+Since revision 5 the schema requires the key of every result of origin `proposal`, with two exceptions that the record itself must state:
+
+| Keyless result | What says so | Why there is no key |
+| --- | --- | --- |
+| A reply that could not be parsed | `outcome` is `rejected_format` | No proposal was read, so there is no key to name. |
+| A request that was never answered | `rejection_code` is `infrastructure.policy_timeout` or `infrastructure.policy_lost` | No reply arrived. |
+
+Everything else followed a proposal that was read and accepted, and is keyed whether or not a job was dispatched for it:
+
+- every measured or decided outcome: `improved`, `neutral`, `regressed`, `check_failed`, `pruned`, `read`, `stopped`, `abstained` and `rejected_policy`;
+- a dispatched job, whatever became of it: `timed_out`, `cancelled`, or `infrastructure_error` with a status of `failed`, `lost` or `quarantined`. A result with any `execution.status` but `not_dispatched` needs the key even under one of the two codes above;
+- accepted work that dispatched nothing: a reservation withdrawn before its job started (`cancelled`, `not_dispatched`), and a read the worker could not deliver (`infrastructure_error` with `infrastructure.tool_error`, `not_dispatched`).
+
+`rejection_code` is optional in general. It is the only member that tells an unanswered request from accepted work that failed or timed out, so a keyless `timed_out` or `infrastructure_error` result must carry one of the two codes. Without it the record is read as accepted work, and refused for its missing key.
+
+Two statements are kept apart here. **What the controller writes:** exactly three kinds of keyless result, namely the baseline's, a `rejected_format` reply, and an unanswered request under one of the two codes with status `not_dispatched`. **What the schema guarantees:** a keyless result is a baseline's or one of the two rows above. The schema does not check that a `rejected_format` reply really was unparseable, nor that a request recorded as unanswered really was; those are statements of the writer, and the ledger's `rejection` event holds the evidence for them (the digest of the line as received, or none).
 
 ### Execution status (revision 2)
 
@@ -397,9 +413,10 @@ The stated values are compared with the recomputed ones under these allowances:
 | Member | Allowance | Why |
 | --- | --- | --- |
 | `log_ratio`, `log_gain` | Relative 1e-9, or absolute 1e-9 | A logarithm may be zero, where a relative allowance is no allowance. |
-| `gain` | Relative 1e-9 of the larger of the two values. Below the normal range of a double, 4 steps of the smallest spacing (about 2e-323). | A gain is strictly positive and can be any size. An absolute allowance would accept every value below it as equal to every other: under revision 4, a stated gain of 5e-10 passed where the computed one was 1e-15. |
+| `gain` | Relative 1e-9 of the larger of the two values. | A gain is strictly positive and can be any size. An absolute allowance would accept every value below it as equal to every other: under revision 4, a stated gain of 5e-10 passed where the computed one was 1e-15. |
+| `gain`, below the normal range of a double (about 2.2e-308) | The larger of relative 1e-9 and 9/16 of one step of the smallest spacing (2^-1074, about 4.9e-324). | Doubles there are a fixed step apart, so the correctly rounded gain can be further than one part in a billion from the exponential: at the very bottom one step is a factor of two. Half a step is that rounding, and the sixteenth beside it covers how an exponential is computed. It never reaches a neighbouring double, so only the double nearest to `exp(log_gain)` is accepted, or either of two when the exponential lies halfway between them. |
 
-A stated `gain` that is not positive is refused.
+A stated `gain` that is not positive is refused. There is no absolute allowance at any size: at the bottom of the range, a stated gain of 2, 3, 4 or 5 steps where the computed one is 1 step is refused like any other wrong ratio.
 - The arithmetic is checked as a difference of logarithms, which is finite for any two positive costs. Costs so far apart that no gain can express them are reported as `semantic.score_out_of_range` (revision 2).
 
 ### Qualifying a verdict against its campaign (revision 2)
