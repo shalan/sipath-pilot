@@ -199,6 +199,12 @@ def chain_problem(
     its job named, each the child of the one before, and the last of them
     the head SiPath recorded for the run. Anything else is a graph of
     something other than this job, and nothing is measured from it.
+
+    The chain is what SiPath's server answered. ``graph`` is what SiPath
+    wrote into the run directory, which is what is archived. The two must
+    tell one story: every attempt of the chain is in the stored graph under
+    the same identifier, with the same step, status, parent, parameters and
+    metrics, and the graph names it as the attempt its step selected.
     """
     ran = [entry for entry in done if entry.get("status") == "done" and entry.get("selected")]
     if len(chain) != len(ran):
@@ -215,6 +221,39 @@ def chain_problem(
         previous = attempt["id"]
     if graph.get("head") != previous:
         return "the head SiPath recorded for the run is not the last attempt this job selected"
+    return _stored_problem(chain, graph)
+
+
+STORED = ("step", "status", "parent", "params", "metrics")
+
+
+def _stored_problem(chain: Sequence[Mapping[str, Any]], graph: Mapping[str, Any]) -> str | None:
+    """Why the graph in the run directory is not the chain the server answered with."""
+    listed = graph.get("attempts")
+    if isinstance(listed, Mapping):
+        listed = list(listed.values())
+    if not isinstance(listed, list):
+        return "the stored graph lists no attempts" if chain else None
+    stored: dict[Any, Any] = {}
+    for entry in listed:
+        if not isinstance(entry, Mapping) or entry.get("id") in stored:
+            return "the stored graph's attempts are not distinct records"
+        stored[entry.get("id")] = entry
+    steps = graph.get("steps")
+    for attempt in chain:
+        name = attempt.get("step")
+        kept = stored.get(attempt.get("id"))
+        if kept is None:
+            return f"step '{name}': the stored graph does not hold the selected attempt"
+        for member in STORED:
+            if kept.get(member) != attempt.get(member):
+                return (
+                    f"step '{name}': the stored graph records another {member} "
+                    "for the selected attempt than the server reported"
+                )
+        chosen = steps.get(name) if isinstance(steps, Mapping) else None
+        if not isinstance(chosen, Mapping) or chosen.get("selected") != attempt.get("id"):
+            return f"step '{name}': the stored graph does not name this attempt as selected"
     return None
 
 
@@ -455,16 +494,23 @@ def provenance_of(graph: Mapping[str, Any]) -> dict[str, Any]:
         "cpus": found.get("cpus"),
         "sipath": {"version": code.get("version"), "code": code.get("code_digest")},
         "pdk": {"name": graph.get("pdk"), "release": release.get("version")},
-        # Whether the installed PDK is the release SiPath locks. Not knowing is not a yes.
+        # Whether the installed PDK is the release SiPath locks, as SiPath said it.
+        # Only a plain true is a yes: absent, null, 1 and "true" are not.
         "pdk_match": release.get("match"),
     }
+
+
+PDK_UNCONFIRMED = (
+    "SiPath did not confirm that the PDK is the release it locks: "
+    "the run's record must say so with a plain true"
+)
 
 
 def provenance_problems(found: Mapping[str, Any], expected: Mapping[str, Any]) -> list[str]:
     """Why a job's run is not comparable with the probe that admitted it. Empty if it is."""
     problems = []
-    if found.get("pdk_match") is False:
-        problems.append("the PDK is not the release SiPath locks")
+    if found.get("pdk_match") is not True:
+        problems.append(PDK_UNCONFIRMED)
     differs = sorted(key for key in PROVENANCE if found.get(key) != expected.get(key))
     if differs:
         problems.append(

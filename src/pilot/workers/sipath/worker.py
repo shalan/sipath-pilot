@@ -200,8 +200,14 @@ class SiPathWorker:
         once a step has run. So the probe opens a throwaway run, runs the
         first step and reads that record. The same members are checked again
         on every job.
+
+        A worker probes once. What it states of its environment, what it
+        states of its setup (``fixture``) and what it holds every job to are
+        read from that one probe, so nothing can be admitted on one reading
+        and run on another. A new controller makes a new worker, and so a
+        new probe.
         """
-        probe = self._probed(fresh=True)
+        probe = self._probed()
         found = probe["provenance"]
         declared = self.manifest["execution"]
         host = ARCHITECTURES.get(platform.machine().lower(), platform.machine().lower())
@@ -244,7 +250,7 @@ class SiPathWorker:
         contents. A calibration report records this, and a campaign that
         cites the report must run on a worker that states the same.
         """
-        found = self._probed(fresh=False)["inputs"]
+        found = self._probed()["inputs"]
         return {
             "settings": {name: self.settings[name] for name in RESULT_SETTINGS},
             "inputs": {
@@ -545,7 +551,7 @@ class SiPathWorker:
     # -- planning and the probe ---------------------------------------------
 
     def _plan(self, spec: JobSpec) -> dict[str, Any]:
-        probe = self._probed(fresh=False)
+        probe = self._probed()
         settings = self.settings
         try:
             parameters = mapping.step_parameters(
@@ -580,8 +586,8 @@ class SiPathWorker:
             "artifacts": str(self.root / "artifacts" / "sha256"),
         }
 
-    def _probed(self, fresh: bool) -> dict[str, Any]:
-        if fresh or self._probe is None:
+    def _probed(self) -> dict[str, Any]:
+        if self._probe is None:
             self._probe = self._run_probe()
         return self._probe
 
@@ -677,8 +683,8 @@ class SiPathWorker:
         found = provenance_of(graph)
         if found["runtime"] != "docker":
             raise WorkerError("only SiPath's Docker runtime is supported", transient=False)
-        if found["pdk_match"] is False:
-            raise WorkerError("the PDK is not the release SiPath locks", transient=False)
+        if found["pdk_match"] is not True:
+            raise WorkerError(mapping.PDK_UNCONFIRMED, transient=False)
         if found["threads"] != settings["threads"]:
             raise WorkerError(
                 "SiPath did not run with the configured thread count", transient=False

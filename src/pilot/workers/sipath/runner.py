@@ -382,6 +382,11 @@ class Runner:
             problems.append(broken)
         if parent and not (isinstance(outputs, Mapping) and outputs.get("attempt") == parent):
             problems.append("get_outputs answered about another attempt than the run's head")
+        elif parent and chain and outputs.get("status") != chain[-1].get("status"):
+            problems.append(
+                "get_outputs says the run's head is "
+                f"'{outputs.get('status')}', not the selected attempt the chain ends in"
+            )
         if failure is None and plan["workload"] is not None:
             problems += self._workload_problems(chain, graph)
         if problems:
