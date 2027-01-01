@@ -61,14 +61,29 @@ def _worker(root: Path, store: CampaignStore, binding: dict[str, Any]) -> SimWor
 
 
 def _execute(root: Path, store: CampaignStore, binding: dict[str, Any]) -> int:
-    engine = Engine(
-        store,
-        _worker(root, store, binding),
-        binding["policy"],
-        cancelled=(root / CANCEL).exists,
-        poll_interval=binding.get("poll_interval", 0.5),
-    )
+    """Run the campaign in ``store`` as ``binding`` says, and close the store.
+
+    ``binding`` is the one the caller checked. It is not read again from the
+    directory, so what was checked is what runs. The store is closed however
+    this ends, also when the worker or the engine cannot be made.
+    """
     try:
+        problem = interval_problem(binding.get("poll_interval", 0.5))
+        if problem:
+            # Whoever called: nothing is run at an interval that cannot be
+            # slept, and the worker is not made to find that out.
+            return _fail(f'{root}: "poll_interval" {problem}', EXIT_USAGE)
+        try:
+            engine = Engine(
+                store,
+                _worker(root, store, binding),
+                binding["policy"],
+                cancelled=(root / CANCEL).exists,
+                poll_interval=binding.get("poll_interval", 0.5),
+            )
+        except EngineError as exc:
+            # Refused by the engine before it read or wrote anything.
+            return _fail(f"{root}: the campaign cannot be run as it was started: {exc}", EXIT_USAGE)
         state = engine.run()
         _summary(state, store, sys.stdout)
     except PreflightFailed as exc:
@@ -117,11 +132,14 @@ def _run(args: argparse.Namespace) -> int:
         "worker": {"kind": "sim", "config": config},
         "poll_interval": args.poll_interval,
     }
+    store = None
     try:
         store = CampaignStore.create(root, manifest)
         (root / BINDING).write_text(json.dumps(binding, indent=2) + "\n", encoding="utf-8")
         freeze(store, seed)
-    except (StoreError, EngineError, ValueError) as exc:
+    except (StoreError, EngineError, ValueError, OSError) as exc:
+        if store is not None:
+            store.close()
         return _fail(f"cannot start the campaign: {exc}", EXIT_USAGE)
     return _execute(root, store, binding)
 
@@ -143,6 +161,9 @@ def _open(directory: str) -> tuple[Path, CampaignStore, dict[str, Any]]:
 
 def _resume(args: argparse.Namespace) -> int:
     root = Path(args.dir)
+    # run.json is read once, here. This copy is the one that is checked and
+    # the one the campaign runs with: a file that changes while the ledger is
+    # opened changes nothing about this run.
     binding = _binding(root)
     # The saved interval is checked before the ledger is opened, the worker
     # made or the policy started. A directory that holds no ledger is
@@ -155,7 +176,7 @@ def _resume(args: argparse.Namespace) -> int:
             EXIT_USAGE,
         )
     try:
-        root, store, binding = _open(args.dir)
+        store = CampaignStore.open(root)
     except StoreError as exc:
         return _fail(f"{args.dir}: {exc}", EXIT_INVALID)
     if "policy" not in binding:
