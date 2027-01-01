@@ -12,7 +12,7 @@ The records of the runs that were made on real SiPath for this increment. Each f
 | PDK | `sky130A`, open_pdks `8afc8346a57fe1ab7934ba5a6056ea8b43078e71`, matching SiPath's lock |
 | Host | arm64, 18 cores, not emulated |
 | Threads per job | 12; 6 in the alternative calibration profile |
-| Contracts | v1 revision 6 |
+| Contracts | v1 revision 6, digest `sha256:d26210ac602f8d8beb94f39b34bd84f3dee9b18649258917293ad5ebec1c81bd` |
 
 The same facts are in the `execution` member of each manifest and of each calibration profile, as SiPath recorded them.
 
@@ -33,7 +33,7 @@ The same facts are in the `execution` member of each manifest and of each calibr
 
 ### Noise floor
 
-Each fixture ran 18 times: five times at seed 1 and once at each of seeds 2 to 5, at 12 threads and again at 6. All 36 runs succeeded and passed every required check.
+Each fixture ran 18 times: five times at seed 1 and once at each of seeds 2 to 5, at 12 threads and again at 6. All 36 runs succeeded with a clean exit, passed every required check, and recorded the placement seed they were scheduled at (`applied_seed` in each run). Each report also records the scorer and the worker's setup it was measured with, and validates: every gain, range and tolerance in it is the one its listed runs give.
 
 | Fixture | Repeat range of the log gain | Seed range | Resolution | Gating tolerance |
 | --- | --- | --- | --- | --- |
@@ -63,15 +63,15 @@ The grid policy proposed five placement densities. Baseline: effective period 6.
 - 0.65 and 0.75 gained about as much as changing the seed does, and were held neutral. Without the calibration they would have counted as improvements.
 - 0.85 cleared the tolerance by 0.0008 and was nominated. That margin is far too small to call density 0.85 better than 0.65 on this design. What the run shows is the harness drawing the line where the measured noise puts it.
 
-Six jobs, 323 s of tool wall time, 5 min 48 s in all.
+Six jobs, 373 s of tool wall time, about seven minutes in all. The two fixtures were run at the same time, so the times say little.
 
 ### Interruption and recovery
 
-`recovery.json` is the script's verdict; it exited 0.
+`recovery.json` is the script's verdict; it exited 0, with `"demonstration": "complete"`. The script itself checks each of the points below, including that the lost candidate was run again under another lease to a result.
 
 1. The controller was killed with `SIGKILL` while the baseline job was in `route_digital`. Two seconds later the job's runner was alive and the job was still running.
 2. `pilot resume` found the job, adopted it (event 5, `reconciliation`) and recorded its completion. The baseline ran once, under one lease, by the process that started it.
-3. The runner of the next job was killed during `cts`. The worker found it gone, ended its server and containers, and reported `infrastructure.worker_lost`. The engine recorded an infrastructure error, charged nothing to the candidate, and ran the candidate again as `var.1.r1` under a new lease.
+3. The runner of the next job was killed during `cts`. The worker found it gone, ended its server and containers, and reported `infrastructure.worker_lost`. The engine recorded an infrastructure error, charged nothing to the candidate, and ran the candidate again as `var.1.r1` under a new lease, in a run of its own. That run completed, and its result names `var.1` as the attempt it replaces. (The candidate is the 0.45 density SiPath raises, so the result is `check_failed` on `applied`, as in the placement comparison.)
 4. The campaign went on to a nomination. Four leases, four run directories, 27 events, and the chain verifies.
 
 ### Activity and power
