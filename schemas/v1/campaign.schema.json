@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sipath-pilot:v1:campaign",
+  "title": "pilot.campaign/v1",
+  "description": "The frozen campaign manifest (plan section 4, A1). Its canonical digest is retained with every decision.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "campaign",
+    "created",
+    "task",
+    "platform",
+    "execution",
+    "measurement",
+    "policy",
+    "permissions"
+  ],
+  "properties": {
+    "schema": { "const": "pilot.campaign/v1" },
+    "campaign": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "created": { "$ref": "urn:sipath-pilot:v1:common#/$defs/timestamp" },
+    "task": { "$ref": "urn:sipath-pilot:v1:task" },
+    "platform": { "$ref": "urn:sipath-pilot:v1:platform" },
+    "execution": { "$ref": "urn:sipath-pilot:v1:execution" },
+    "measurement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seeds", "scorer", "resolution", "timeouts", "verification_scope"],
+      "properties": {
+        "seeds": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/count" }
+        },
+        "scorer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "revision"],
+          "properties": {
+            "name": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+            "revision": { "$ref": "urn:sipath-pilot:v1:common#/$defs/text" }
+          }
+        },
+        "resolution": {
+          "description": "Reporting resolution per metric name, in that metric's unit. Every metric the campaign gates or ranks on has an entry.",
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+          "additionalProperties": { "type": "number", "exclusiveMinimum": 0 }
+        },
+        "timeouts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["step_seconds", "episode_seconds"],
+          "properties": {
+            "step_seconds": { "type": "number", "exclusiveMinimum": 0 },
+            "episode_seconds": { "type": "number", "exclusiveMinimum": 0 }
+          }
+        },
+        "verification_scope": {
+          "description": "The grading scopes a verdict of this campaign may claim (plan section 5).",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["development", "final"] }
+        }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "kind", "build", "protocols"],
+      "properties": {
+        "name": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+        "kind": { "enum": ["script", "replay", "grid", "optuna", "human", "pi", "other"] },
+        "build": {
+          "description": "Version or digest that pins the policy build.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/text"
+        },
+        "protocols": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/protocol" }
+        },
+        "adapter": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "revision"],
+          "properties": {
+            "name": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+            "revision": { "$ref": "urn:sipath-pilot:v1:common#/$defs/text" }
+          }
+        },
+        "prompt": {
+          "description": "Digest of the frozen prompt set, when the policy uses one.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        },
+        "model": {
+          "description": "Present only for model-backed policies. Phase A policies omit it. Everything that can change a reply is pinned: the model revision, the endpoint and the sampling settings.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["provider", "revision", "endpoint", "sampling", "constrained_sampling"],
+          "properties": {
+            "provider": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+            "revision": { "$ref": "urn:sipath-pilot:v1:common#/$defs/text" },
+            "endpoint": { "$ref": "urn:sipath-pilot:v1:common#/$defs/text" },
+            "sampling": {
+              "description": "Every sampling setting sent to the provider. A setting left to the provider's default is recorded as null.",
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+              "additionalProperties": { "type": ["number", "string", "boolean", "null"] }
+            },
+            "constrained_sampling": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["available", "requested"],
+              "properties": {
+                "available": { "type": "boolean" },
+                "requested": { "type": "boolean" }
+              }
+            }
+          }
+        }
+      },
+      "dependentRequired": { "model": ["adapter", "prompt"] }
+    },
+    "permissions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["network"],
+      "if": { "properties": { "network": { "const": "broker" } } },
+      "then": { "required": ["endpoints"], "properties": { "endpoints": { "minItems": 1 } } },
+      "else": { "not": { "required": ["endpoints"] } },
+      "properties": {
+        "network": {
+          "description": "Policy network access. A broker restricts it to the approved endpoints.",
+          "enum": ["none", "broker"]
+        },
+        "endpoints": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/text" }
+        }
+      }
+    }
+  }
+}

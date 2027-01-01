@@ -1,0 +1,259 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sipath-pilot:v1:common",
+  "title": "Shared definitions for SiPath Pilot v1 records",
+  "$defs": {
+    "id": {
+      "description": "Short identifier. Safe to log and to use in a file name.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "ref": {
+      "description": "Reference to a report or evidence item. May contain path separators.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$"
+    },
+    "digest": {
+      "description": "SHA-256 of the object's bytes, lower-case hex.",
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "timestamp": {
+      "description": "UTC time in RFC 3339 form with a Z suffix.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "relpath": {
+      "description": "Path relative to a bundle or source root. No leading slash and no parent segments.",
+      "type": "string",
+      "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$))[A-Za-z0-9._/-]{1,255}$"
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "positive": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "amount": {
+      "type": "number",
+      "minimum": 0
+    },
+    "pointer": {
+      "description": "JSON Pointer (RFC 6901). A tilde is only ever part of the escapes ~0 and ~1. The empty string is the whole document.",
+      "type": "string",
+      "pattern": "^(/([^/~]|~[01])*)*$",
+      "maxLength": 256
+    },
+    "contracts": {
+      "description": "The revision of the v1 schema set a persisted record was written under, and the digest of that set. While v1 is provisional the schemas change between revisions.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "digest"],
+      "properties": {
+        "revision": { "$ref": "#/$defs/positive" },
+        "digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "protocol": {
+      "description": "Name and major version of the policy wire protocol.",
+      "type": "string",
+      "pattern": "^pilot\\.policy/v[0-9]{1,3}$"
+    },
+    "level": {
+      "description": "Independence level of a grade (plan section 5).",
+      "enum": ["L0", "L1", "L2"]
+    },
+    "rejection_class": {
+      "description": "First boundary at which an attempt failed (plan section 14, G4).",
+      "enum": ["format", "policy", "engineering", "infrastructure"]
+    },
+    "rejection_code": {
+      "description": "Machine-readable cause. The prefix before the first dot is the rejection class.",
+      "enum": [
+        "format.not_utf8",
+        "format.not_json",
+        "format.not_object",
+        "format.duplicate_key",
+        "format.non_finite_number",
+        "format.integer_out_of_range",
+        "format.too_large",
+        "format.unknown_schema",
+        "format.schema_violation",
+        "policy.unknown_request",
+        "policy.stale_parent",
+        "policy.key_reuse_conflict",
+        "policy.role_mismatch",
+        "policy.action_not_legal",
+        "policy.knob_not_allowed",
+        "policy.value_out_of_bounds",
+        "policy.path_not_allowed",
+        "policy.constraint_change",
+        "policy.budget_exceeded",
+        "engineering.check_failed",
+        "engineering.regression",
+        "infrastructure.policy_timeout",
+        "infrastructure.step_timeout",
+        "infrastructure.policy_lost",
+        "infrastructure.provider_error",
+        "infrastructure.worker_lost",
+        "infrastructure.tool_error",
+        "infrastructure.grader_fault"
+      ]
+    },
+    "privacy": {
+      "enum": ["public", "restricted", "local-only"]
+    },
+    "split": {
+      "enum": ["development", "training", "validation", "sealed"]
+    },
+    "parent": {
+      "description": "The immutable attempt a proposal or observation is based on.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run", "graph", "attempt"],
+      "properties": {
+        "run": { "$ref": "#/$defs/id" },
+        "graph": { "$ref": "#/$defs/id" },
+        "attempt": { "$ref": "#/$defs/id" }
+      }
+    },
+    "metric": {
+      "description": "One measured value. A unit is always required.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "value", "unit"],
+      "properties": {
+        "name": { "$ref": "#/$defs/id" },
+        "value": { "type": "number" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "corner": { "$ref": "#/$defs/id" },
+        "mode": { "$ref": "#/$defs/id" },
+        "source": { "$ref": "#/$defs/ref" }
+      }
+    },
+    "knob": {
+      "description": "A tunable setting and the bounds inside which a policy may set it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type"],
+      "properties": {
+        "name": { "$ref": "#/$defs/id" },
+        "type": { "enum": ["number", "integer", "boolean", "choice"] },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": ["string", "number"] }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "enum": ["number", "integer"] } } },
+          "then": { "required": ["min", "max"], "not": { "required": ["values"] } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "choice" } } },
+          "then": {
+            "required": ["values"],
+            "not": { "anyOf": [{ "required": ["min"] }, { "required": ["max"] }] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "boolean" } } },
+          "then": {
+            "not": {
+              "anyOf": [{ "required": ["min"] }, { "required": ["max"] }, { "required": ["values"] }]
+            }
+          }
+        }
+      ]
+    },
+    "measured": {
+      "description": "A measured amount. Null means it was not measured, which is not the same as zero.",
+      "oneOf": [{ "$ref": "#/$defs/amount" }, { "type": "null" }]
+    },
+    "costs": {
+      "description": "What one attempt was charged. The six accounting members are always present, so a zero is stated and never implied. A time is null when the worker did not report it. Token counts are required for a model-backed reply. Money is in millionths of the campaign currency.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["turns", "proposals", "promotions", "trials", "cpu_seconds", "wall_seconds"],
+      "properties": {
+        "turns": { "$ref": "#/$defs/count" },
+        "proposals": { "$ref": "#/$defs/count" },
+        "promotions": { "$ref": "#/$defs/count" },
+        "trials": { "$ref": "#/$defs/count" },
+        "cpu_seconds": { "$ref": "#/$defs/measured" },
+        "wall_seconds": { "$ref": "#/$defs/measured" },
+        "tokens_in": { "$ref": "#/$defs/count" },
+        "tokens_out": { "$ref": "#/$defs/count" },
+        "spend_micros": { "$ref": "#/$defs/count" }
+      }
+    },
+    "remaining": {
+      "description": "What is left of each budget. The three budgets every task sets are always present. A member for an optional budget is present exactly when the task sets that budget; absent means unlimited, never zero.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["turns", "proposals", "promotions"],
+      "properties": {
+        "turns": { "$ref": "#/$defs/count" },
+        "proposals": { "$ref": "#/$defs/count" },
+        "promotions": { "$ref": "#/$defs/count" },
+        "trials": { "$ref": "#/$defs/count" },
+        "cpu_seconds": { "$ref": "#/$defs/amount" },
+        "wall_seconds": { "$ref": "#/$defs/amount" },
+        "tokens": { "$ref": "#/$defs/count" },
+        "spend_micros": { "$ref": "#/$defs/count" }
+      }
+    },
+    "resources": {
+      "description": "A change to the account: what a ledger event reserves or charges. At least one member is present. A member that is absent was not changed. Money is in millionths of the campaign currency.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "turns": { "$ref": "#/$defs/count" },
+        "proposals": { "$ref": "#/$defs/count" },
+        "promotions": { "$ref": "#/$defs/count" },
+        "trials": { "$ref": "#/$defs/count" },
+        "cpu_seconds": { "$ref": "#/$defs/amount" },
+        "wall_seconds": { "$ref": "#/$defs/amount" },
+        "tokens_in": { "$ref": "#/$defs/count" },
+        "tokens_out": { "$ref": "#/$defs/count" },
+        "spend_micros": { "$ref": "#/$defs/count" }
+      }
+    },
+    "limits": {
+      "description": "Per-reply limits the controller enforces on a policy process.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_reply_bytes", "reply_deadline_seconds", "max_corrections"],
+      "properties": {
+        "max_reply_bytes": { "type": "integer", "minimum": 1, "maximum": 16777216 },
+        "reply_deadline_seconds": { "type": "number", "exclusiveMinimum": 0 },
+        "max_corrections": { "type": "integer", "minimum": 0, "maximum": 10 }
+      }
+    },
+    "artifact": {
+      "description": "An object addressed by digest. Length and role are always recorded.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "digest", "bytes"],
+      "properties": {
+        "role": { "$ref": "#/$defs/id" },
+        "digest": { "$ref": "#/$defs/digest" },
+        "bytes": { "$ref": "#/$defs/count" }
+      }
+    }
+  }
+}

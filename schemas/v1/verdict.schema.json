@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sipath-pilot:v1:verdict",
+  "title": "pilot.verdict/v1",
+  "description": "A grade of one candidate. It records the independence level each check reached, so a reader can tell a recomputed verdict from a rerun one (plan sections 5 and 15).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "campaign",
+    "verdict",
+    "manifest",
+    "candidate",
+    "evaluator",
+    "scope",
+    "checks",
+    "level",
+    "exclusions",
+    "eligible",
+    "score",
+    "graded"
+  ],
+  "properties": {
+    "schema": { "const": "pilot.verdict/v1" },
+    "campaign": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "verdict": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "manifest": {
+      "description": "Digest of the frozen campaign manifest the candidate was graded against.",
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run", "graph", "attempt", "artifacts"],
+      "properties": {
+        "run": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+        "graph": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+        "attempt": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+        "artifacts": {
+          "description": "The exact objects graded, for example the netlist, SPEF and GDS.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/artifact" }
+        }
+      }
+    },
+    "evaluator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "revision"],
+      "properties": {
+        "name": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+        "revision": { "$ref": "urn:sipath-pilot:v1:common#/$defs/text" },
+        "image": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" }
+      }
+    },
+    "scope": {
+      "description": "Development grades use visible references during search. Final grades use private references after the nomination is locked. The two never mix.",
+      "enum": ["development", "final"]
+    },
+    "checks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "required", "requested", "achieved", "status", "evidence"],
+        "properties": {
+          "name": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+          "required": { "type": "boolean" },
+          "requested": { "$ref": "urn:sipath-pilot:v1:common#/$defs/level" },
+          "achieved": {
+            "description": "Null when the check did not run.",
+            "oneOf": [{ "$ref": "urn:sipath-pilot:v1:common#/$defs/level" }, { "type": "null" }]
+          },
+          "status": { "enum": ["pass", "fail", "inconclusive", "missing", "excluded"] },
+          "engine": { "$ref": "urn:sipath-pilot:v1:common#/$defs/text" },
+          "evidence": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" }
+          }
+        }
+      }
+    },
+    "level": {
+      "description": "Lowest level achieved across the required checks. Null when a required check did not run.",
+      "oneOf": [{ "$ref": "urn:sipath-pilot:v1:common#/$defs/level" }, { "type": "null" }]
+    },
+    "exclusions": {
+      "description": "Scope the grade does not cover. An exclusion is never a pass.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["check", "reason"],
+        "properties": {
+          "check": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+          "reason": { "$ref": "urn:sipath-pilot:v1:common#/$defs/text" }
+        }
+      }
+    },
+    "eligible": { "type": "boolean" },
+    "score": {
+      "description": "Three positive costs and their log ratios (plan section 15). Null when the candidate is not ranked.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["energy", "performance", "area", "log_gain", "gain"],
+          "properties": {
+            "energy": { "$ref": "#/$defs/term" },
+            "performance": { "$ref": "#/$defs/term" },
+            "area": { "$ref": "#/$defs/term" },
+            "log_gain": { "type": "number" },
+            "gain": { "type": "number", "exclusiveMinimum": 0 }
+          }
+        }
+      ]
+    },
+    "graded": { "$ref": "urn:sipath-pilot:v1:common#/$defs/timestamp" }
+  },
+  "$defs": {
+    "term": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["baseline", "candidate", "unit", "log_ratio"],
+      "properties": {
+        "baseline": { "type": "number", "exclusiveMinimum": 0 },
+        "candidate": { "type": "number", "exclusiveMinimum": 0 },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "log_ratio": { "type": "number" }
+      }
+    }
+  }
+}

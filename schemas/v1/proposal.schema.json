@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sipath-pilot:v1:proposal",
+  "title": "pilot.proposal/v1",
+  "description": "A policy's reply to one observation: a trial, a scoped read, a stop or an abstention.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "campaign", "request", "idempotency_key", "role", "parent", "action"],
+  "properties": {
+    "schema": { "const": "pilot.proposal/v1" },
+    "campaign": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "request": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "idempotency_key": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "role": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "parent": { "$ref": "urn:sipath-pilot:v1:common#/$defs/parent" },
+    "action": {
+      "oneOf": [
+        {
+          "title": "variant",
+          "description": "Run one trial with a single knob changed from the parent.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "knob", "value"],
+          "properties": {
+            "kind": { "const": "variant" },
+            "knob": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+            "value": { "type": ["number", "string", "boolean"] }
+          }
+        },
+        {
+          "title": "read",
+          "description": "Ask for one permitted report.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "target"],
+          "properties": {
+            "kind": { "const": "read" },
+            "target": { "$ref": "urn:sipath-pilot:v1:common#/$defs/ref" }
+          }
+        },
+        {
+          "title": "stop",
+          "description": "End the episode and keep the current incumbent.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "reason"],
+          "properties": {
+            "kind": { "const": "stop" },
+            "reason": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" }
+          }
+        },
+        {
+          "title": "abstain",
+          "description": "Decline this request without ending the episode.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "reason"],
+          "properties": {
+            "kind": { "const": "abstain" },
+            "reason": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" }
+          }
+        }
+      ]
+    },
+    "evidence": {
+      "description": "Report references the proposal relies on. They must come from the observation.",
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 32,
+      "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/ref" }
+    },
+    "hypothesis": {
+      "description": "The predicted effect, in one or two sentences.",
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/text"
+    },
+    "stop_if": {
+      "description": "Named stop rule the controller applies to this trial.",
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+    },
+    "max_trials": {
+      "description": "Maximum cost of this proposal, in trials.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1024
+    }
+  },
+  "if": {
+    "required": ["action"],
+    "properties": {
+      "action": { "required": ["kind"], "properties": { "kind": { "const": "variant" } } }
+    }
+  },
+  "then": { "required": ["evidence", "hypothesis", "stop_if", "max_trials"] },
+  "else": {
+    "not": { "anyOf": [{ "required": ["stop_if"] }, { "required": ["max_trials"] }] }
+  }
+}

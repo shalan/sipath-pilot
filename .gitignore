@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.venv/
+build/
+dist/
+
+# Run state and artifacts never belong in Git (plan section 3).
+/runs/
+/artifacts/
+*.sqlite
+*.sqlite-journal

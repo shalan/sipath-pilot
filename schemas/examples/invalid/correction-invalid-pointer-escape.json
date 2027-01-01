@@ -1,0 +1,9 @@
+{
+  "schema": "pilot.correction/v1",
+  "campaign": "demo-01",
+  "request": "req-07",
+  "rejection_class": "format",
+  "code": "format.schema_violation",
+  "pointer": "/action/~2",
+  "corrections_left": 0
+}

@@ -1,0 +1,14 @@
+{
+  "schema": "pilot.ledger-event/v1",
+  "campaign": "demo-01",
+  "manifest": "sha256:934d2941bc92f926f1f5b350630639094bcce027a09b3abcef23fc398f105e3b",
+  "sequence": 0,
+  "event": "ev-0000",
+  "kind": "campaign_frozen",
+  "at": "2027-01-04T09:00:00Z",
+  "prev": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "payload": {
+    "manifest": "sha256:934d2941bc92f926f1f5b350630639094bcce027a09b3abcef23fc398f105e3b"
+  },
+  "digest": "sha256:708e067e9724111f7ec5710c1f3c50b9f84fd47c7d2ccf33dd25e8b7717f2bef"
+}

@@ -1,0 +1,52 @@
+{
+  "schema": "pilot.observation/v1",
+  "campaign": "demo-01",
+  "request": "req-07",
+  "role": "placement",
+  "parent": {
+    "run": "run-1",
+    "graph": "g-42",
+    "attempt": "place.0"
+  },
+  "metrics": [
+    {
+      "name": "setup_slack",
+      "value": 0.0,
+      "corner": "tt_025C_1v80",
+      "mode": "func",
+      "source": "obs-07/sta/setup"
+    },
+    {
+      "name": "rudy_peak",
+      "value": 0.92,
+      "unit": "ratio",
+      "source": "obs-07/rudy/peak"
+    }
+  ],
+  "reports": [
+    "obs-07/rudy/peak",
+    "obs-07/sta/setup"
+  ],
+  "legal_actions": {
+    "kinds": [
+      "variant",
+      "read",
+      "stop",
+      "abstain"
+    ],
+    "knobs": [
+      {
+        "name": "place.density",
+        "type": "number",
+        "min": 0.3,
+        "max": 0.9
+      }
+    ]
+  },
+  "deadline": "2027-01-04T09:30:00Z",
+  "remaining": {
+    "turns": 20,
+    "proposals": 4,
+    "promotions": 2
+  }
+}

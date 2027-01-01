@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sipath-pilot:v1:ready",
+  "title": "pilot.ready/v1",
+  "description": "First line a policy process writes. It selects one of the offered protocol versions.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "campaign", "protocol", "policy"],
+  "properties": {
+    "schema": { "const": "pilot.ready/v1" },
+    "campaign": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "protocol": { "$ref": "urn:sipath-pilot:v1:common#/$defs/protocol" },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "build"],
+      "properties": {
+        "name": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+        "build": { "$ref": "urn:sipath-pilot:v1:common#/$defs/text" }
+      }
+    }
+  }
+}

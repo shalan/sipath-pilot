@@ -1,0 +1,17 @@
+{
+  "schema": "pilot.proposal/v1",
+  "campaign": "demo-01",
+  "request": "req-07",
+  "idempotency_key": "req-07-c",
+  "role": "placement",
+  "parent": {
+    "run": "run-1",
+    "graph": "g-42",
+    "attempt": "place.0"
+  },
+  "action": {
+    "kind": "stop",
+    "reason": "goal_reached"
+  },
+  "max_trials": 1
+}

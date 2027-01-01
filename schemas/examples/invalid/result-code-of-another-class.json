@@ -1,0 +1,39 @@
+{
+  "schema": "pilot.result/v1",
+  "campaign": "demo-01",
+  "request": "req-09",
+  "idempotency_key": "req-09-a",
+  "attempt": "place.2",
+  "outcome": "regressed",
+  "artifacts": [],
+  "measurements": [
+    {
+      "name": "setup_slack",
+      "value": -0.12,
+      "unit": "ns",
+      "corner": "tt_025C_1v80",
+      "mode": "func"
+    }
+  ],
+  "revisions": {
+    "policy": "0.1.0a1",
+    "harness": "0.1.0a1"
+  },
+  "execution": {
+    "status": "succeeded",
+    "exit_code": 0
+  },
+  "costs": {
+    "turns": 1,
+    "proposals": 1,
+    "promotions": 1,
+    "trials": 1,
+    "cpu_seconds": 812.5,
+    "wall_seconds": 240.25
+  },
+  "retry_of": null,
+  "started": "2027-01-04T09:10:00Z",
+  "finished": "2027-01-04T09:14:00.250Z",
+  "rejection_class": "engineering",
+  "rejection_code": "policy.stale_parent"
+}

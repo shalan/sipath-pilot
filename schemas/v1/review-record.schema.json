@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sipath-pilot:v1:review-record",
+  "title": "pilot.review-record/v1",
+  "description": "The anchor kept outside a bundle, under separate control (plan section 18). A hash chain alone cannot detect a complete rewrite with a new head; comparing against this record can.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "campaign", "manifest", "ledger", "inventory", "recorded"],
+  "properties": {
+    "schema": { "const": "pilot.review-record/v1" },
+    "campaign": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "manifest": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" },
+    "ledger": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["first_sequence", "last_sequence", "count", "start_prev", "head"],
+      "properties": {
+        "first_sequence": { "$ref": "urn:sipath-pilot:v1:common#/$defs/count" },
+        "last_sequence": { "$ref": "urn:sipath-pilot:v1:common#/$defs/count" },
+        "count": { "$ref": "urn:sipath-pilot:v1:common#/$defs/positive" },
+        "start_prev": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" },
+        "head": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" }
+      }
+    },
+    "inventory": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" },
+    "redaction": {
+      "description": "Present when the anchored bundle is a restricted export: digest of the pilot.redaction/v1 record that binds it to the original.",
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+    },
+    "recorded": { "$ref": "urn:sipath-pilot:v1:common#/$defs/timestamp" }
+  }
+}

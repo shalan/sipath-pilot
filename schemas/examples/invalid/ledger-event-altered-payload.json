@@ -1,0 +1,21 @@
+{
+  "schema": "pilot.ledger-event/v1",
+  "campaign": "demo-01",
+  "manifest": "sha256:934d2941bc92f926f1f5b350630639094bcce027a09b3abcef23fc398f105e3b",
+  "sequence": 1,
+  "event": "ev-0001",
+  "kind": "reservation",
+  "at": "2027-01-04T09:01:00Z",
+  "prev": "sha256:708e067e9724111f7ec5710c1f3c50b9f84fd47c7d2ccf33dd25e8b7717f2bef",
+  "attempt": "place.1",
+  "parent_attempt": "place.0",
+  "idempotency_key": "req-07-a",
+  "reservation": {
+    "promotions": 1,
+    "trials": 1
+  },
+  "payload": {
+    "proposal": "sha256:a5293fe2b14a3f7be68c56e456b501ee30d98c732b3a75aebb2e70cadd19adee"
+  },
+  "digest": "sha256:53e09b50aae0e54cef7790596ae72d0705317141b3a8b174a460366dedd2a962"
+}

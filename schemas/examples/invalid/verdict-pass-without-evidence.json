@@ -1,0 +1,119 @@
+{
+  "schema": "pilot.verdict/v1",
+  "campaign": "demo-01",
+  "verdict": "v-0001",
+  "manifest": "sha256:934d2941bc92f926f1f5b350630639094bcce027a09b3abcef23fc398f105e3b",
+  "candidate": {
+    "run": "run-1",
+    "graph": "g-43",
+    "attempt": "place.1",
+    "artifacts": [
+      {
+        "role": "netlist",
+        "digest": "sha256:9560b0bb5c081e90563e8fbee15f5d4bd9b8103371218c92a759fae759d074be",
+        "bytes": 96211
+      },
+      {
+        "role": "spef",
+        "digest": "sha256:c61a6203de9bb87997083151bcf06150e188d541b50f31e4eef3ded00da7d68c",
+        "bytes": 410877
+      },
+      {
+        "role": "gds",
+        "digest": "sha256:e7267337c6498773daa9fb4c3270f1283429851bb40bff53d28b2381d07078eb",
+        "bytes": 2250344
+      }
+    ]
+  },
+  "evaluator": {
+    "name": "pilot-grader",
+    "revision": "0.1.0a1"
+  },
+  "scope": "development",
+  "checks": [
+    {
+      "name": "sta.setup",
+      "required": true,
+      "requested": "L1",
+      "achieved": "L1",
+      "status": "pass",
+      "evidence": []
+    },
+    {
+      "name": "sta.hold",
+      "required": true,
+      "requested": "L1",
+      "achieved": "L1",
+      "status": "pass",
+      "evidence": [
+        "sha256:743400ab69911bcad62d5d1003b3a348cbe112b7bb86c038665440cebea3134d"
+      ]
+    },
+    {
+      "name": "lec.rtl_netlist",
+      "required": true,
+      "requested": "L1",
+      "achieved": "L1",
+      "status": "pass",
+      "evidence": [
+        "sha256:5d1c5f2972f5c5c7073c3b3f4795aef3c678267bb1eb0caadbdff212fde18537"
+      ]
+    },
+    {
+      "name": "drc",
+      "required": true,
+      "requested": "L1",
+      "achieved": "L1",
+      "status": "pass",
+      "evidence": [
+        "sha256:cc8d41fd527943c45176aa389210aeaf754ea9a58a2b864cbe8527ea89642371"
+      ]
+    },
+    {
+      "name": "lvs",
+      "required": true,
+      "requested": "L1",
+      "achieved": "L1",
+      "status": "pass",
+      "evidence": [
+        "sha256:a2baf5ac1ec202703423fdee1700990eb47fdf05a15eda33b79943e0d188adab"
+      ]
+    },
+    {
+      "name": "antenna",
+      "required": false,
+      "requested": "L0",
+      "achieved": "L1",
+      "status": "pass",
+      "evidence": [
+        "sha256:5a3a14f236181b2a16a800ae44306c81cd63992466cb0414f9c8a4acaf60303a"
+      ]
+    }
+  ],
+  "exclusions": [],
+  "graded": "2027-01-04T09:20:00Z",
+  "level": "L1",
+  "eligible": true,
+  "score": {
+    "energy": {
+      "baseline": 1.25,
+      "candidate": 1.25,
+      "unit": "pJ",
+      "log_ratio": 0.0
+    },
+    "performance": {
+      "baseline": 10.0,
+      "candidate": 9.5,
+      "unit": "ns",
+      "log_ratio": 0.05129329438755059
+    },
+    "area": {
+      "baseline": 1500.0,
+      "candidate": 1500.0,
+      "unit": "um^2",
+      "log_ratio": 0.0
+    },
+    "log_gain": 0.017097764795850196,
+    "gain": 1.017244768191101
+  }
+}

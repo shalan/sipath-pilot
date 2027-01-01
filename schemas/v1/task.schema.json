@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sipath-pilot:v1:task",
+  "title": "pilot.task/v1",
+  "description": "The frozen engineering task. It names private references by ID only and never carries the grading SDC or the held-out workload.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "campaign",
+    "task",
+    "source",
+    "platform",
+    "execution_profile",
+    "constraints",
+    "workloads",
+    "checks",
+    "tolerance_report",
+    "split",
+    "snapshot",
+    "allowed_edits",
+    "budgets",
+    "limits",
+    "privacy"
+  ],
+  "properties": {
+    "schema": { "const": "pilot.task/v1" },
+    "campaign": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "task": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "digest", "top"],
+      "properties": {
+        "id": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+        "digest": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" },
+        "top": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" }
+      }
+    },
+    "platform": {
+      "description": "ID of the target platform profile.",
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+    },
+    "execution_profile": {
+      "description": "ID of the declared execution environment.",
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+    },
+    "constraints": {
+      "description": "Immutable constraints. A proposal may never change them.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["clocks", "modes", "grading_reference"],
+      "properties": {
+        "clocks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "period_ns"],
+            "properties": {
+              "name": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+              "port": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+              "period_ns": { "type": "number", "exclusiveMinimum": 0 }
+            }
+          }
+        },
+        "reset": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["port", "active"],
+          "properties": {
+            "port": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+            "active": { "enum": ["low", "high"] }
+          }
+        },
+        "modes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" }
+        },
+        "interface": {
+          "description": "Digest of the frozen port list.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        },
+        "implementation_sdc": {
+          "description": "Digest of the SDC a policy may read. The grading SDC is held by the grader.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        },
+        "grading_reference": {
+          "description": "Opaque ID of the grader-owned references. Not a digest and not a path.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+        }
+      }
+    },
+    "workloads": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["visible", "held_out"],
+      "properties": {
+        "visible": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "digest"],
+          "properties": {
+            "id": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+            "digest": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" }
+          }
+        },
+        "held_out": {
+          "description": "ID only. The grader resolves it; no digest is released.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id"],
+          "properties": {
+            "id": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" }
+          }
+        }
+      }
+    },
+    "checks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "required", "min_level"],
+        "properties": {
+          "name": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+          "required": { "type": "boolean" },
+          "min_level": { "$ref": "urn:sipath-pilot:v1:common#/$defs/level" }
+        }
+      }
+    },
+    "tolerance_report": {
+      "description": "Digest of the calibration report that sets the gating tolerance. Null marks an uncalibrated task, which cannot be ranked.",
+      "oneOf": [{ "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" }, { "type": "null" }]
+    },
+    "split": { "$ref": "urn:sipath-pilot:v1:common#/$defs/split" },
+    "snapshot": {
+      "description": "Frozen retrieval snapshot. Null means memory is off.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "digest"],
+          "properties": {
+            "id": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+            "digest": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" }
+          }
+        },
+        { "type": "null" }
+      ]
+    },
+    "allowed_edits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["knobs", "rtl_paths"],
+      "properties": {
+        "knobs": {
+          "description": "Names of platform knobs this task may change.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" }
+        },
+        "rtl_paths": {
+          "description": "Source paths an RTL edit may touch. Empty freezes the RTL.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/relpath" }
+        }
+      }
+    },
+    "budgets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_turns", "max_proposals", "max_promotions"],
+      "properties": {
+        "max_turns": { "$ref": "urn:sipath-pilot:v1:common#/$defs/positive" },
+        "max_proposals": { "$ref": "urn:sipath-pilot:v1:common#/$defs/positive" },
+        "max_promotions": { "$ref": "urn:sipath-pilot:v1:common#/$defs/positive" },
+        "max_trials": { "$ref": "urn:sipath-pilot:v1:common#/$defs/positive" },
+        "max_cpu_seconds": { "type": "number", "exclusiveMinimum": 0 },
+        "max_wall_seconds": { "type": "number", "exclusiveMinimum": 0 },
+        "max_tokens": { "$ref": "urn:sipath-pilot:v1:common#/$defs/count" },
+        "max_spend_micros": { "$ref": "urn:sipath-pilot:v1:common#/$defs/count" },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$" }
+      },
+      "dependentRequired": { "max_spend_micros": ["currency"] }
+    },
+    "limits": { "$ref": "urn:sipath-pilot:v1:common#/$defs/limits" },
+    "privacy": { "$ref": "urn:sipath-pilot:v1:common#/$defs/privacy" }
+  }
+}
