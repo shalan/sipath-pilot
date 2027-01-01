@@ -19,9 +19,11 @@ from __future__ import annotations
 import contextlib
 import os
 import queue
+import select
 import signal
 import subprocess
 import threading
+import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -32,6 +34,8 @@ STDERR_LIMIT = 1 << 20
 CHUNK = 1 << 16
 BACKLOG = 64
 """Unread lines held for a policy. Past this the pipe fills and the policy blocks."""
+TICK = 0.05
+"""How often a reader thread looks up from its pipe to see whether to stop."""
 _EOF = object()
 
 
@@ -85,6 +89,8 @@ class PolicySession:
         self._lines: queue.Queue[Any] = queue.Queue(maxsize=BACKLOG)
         self._threads: list[threading.Thread] = []
         self._ended = False
+        self._closing = threading.Event()
+        self._group_ended = False
         self.policy: dict[str, Any] | None = None
         self.protocol: str | None = None
 
@@ -145,7 +151,13 @@ class PolicySession:
         return ready
 
     def close(self, record: Mapping[str, Any] | None = None, grace: float = 2.0) -> int | None:
-        """Send an optional last record, close stdin and make sure the process ends."""
+        """Send an optional last record, close stdin and leave nothing running.
+
+        When this returns, the policy process has been collected, every
+        process left in its group has been killed, both reader threads have
+        ended and the pipes are closed. The return value is the exit status
+        of the policy process itself.
+        """
         process = self._process
         if process is None:
             return None
@@ -155,12 +167,17 @@ class PolicySession:
         with contextlib.suppress(OSError):
             if process.stdin:
                 process.stdin.close()
-        try:
-            process.wait(timeout=grace)
-        except subprocess.TimeoutExpired:
-            self.kill()
+        self._wait_leader(grace)
+        self._end_group()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=5.0)
+        # Nothing reads the queue any more. Let a reader blocked on it go, and
+        # stop both readers even if a process outside the group holds a pipe.
+        self._closing.set()
+        self._drain()
         for thread in self._threads:
-            thread.join(timeout=1.0)
+            thread.join(timeout=2.0)
+        self._threads = [thread for thread in self._threads if thread.is_alive()]
         for stream in (process.stdout, process.stderr):
             with contextlib.suppress(OSError):
                 if stream:
@@ -168,18 +185,78 @@ class PolicySession:
         return process.returncode
 
     def kill(self) -> None:
-        """End the process and anything it started."""
+        """End the process and anything it started in its group."""
         process = self._process
-        if process is None or process.poll() is not None:
+        if process is None:
             return
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(process.pid, signal.SIGKILL)
+        self._end_group()
         with contextlib.suppress(subprocess.TimeoutExpired):
             process.wait(timeout=5.0)
 
     @property
+    def alive(self) -> bool:
+        """Whether a reader thread of this session is still running."""
+        return any(thread.is_alive() for thread in self._threads)
+
+    @property
     def returncode(self) -> int | None:
-        return None if self._process is None else self._process.poll()
+        process = self._process
+        if process is None:
+            return None
+        if process.returncode is None and self._wait_leader(0.0):
+            # The policy is gone. Whatever it left behind goes with it.
+            self._end_group()
+            process.poll()
+        return process.returncode
+
+    def _wait_leader(self, timeout: float) -> bool:
+        """Whether the policy process has exited, waiting up to ``timeout``.
+
+        Where the platform allows, the process is not collected here: while
+        it is uncollected its id cannot be given to another process, so the
+        id still names this session's process group when the group is
+        signalled. Elsewhere the process is collected and the group is
+        signalled immediately after.
+        """
+        process = self._process
+        assert process is not None
+        if process.returncode is not None:
+            return True
+        if not hasattr(os, "waitid"):
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(timeout=max(timeout, 0.0))
+            return process.returncode is not None
+        deadline = time.monotonic() + max(timeout, 0.0)
+        while True:
+            try:
+                flags = os.WEXITED | os.WNOWAIT | os.WNOHANG
+                if os.waitid(os.P_PID, process.pid, flags) is not None:
+                    return True
+            except ChildProcessError:
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.01)
+
+    def _end_group(self) -> None:
+        """Kill every process in the policy's group, once.
+
+        The policy started its own session, so the group holds the policy and
+        what it started, and nothing of the controller. The policy exiting by
+        itself does not empty the group: a helper it left running would keep
+        the output pipe open.
+        """
+        process = self._process
+        if process is None or self._group_ended:
+            return
+        self._group_ended = True
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+
+    def _drain(self) -> None:
+        with contextlib.suppress(queue.Empty):
+            while True:
+                self._lines.get_nowait()
 
     # -- exchange ----------------------------------------------------------
 
@@ -213,6 +290,26 @@ class PolicySession:
 
     # -- reader threads ----------------------------------------------------
 
+    def _next_chunk(self, descriptor: int) -> bytes:
+        """Bytes from a pipe, or nothing once it ends or the session closes."""
+        while not self._closing.is_set():
+            try:
+                ready, _, _ = select.select([descriptor], [], [], TICK)
+                if ready:
+                    return os.read(descriptor, CHUNK)
+            except (OSError, ValueError):
+                return b""
+        return b""
+
+    def _offer(self, item: Any) -> None:
+        """Queue a line for the controller, giving up once the session closes."""
+        while not self._closing.is_set():
+            try:
+                self._lines.put(item, timeout=TICK)
+                return
+            except queue.Full:
+                continue
+
     def _read_stdout(self) -> None:
         assert self._process is not None and self._process.stdout is not None
         descriptor = self._process.stdout.fileno()
@@ -220,10 +317,7 @@ class PolicySession:
         buffer = bytearray()
         overflowed = False
         while True:
-            try:
-                chunk = os.read(descriptor, CHUNK)
-            except OSError:
-                chunk = b""
+            chunk = self._next_chunk(descriptor)
             if not chunk:
                 break
             while chunk:
@@ -232,12 +326,12 @@ class PolicySession:
                     buffer += head[: limit - len(buffer)]
                     overflowed = len(buffer) >= limit
                 if newline:
-                    self._lines.put(bytes(buffer))
+                    self._offer(bytes(buffer))
                     buffer.clear()
                     overflowed = False
         if buffer:
-            self._lines.put(bytes(buffer))
-        self._lines.put(_EOF)
+            self._offer(bytes(buffer))
+        self._offer(_EOF)
 
     def _drain_stderr(self) -> None:
         """Keep the policy from blocking on a full pipe; keep at most 1 MiB."""
@@ -246,10 +340,7 @@ class PolicySession:
         written = 0
         with open(self.workdir / "stderr.log", "ab") as log:
             while True:
-                try:
-                    chunk = os.read(descriptor, CHUNK)
-                except OSError:
-                    chunk = b""
+                chunk = self._next_chunk(descriptor)
                 if not chunk:
                     return
                 keep = chunk[: max(STDERR_LIMIT - written, 0)]

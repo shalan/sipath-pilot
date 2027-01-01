@@ -47,6 +47,24 @@
     "code": "semantic.budget_order",
     "pointer": "/task/budgets"
   },
+  "campaign-cost-at-unknown-corner.json": {
+    "base": "campaign",
+    "stage": "semantic",
+    "code": "semantic.unknown_condition",
+    "pointer": "/measurement/objective/costs/0/corner"
+  },
+  "campaign-cost-named-twice.json": {
+    "base": "campaign",
+    "stage": "semantic",
+    "code": "semantic.duplicate_cost",
+    "pointer": "/measurement/objective/costs/1"
+  },
+  "campaign-cost-without-unit.json": {
+    "base": "campaign",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/measurement/objective/costs/1"
+  },
   "campaign-effective-execution.json": {
     "base": "campaign",
     "stage": "semantic",
@@ -99,7 +117,7 @@
     "base": "campaign",
     "stage": "semantic",
     "code": "semantic.resolution_missing",
-    "pointer": "/measurement/objective/costs/0"
+    "pointer": "/measurement/objective/costs/0/metric"
   },
   "campaign-task-of-another-campaign.json": {
     "base": "campaign",
@@ -175,6 +193,12 @@
   },
   "ledger-event-reservation-without-lease.json": {
     "base": "ledger-event-1",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/payload"
+  },
+  "ledger-event-success-without-report.json": {
+    "base": "ledger-event-2",
     "stage": "schema",
     "code": "required",
     "pointer": "/payload"
@@ -323,6 +347,12 @@
     "code": "not",
     "pointer": ""
   },
+  "result-baseline-origin-with-key.json": {
+    "base": "result-improved",
+    "stage": "schema",
+    "code": "not",
+    "pointer": ""
+  },
   "result-baseline-with-failed-job.json": {
     "base": "result-baseline",
     "stage": "schema",
@@ -346,6 +376,12 @@
     "stage": "schema",
     "code": "required",
     "pointer": "/costs"
+  },
+  "result-failed-check-without-request.json": {
+    "base": "result-regressed",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
   },
   "result-finished-before-started.json": {
     "base": "result-improved",
@@ -414,6 +450,12 @@
     "pointer": ""
   },
   "result-without-execution.json": {
+    "base": "result-improved",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
+  },
+  "result-without-origin.json": {
     "base": "result-improved",
     "stage": "schema",
     "code": "required",

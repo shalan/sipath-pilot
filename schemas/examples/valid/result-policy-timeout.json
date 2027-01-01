@@ -1,6 +1,7 @@
 {
   "schema": "pilot.result/v1",
   "campaign": "demo-01",
+  "origin": "proposal",
   "request": "req-10",
   "attempt": "req-10.reply.0",
   "outcome": "timed_out",

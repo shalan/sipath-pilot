@@ -1,15 +1,15 @@
 {
   "schema": "pilot.review-record/v1",
   "campaign": "demo-01",
-  "manifest": "sha256:aad65d5cf3f1beffee627a3b8c31710b037dfbd3d95764b744c28e8881836e7a",
+  "manifest": "sha256:b586a986f8f0c0fcadc62a2a519cd6b5329ba71f84a0a2d88bea074c73ccdf5c",
   "ledger": {
     "first_sequence": 0,
     "last_sequence": 2,
     "count": 3,
     "start_prev": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-    "head": "sha256:28376cfea04d362131c57259aefe6783fdb0b1b476d6ec304a0713a3e816ca7f"
+    "head": "sha256:d7b834ada69def0646c35f059a9022c850131c9e922c73301023449c05332a89"
   },
-  "inventory": "sha256:299e3dca1b40ccdfca45e08457cdff2b72e669027291488dad45aa3b0323d347",
-  "redaction": "sha256:565866c8427779f3d553441c11831faa5474a675508cea7ae950136ae9c96597",
+  "inventory": "sha256:749aab5c9823463a44e74a80f30a07c591189a684cc2ae79bb951506a1705f6d",
+  "redaction": "sha256:e7201d853f84d704b0d1117f17d97592d374a1d02e0a5a3a3b9d1db35ff1fc98",
   "recorded": "2027-01-05T10:05:00Z"
 }

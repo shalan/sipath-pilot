@@ -46,6 +46,16 @@ FAULTS = (
     "bad_report",  # the job succeeds with a malformed report
     "bad_exit",  # the job reports success and the process exit status "exit_code"
     "unmetered",  # the job succeeds and reports none of the times named in "times"
+    # The three cancel faults take "hang": true to keep the job from finishing by itself.
+    "cancel_error",  # cancel cannot reach the worker, "times" times (default 1; -1 always)
+    "cancel_slow",  # cancel is accepted and the job stops "polls" polls later (default 2)
+    "cancel_ignored",  # cancel is accepted and the job never stops
+    "wrong_identity",  # the answer to "where" (submit, lookup, poll or cancel; default
+    # poll) names another job and lease
+    "patch_report",  # the job succeeds and "patch" is merged over its report
+    "measure",  # the job succeeds and reports "metric" as "value" in "unit"
+    "read_error",  # reading a report of the attempt fails; "transient" says how,
+    # "times" how often (default -1, always)
 )
 
 
@@ -79,7 +89,7 @@ class SimWorker:
         job = self._load(lease)
         if job is None or self._forgotten(job):
             return None
-        return self._status(job)
+        return self._status(job, "lookup")
 
     def submit(self, lease: str, spec: JobSpec) -> JobStatus:
         wanted = spec.digest()
@@ -104,7 +114,7 @@ class SimWorker:
         self.submissions.append(lease)
         if fault and fault["kind"] == "submit_error":
             raise WorkerError("the reply to submit was lost", transient=True)
-        return self._status(job)
+        return self._status(job, "submit")
 
     def poll(self, job: str) -> JobStatus:
         held = self._by_job(job)
@@ -112,19 +122,34 @@ class SimWorker:
             held["polls"] += 1
             self._advance(held)
             self._save(held)
-        return self._status(held)
+        return self._status(held, "poll")
 
     def cancel(self, job: str) -> JobStatus:
         held = self._by_job(job)
+        fault = held["fault"] or {}
+        kind = fault.get("kind")
+        if kind == "cancel_error" and self._count(held, "cancel_errors", fault.get("times", 1)):
+            raise WorkerError("the worker could not be reached to cancel", transient=True)
         if held["state"] == "running":
-            held["state"] = "cancelled"
+            if kind == "cancel_slow":
+                held.setdefault("stopping", fault.get("polls", 2))
+            elif kind != "cancel_ignored":
+                held["state"] = "cancelled"
+            held["cancel_requested"] = True
             self._save(held)
-        return self._status(held)
+        return self._status(held, "cancel")
 
     def read(self, attempt: str, target: str) -> str:
         for path in sorted(self.root.glob("*.json")):
             job = json.loads(path.read_text(encoding="utf-8"))
             if job["record"]["attempt"] == attempt and job["state"] == "succeeded":
+                fault = job["fault"] or {}
+                if fault.get("kind") == "read_error" and self._count(
+                    job, "read_errors", fault.get("times", -1)
+                ):
+                    raise WorkerError(
+                        f"cannot read {target}", transient=bool(fault.get("transient", False))
+                    )
                 if target not in self._report(job)["reports"]:
                     break
                 return f"simulated report {target} for {attempt}\n"
@@ -142,10 +167,28 @@ class SimWorker:
                 return dict(fault)
         return None
 
+    def _count(self, job: dict[str, Any], counter: str, times: int) -> bool:
+        """Whether a fault limited to ``times`` occurrences happens once more."""
+        seen = job.get(counter, 0)
+        if 0 <= times <= seen:
+            return False
+        job[counter] = seen + 1
+        self._save(job)
+        return True
+
     def _advance(self, job: dict[str, Any]) -> None:
         fault = job["fault"] or {}
         kind = fault.get("kind")
-        if kind == "hang":
+        if "stopping" in job:
+            job["stopping"] -= 1
+            if job["stopping"] <= 0:
+                job["state"] = "cancelled"
+            return
+        if (
+            kind == "hang"
+            or fault.get("hang")
+            or (kind == "cancel_ignored" and job.get("cancel_requested"))
+        ):
             return
         if job["polls"] < self.config.get("duration_polls", 1):
             return
@@ -158,25 +201,29 @@ class SimWorker:
             job["state"] = "succeeded"
             job["exit_code"] = fault.get("exit_code", 0)
 
-    def _status(self, job: Mapping[str, Any]) -> JobStatus:
+    def _status(self, job: Mapping[str, Any], where: str = "") -> JobStatus:
         fault = job["fault"] or {}
+        named = {"job": job["job"], "lease": job["lease"]}
+        if fault.get("kind") == "wrong_identity" and fault.get("where", "poll") == where:
+            named = {"job": "job-of-another-attempt", "lease": "lease-of-another-attempt"}
         fraction = 1.0 if job["state"] != "running" else 0.0
         costs = {
             "cpu_seconds": self.config.get("cpu_seconds", 12.0) * max(fraction, 0.25),
             "wall_seconds": self.config.get("wall_seconds", 4.0) * max(fraction, 0.25),
         }
+        unreported = fault.get("times", ()) if fault.get("kind") == "unmetered" else ()
         report = self._report(job) if job["state"] == "succeeded" else None
         if report is not None and fault.get("kind") == "bad_report":
             report = {"run": report["run"]}
         return JobStatus(
-            job=job["job"],
-            lease=job["lease"],
+            job=named["job"],
+            lease=named["lease"],
             spec=job["spec"],
             state=job["state"],
             report=report,
             code=job.get("code"),
             transient=job.get("transient", False),
-            costs={name: costs[name] for name in costs if name not in fault.get("times", ())},
+            costs={name: costs[name] for name in costs if name not in unreported},
             exit_code=job.get("exit_code"),
         )
 
@@ -199,17 +246,25 @@ class SimWorker:
             {"name": check["name"], "status": "fail" if check["name"] in failed else "pass"}
             for check in self.manifest["task"]["checks"]
         ]
-        return {
+        measurements = self._measure(config, record["seed"])
+        if fault.get("kind") == "measure":
+            for metric in measurements:
+                if metric["name"] == fault["metric"]:
+                    metric.update(value=fault["value"], unit=fault["unit"])
+        report = {
             "run": f"run-{record['seed']}",
             "graph": f"g-{attempt}",
             "promoted": fault.get("kind") != "no_promotion",
             "checks": checks,
-            "measurements": self._measure(config, record["seed"]),
+            "measurements": measurements,
             "artifacts": [
                 {"role": "netlist", "digest": digest_bytes(netlist), "bytes": len(netlist)}
             ],
             "reports": [f"{attempt}/sta/setup", f"{attempt}/place/density"],
         }
+        if fault.get("kind") == "patch_report":
+            report.update(fault["patch"])
+        return report
 
     @staticmethod
     def _violates(rule: Mapping[str, Any], config: Mapping[str, Any]) -> bool:

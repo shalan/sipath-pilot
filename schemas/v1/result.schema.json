@@ -9,6 +9,7 @@
     "schema",
     "campaign",
     "attempt",
+    "origin",
     "outcome",
     "artifacts",
     "measurements",
@@ -22,8 +23,12 @@
   "properties": {
     "schema": { "const": "pilot.result/v1" },
     "campaign": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "origin": {
+      "description": "What the attempt stands for. 'baseline' is the baseline job or its retry, which answers no request. 'proposal' is everything that answers a request: a reply, the job of an accepted variant, or its retry.",
+      "enum": ["baseline", "proposal"]
+    },
     "request": {
-      "description": "The request this attempt answers. Absent for the baseline, which answers none.",
+      "description": "The request this attempt answers. Required unless the origin is 'baseline'.",
       "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
     },
     "idempotency_key": {
@@ -180,10 +185,26 @@
       }
     },
     {
-      "description": "An attempt that carried out a proposal names the proposal's key. The baseline and its retries answer no request and have none.",
-      "if": {
-        "required": ["request"],
+      "description": "The baseline answers no request and carries out no proposal. Only a baseline job can end in the baseline outcome.",
+      "if": { "properties": { "origin": { "const": "baseline" } } },
+      "then": {
+        "not": { "anyOf": [{ "required": ["request"] }, { "required": ["idempotency_key"] }] },
         "properties": {
+          "outcome": {
+            "enum": ["baseline", "check_failed", "infrastructure_error", "timed_out", "cancelled"]
+          }
+        }
+      },
+      "else": {
+        "required": ["request"],
+        "properties": { "outcome": { "not": { "const": "baseline" } } }
+      }
+    },
+    {
+      "description": "An attempt that carried out a proposal names the proposal's key.",
+      "if": {
+        "properties": {
+          "origin": { "const": "proposal" },
           "outcome": {
             "enum": [
               "improved",
@@ -200,33 +221,6 @@
         }
       },
       "then": { "required": ["idempotency_key"] }
-    },
-    {
-      "description": "Only the baseline and what becomes of its job answer no request. Every outcome a reply produces names the request it answers.",
-      "if": {
-        "properties": {
-          "outcome": {
-            "enum": [
-              "improved",
-              "neutral",
-              "regressed",
-              "pruned",
-              "read",
-              "stopped",
-              "abstained",
-              "rejected_format",
-              "rejected_policy"
-            ]
-          }
-        }
-      },
-      "then": { "required": ["request"] }
-    },
-    {
-      "if": { "properties": { "outcome": { "const": "baseline" } } },
-      "then": {
-        "not": { "anyOf": [{ "required": ["request"] }, { "required": ["idempotency_key"] }] }
-      }
     },
     {
       "description": "An attempt that ran nothing has no job.",

@@ -349,6 +349,178 @@
           }
         }
       }
+    },
+    {
+      "description": "A completion of an attempt's job. A success names the job and the report and leaves the result to the grade that follows; any other ending cites its result.",
+      "if": {
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "const": "completion"
+          }
+        },
+        "not": {
+          "required": [
+            "request"
+          ]
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "content"
+                  ]
+                },
+                {
+                  "required": [
+                    "truncated"
+                  ]
+                }
+              ]
+            },
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "succeeded"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "job",
+                "report"
+              ],
+              "not": {
+                "required": [
+                  "result"
+                ]
+              }
+            },
+            "else": {
+              "required": [
+                "result"
+              ],
+              "not": {
+                "required": [
+                  "report"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "A completion that settles an accepted read, stop or abstention. No job stands behind it. A read that could not be delivered fails with a code.",
+      "if": {
+        "required": [
+          "kind",
+          "request"
+        ],
+        "properties": {
+          "kind": {
+            "const": "completion"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": [
+              "result"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "succeeded",
+                  "failed"
+                ]
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "job"
+                  ]
+                },
+                {
+                  "required": [
+                    "report"
+                  ]
+                },
+                {
+                  "required": [
+                    "promoted"
+                  ]
+                },
+                {
+                  "required": [
+                    "exit_code"
+                  ]
+                },
+                {
+                  "required": [
+                    "no_retry"
+                  ]
+                }
+              ]
+            },
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "failed"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "code"
+              ],
+              "not": {
+                "required": [
+                  "content"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "A quarantine states its reason.",
+      "if": {
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "const": "reconciliation"
+          },
+          "payload": {
+            "properties": {
+              "finding": {
+                "const": "quarantined"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "required": [
+              "reason"
+            ]
+          }
+        }
+      }
     }
   ],
   "$defs": {
@@ -506,6 +678,7 @@
           ]
         },
         "job": {
+          "description": "The job the controller dispatched for this attempt. Never a job a worker named in a response that did not match.",
           "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
         },
         "report": {
@@ -531,6 +704,24 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 255
+        },
+        "no_retry": {
+          "description": "Present when a transient failure earns no retry because a budget cannot cover one. Names the limit.",
+          "enum": [
+            "max_trials",
+            "max_promotions",
+            "max_cpu_seconds",
+            "max_wall_seconds",
+            "episode_seconds"
+          ]
+        },
+        "content": {
+          "description": "Digest of the report text delivered for an accepted read.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        },
+        "truncated": {
+          "description": "Whether the delivered text was cut to the size limit.",
+          "type": "boolean"
         }
       }
     },
@@ -569,6 +760,10 @@
           "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
         },
         "role": {
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+        },
+        "reissue_of": {
+          "description": "The request this one replaces, when an earlier controller process was lost before a reply to it was recorded.",
           "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
         }
       }
@@ -647,6 +842,10 @@
         },
         "corrected": {
           "description": "Whether a correction was sent, so the request stays open.",
+          "type": "boolean"
+        },
+        "fatal": {
+          "description": "True when the loss ends the episode: the policy timed out or was lost mid-episode. False when an earlier controller process was lost and the request is asked again.",
           "type": "boolean"
         }
       }
@@ -766,7 +965,19 @@
           "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
         },
         "job": {
+          "description": "The job the worker named for the lease. For a quarantined attempt this is what was found, which may not be the job that was dispatched.",
           "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+        },
+        "reason": {
+          "description": "Why work was quarantined.",
+          "enum": [
+            "malformed_status",
+            "unknown_state",
+            "lease_mismatch",
+            "spec_mismatch",
+            "job_mismatch",
+            "unknown_job"
+          ]
         }
       }
     }

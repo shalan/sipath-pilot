@@ -73,10 +73,22 @@
           "required": ["costs", "tolerance"],
           "properties": {
             "costs": {
+              "description": "Each cost is one measurement, identified by its metric and the conditions it is measured under, in a stated unit. A report's value is converted to that unit before it is compared; a value whose unit cannot be converted is not a cost.",
               "type": "array",
               "minItems": 1,
               "uniqueItems": true,
-              "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" }
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["metric", "unit"],
+                "properties": {
+                  "metric": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+                  "unit": { "type": "string", "minLength": 1, "maxLength": 32 },
+                  "corner": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+                  "mode": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+                  "workload": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" }
+                }
+              }
             },
             "tolerance": { "type": "number", "minimum": 0 }
           }

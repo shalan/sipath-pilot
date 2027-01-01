@@ -79,6 +79,10 @@ class Budget:
                 out[name] = max(self._left(limit), 0)
         return out
 
+    def spent(self, limit: str) -> bool:
+        """Whether the task sets ``limit`` and nothing of it is left."""
+        return limit in self.limits and self._left(limit) <= 0
+
     def exhausted(self) -> str | None:
         """The first limit with nothing left, or None."""
         for limit in LIMITS:

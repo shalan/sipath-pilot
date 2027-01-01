@@ -1,6 +1,7 @@
 {
   "schema": "pilot.result/v1",
   "campaign": "demo-01",
+  "origin": "proposal",
   "request": "req-08",
   "attempt": "req-08.reply.0",
   "outcome": "rejected_format",

@@ -127,6 +127,48 @@ def check_execution(execution: Mapping[str, Any], base: tuple[Any, ...] = ()) ->
     return out
 
 
+def _objective(manifest: Mapping[str, Any]) -> list[Issue]:
+    """Each cost is one identifiable measurement under conditions the campaign defines."""
+    measurement, task, platform = manifest["measurement"], manifest["task"], manifest["platform"]
+    known = {
+        "corner": {corner["name"] for corner in platform["corners"]},
+        "mode": set(task["constraints"]["modes"]),
+        "workload": {task["workloads"]["visible"]["id"]},
+    }
+    out: list[Issue] = []
+    seen: set[tuple[Any, ...]] = set()
+    for index, cost in enumerate(measurement.get("objective", {}).get("costs", [])):
+        at = ("measurement", "objective", "costs", index)
+        if cost["metric"] not in measurement["resolution"]:
+            out.append(
+                _issue(
+                    "resolution_missing",
+                    (*at, "metric"),
+                    "a cost the campaign ranks on has no reporting resolution",
+                )
+            )
+        for member, names in known.items():
+            if member in cost and cost[member] not in names:
+                out.append(
+                    _issue(
+                        "unknown_condition",
+                        (*at, member),
+                        f"the campaign defines no such {member}",
+                    )
+                )
+        identity = (cost["metric"], *(cost.get(member) for member in known))
+        if identity in seen:
+            out.append(
+                _issue(
+                    "duplicate_cost",
+                    at,
+                    "names the same measurement as an earlier cost",
+                )
+            )
+        seen.add(identity)
+    return out
+
+
 def check_campaign(manifest: Mapping[str, Any]) -> list[Issue]:
     task, platform, execution = manifest["task"], manifest["platform"], manifest["execution"]
     out = _timestamps(manifest, ("created",))
@@ -159,16 +201,7 @@ def check_campaign(manifest: Mapping[str, Any]) -> list[Issue]:
                     "the platform profile does not define this knob",
                 )
             )
-    measurement = manifest["measurement"]
-    for index, name in enumerate(measurement.get("objective", {}).get("costs", [])):
-        if name not in measurement["resolution"]:
-            out.append(
-                _issue(
-                    "resolution_missing",
-                    ("measurement", "objective", "costs", index),
-                    "a cost the campaign ranks on has no reporting resolution",
-                )
-            )
+    out += _objective(manifest)
     timeouts = manifest["measurement"]["timeouts"]
     if timeouts["step_seconds"] > timeouts["episode_seconds"]:
         out.append(

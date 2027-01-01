@@ -16,6 +16,7 @@ worker in ``pilot.workers.sim`` implements it for offline tests.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -23,6 +24,9 @@ from typing import Any, Protocol
 from pilot.canonical import digest
 
 JOB_STATES = ("running", "succeeded", "failed", "cancelled")
+
+_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 class WorkerError(Exception):
@@ -95,7 +99,41 @@ class JobStatus:
         return self.state != "running"
 
 
+def is_id(value: Any) -> bool:
+    """Whether ``value`` can be written where a record holds an identifier."""
+    return isinstance(value, str) and _ID.fullmatch(value) is not None
+
+
+def identity_problem(status: Any, lease: str, spec: str, job: str | None) -> str | None:
+    """Why a worker's answer cannot be taken as news of one particular job.
+
+    The controller asked about a lease, a specification and, once a job was
+    dispatched, a job. An answer that names another of any of them, or that
+    is not a well-formed status at all, says nothing about the attempt. It
+    must never be graded. The return value is a quarantine reason.
+    """
+    if not isinstance(status, JobStatus):
+        return "malformed_status"
+    members = (status.job, status.lease, status.spec, status.state)
+    if not all(isinstance(member, str) for member in members):
+        return "malformed_status"
+    if not _ID.fullmatch(status.job) or not _DIGEST.fullmatch(status.spec):
+        return "malformed_status"
+    if not isinstance(status.costs, Mapping) or not isinstance(status.transient, bool):
+        return "malformed_status"
+    if status.state not in JOB_STATES:
+        return "unknown_state"
+    if status.lease != lease:
+        return "lease_mismatch"
+    if status.spec != spec:
+        return "spec_mismatch"
+    if job is not None and status.job != job:
+        return "job_mismatch"
+    return None
+
+
 REPORT_MEMBERS = ("run", "graph", "promoted", "checks", "measurements", "artifacts", "reports")
+CONDITIONS = ("corner", "mode", "workload")
 
 
 def report_problem(report: Any) -> str | None:
@@ -105,10 +143,17 @@ def report_problem(report: Any) -> str | None:
 
         run, graph     identifiers of the design state the job produced
         promoted       whether the candidate advanced past placement
-        checks         [{"name", "status"}], status pass, fail or inconclusive
+        checks         [{"name", "status"}], status pass, fail or inconclusive;
+                       optionally "corner" and "mode"
         measurements   metrics, as in pilot.result/v1
         artifacts      [{"role", "digest", "bytes"}]
         reports        references a policy may cite or ask to read
+
+    A check is identified by its name and, where given, its corner and
+    mode. A measurement is identified by its name, corner, mode and workload.
+    A report that states one identity twice is ambiguous, whether or not the
+    two statements agree, and is refused whole: which one is read must never
+    depend on their order.
 
     This shape is provisional until the SiPath worker of PR A3 binds it.
     """
@@ -130,6 +175,23 @@ def report_problem(report: Any) -> str | None:
             return "a check has no name"
         if check.get("status") not in ("pass", "fail", "inconclusive"):
             return "a check has an unknown status"
+        if any(not isinstance(check.get(member, ""), str) for member in ("corner", "mode")):
+            return "a check has a condition that is not an identifier"
+    identities = [
+        (check["name"], check.get("corner"), check.get("mode")) for check in report["checks"]
+    ]
+    if len(identities) != len(set(identities)):
+        return "a check is reported more than once"
+    measured = []
+    for metric in report["measurements"]:
+        if not isinstance(metric, Mapping) or not isinstance(metric.get("name"), str):
+            return "a measurement has no name"
+        conditions = tuple(metric.get(member) for member in CONDITIONS)
+        if any(not isinstance(value, str | None) for value in conditions):
+            return "a measurement has a condition that is not an identifier"
+        measured.append((metric["name"], *conditions))
+    if len(measured) != len(set(measured)):
+        return "a measurement is reported more than once"
     return None
 
 
@@ -154,9 +216,18 @@ class Worker(Protocol):
     def poll(self, job: str) -> JobStatus: ...
 
     def cancel(self, job: str) -> JobStatus:
-        """Stop a job. Cancelling a finished job returns it unchanged."""
+        """Ask for a job to stop, and say where it stands.
+
+        The job has stopped only if the returned state is not ``running``.
+        A worker that needs time to stop returns ``running`` and is polled.
+        Cancelling a finished job returns it unchanged.
+        """
         ...
 
     def read(self, attempt: str, target: str) -> str:
-        """Content of one report of a finished attempt, already filtered."""
+        """Content of one report of a finished attempt, already filtered.
+
+        Raise a transient ``WorkerError`` if the worker cannot be reached and
+        a permanent one if the report cannot be had.
+        """
         ...

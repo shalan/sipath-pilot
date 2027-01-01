@@ -203,8 +203,16 @@
     ],
     "objective": {
       "costs": [
-        "effective_period",
-        "cell_area"
+        {
+          "metric": "effective_period",
+          "unit": "ns",
+          "corner": "tt_025C_1v80",
+          "mode": "func"
+        },
+        {
+          "metric": "cell_area",
+          "unit": "um^2"
+        }
       ]
     }
   },

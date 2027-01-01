@@ -1,6 +1,7 @@
 {
   "schema": "pilot.result/v1",
   "campaign": "demo-01",
+  "origin": "proposal",
   "request": "req-07",
   "attempt": "place.1",
   "outcome": "improved",

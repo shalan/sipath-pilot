@@ -35,12 +35,25 @@ def check_proposal(
     observation: Mapping[str, Any],
     operations: Mapping[str, Mapping[str, Any]],
     budget: Budget,
+    keys: Mapping[str, str] | None = None,
 ) -> Refusal | None:
-    """The first reason to refuse ``proposal``, or None if it may proceed."""
+    """The first reason to refuse ``proposal``, or None if it may proceed.
+
+    ``operations`` holds every accepted action by its key, whatever its
+    kind. ``keys`` holds the digest of the first proposal received under
+    each key, accepted or not. A key names one proposal for the whole
+    episode: a different proposal under a known key is refused, including a
+    changed answer to a correction and a key first used by a read, a stop or
+    an abstention.
+    """
     if proposal["campaign"] != observation["campaign"]:
         return Refusal("policy.unknown_request", "/campaign")
-    known = operations.get(proposal["idempotency_key"])
-    if known is not None and known["proposal"] != proposal_digest:
+    key = proposal["idempotency_key"]
+    known = operations.get(key)
+    first = (keys or {}).get(key)
+    if (known is not None and known["proposal"] != proposal_digest) or (
+        first is not None and first != proposal_digest
+    ):
         return Refusal("policy.key_reuse_conflict", "/idempotency_key")
     if proposal["request"] != observation["request"]:
         return Refusal("policy.unknown_request", "/request")
@@ -76,6 +89,23 @@ def check_proposal(
     return None
 
 
+def _same_choice(value: Any, option: Any) -> bool:
+    """Whether a proposed value is one option of a choice knob.
+
+    Numbers are compared by value: 1 and 1.0 are one JSON number, and the
+    canonical form a proposal is stored in does not keep the spelling. A
+    decision must not depend on whether the proposal was just parsed or read
+    back from the store. A boolean is never a number here, and a string only
+    equals a string.
+    """
+    number = (int, float)
+    if isinstance(value, bool) or isinstance(option, bool):
+        return isinstance(value, bool) and isinstance(option, bool) and value == option
+    if isinstance(value, number) and isinstance(option, number):
+        return value == option
+    return type(value) is type(option) and value == option
+
+
 def value_allowed(knob: Mapping[str, Any], value: Any) -> bool:
     """Whether ``value`` has the knob's type and lies within its bounds."""
     kind = knob["type"]
@@ -84,7 +114,7 @@ def value_allowed(knob: Mapping[str, Any], value: Any) -> bool:
     if isinstance(value, bool):
         return False
     if kind == "choice":
-        return any(type(value) is type(option) and value == option for option in knob["values"])
+        return any(_same_choice(value, option) for option in knob["values"])
     if not isinstance(value, int | float):
         return False
     if kind == "integer" and float(value) != int(value):

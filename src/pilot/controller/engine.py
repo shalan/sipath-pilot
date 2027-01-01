@@ -22,12 +22,19 @@ Two rules keep an interruption from duplicating work:
 * Before calling the worker for an attempt that is already reserved, the
   engine asks the worker what it holds for the lease.
 
+Two more keep a worker's answer from being misread:
+
+* Every answer is checked against the lease, the specification and, once
+  known, the job the attempt was given. An answer about anything else is set
+  aside: its attempt is quarantined and nothing in the answer is used.
+* A cancellation is finished only when the worker reports the job stopped.
+  Until then the attempt stays in flight and the campaign cannot close.
+
 One attempt is in flight at a time. Parallel forks are a later increment.
 """
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 from collections.abc import Callable, Mapping, Sequence
 from datetime import timedelta
@@ -40,7 +47,7 @@ from pilot.contracts import check_record
 from pilot.contracts.manifest import execution_mismatch
 from pilot.contracts.protocol import PROTOCOLS, classify_reply
 from pilot.contracts.registry import contract_identity
-from pilot.controller.budget import total
+from pilot.controller.budget import Budget, less, total
 from pilot.controller.checks import VARIANT_RESERVATION, check_proposal
 from pilot.controller.clock import Clock, SystemClock, stamp
 from pilot.controller.grade import LEVEL, qualifies, visible_grade
@@ -53,11 +60,19 @@ from pilot.workers.base import (
     LeaseConflict,
     Worker,
     WorkerError,
+    identity_problem,
+    is_id,
     report_problem,
 )
 
 POLL_ERRORS = 3
 """Consecutive transient poll failures after which a job is given up as lost."""
+
+CANCEL_POLLS = 20
+"""Polls granted to a job to stop after the worker accepted its cancellation."""
+
+READ_LIMIT = 65536
+"""Characters of a report delivered for one read."""
 
 SETTLED_OUTCOMES = {"read": "read", "stop": "stopped", "abstain": "abstained"}
 
@@ -140,7 +155,6 @@ class Engine:
         self.limits = self.task["limits"]
         self.state = State()
         self._session: PolicySession | None = None
-        self._protocol_lost = False
         self._stale: set[str] = set()
 
     # -- entry point -------------------------------------------------------
@@ -195,6 +209,7 @@ class Engine:
             "outcome": outcome,
             "artifacts": [],
             "measurements": [],
+            "origin": "proposal",
             "revisions": {"policy": self.manifest["policy"]["build"], "harness": __version__},
             "execution": NOT_DISPATCHED,
             "costs": REPLY_COSTS,
@@ -306,7 +321,11 @@ class Engine:
         if state.baseline is None:
             if not state.attempts:
                 return self._reserve("baseline", "base.0", None, {}, {"trials": 1})
-            return self._nominate("infrastructure")
+            # The baseline could not be run. Say so, or say which budget ended it.
+            blocked = next(reversed(state.attempts.values())).no_retry
+            if blocked is None:
+                return self._nominate("infrastructure")
+            return self._nominate("deadline" if blocked == "episode_seconds" else "budget")
         if not state.baseline_eligible:
             return self._nominate("unqualified_baseline")
         reason = self._end_reason()
@@ -319,7 +338,7 @@ class Engine:
             return "cancelled"
         if self.state.stop_requested:
             return "stopped"
-        if self._protocol_lost:
+        if self.state.protocol_lost:
             return "protocol_error"
         if self._budget.exhausted() is not None:
             return "budget"
@@ -388,27 +407,63 @@ class Engine:
             reservation=dict(reservation),
         )
 
-    def _reserve_retry(self, failed: Attempt) -> None:
-        """The one retry a confirmed transient failure earns (plan section 18)."""
+    @staticmethod
+    def _retry_reservation(failed: Attempt) -> dict[str, int]:
         reservation = {"trials": 1}
         if failed.origin == "variant":
             reservation["promotions"] = 1
+        return reservation
+
+    def _reserve_retry(self, failed: Attempt) -> None:
+        """The one retry a confirmed transient failure earns (plan section 18).
+
+        Whether a budget can cover it was decided, and recorded, when the
+        failure was: an attempt that reaches here is one the budget covers.
+        """
         self._reserve(
             "retry",
             f"{failed.attempt}.r1",
             failed.parent,
             failed.config,
-            reservation,
+            self._retry_reservation(failed),
             key=failed.key,
             proposal=failed.proposal,
             retry_of=failed.attempt,
         )
+
+    def _retry_block(self, attempt: Attempt, charge: Mapping[str, Any]) -> str | None:
+        """The limit that leaves nothing for a retry of ``attempt``, or None.
+
+        A retry is not exempt from the budget. It needs a trial, and for a
+        variant a promotion, and it needs time left on every clock the task
+        limits. The budget is taken as it will stand once this attempt's
+        reservation is released and its use is charged.
+        """
+        after = Budget(
+            self.task["budgets"],
+            total(self.state.charged, charge),
+            less(self.state.reserved, attempt.reservation),
+        )
+        blocked = after.shortfall(self._retry_reservation(attempt))
+        if blocked is not None:
+            return blocked
+        for limit in ("max_cpu_seconds", "max_wall_seconds"):
+            if after.spent(limit):
+                return limit
+        episode = self.manifest["measurement"]["timeouts"]["episode_seconds"]
+        if after.charged.get("wall_seconds", 0) >= episode:
+            return "episode_seconds"
+        return None
 
     def _drive(self, attempt: Attempt) -> None:
         """Get an in-flight attempt to a job, then wait for the job."""
         recovered = attempt.attempt in self._stale
         self._stale.discard(attempt.attempt)
         held = self._lookup(attempt)
+        if held is not None:
+            problem = identity_problem(held, attempt.lease, attempt.spec, attempt.job)
+            if problem is not None:
+                return self._quarantine(attempt, held, problem)
         if attempt.status == "reserved":
             if held is None:
                 if recovered:
@@ -417,6 +472,9 @@ class Engine:
                         {"finding": "not_dispatched", "lease": attempt.lease},
                         attempt=attempt.attempt,
                     )
+                if attempt.cancelling is not None or self._cancelled():
+                    # The lease is settled and nothing runs under it. Start nothing.
+                    return self._withdraw(attempt)
                 held = self._submit(attempt)
                 if held is None:
                     return None
@@ -425,13 +483,13 @@ class Engine:
                     {"lease": attempt.lease, "job": held.job},
                     attempt=attempt.attempt,
                 )
-            elif not self._reattach(attempt, held):
-                return None
-        elif held is None or held.job != attempt.job:
-            # Dispatched by an earlier process, and the worker cannot confirm it.
-            return self._quarantine(attempt, held)
-        elif recovered and not self._reattach(attempt, held):
-            return None
+            else:
+                self._reattach(attempt, held)
+        elif held is None:
+            # Dispatched by an earlier process, and the worker no longer holds it.
+            return self._quarantine(attempt, None, "unknown_job")
+        elif recovered:
+            self._reattach(attempt, held)
         return self._await(attempt)
 
     def _lookup(self, attempt: Attempt) -> JobStatus | None:
@@ -448,7 +506,8 @@ class Engine:
         try:
             held = self.worker.submit(attempt.lease, spec)
         except LeaseConflict:
-            self._quarantine(attempt, None)
+            # The worker refused: the lease is taken by other work. Nothing of ours ran.
+            self._quarantine(attempt, None, "spec_mismatch", started=False)
             return None
         except WorkerError as exc:
             # The call may have started the job and lost the reply. Ask before
@@ -457,16 +516,15 @@ class Engine:
             if held is None:
                 self._fail(attempt, "infrastructure.worker_lost", exc.transient, None)
                 return None
-        if held.spec != attempt.spec:
-            self._quarantine(attempt, held)
+        problem = identity_problem(held, attempt.lease, attempt.spec, None)
+        if problem is not None:
+            # Something was started, and it is not known to be this attempt.
+            self._quarantine(attempt, held, problem)
             return None
         return held
 
-    def _reattach(self, attempt: Attempt, held: JobStatus) -> bool:
-        """Adopt the job a worker already holds for the lease, if it is ours."""
-        if held.spec != attempt.spec:
-            self._quarantine(attempt, held)
-            return False
+    def _reattach(self, attempt: Attempt, held: JobStatus) -> None:
+        """Adopt the job a worker holds for the lease. Its identity was checked."""
         self._emit(
             "reconciliation",
             {
@@ -476,25 +534,27 @@ class Engine:
             },
             attempt=attempt.attempt,
         )
-        return True
 
-    def _await(self, attempt: Attempt) -> None:
-        if attempt.cancelling is not None:
-            return self._stop_job(attempt, attempt.cancelling)
-        started = self.clock.monotonic()
-        limit = self.manifest["measurement"]["timeouts"]["step_seconds"]
+    def _poll(self, attempt: Attempt) -> JobStatus | None:
+        """One confirmed status of the attempt's job, or None once it is settled.
+
+        A worker that cannot be reached stops the run and leaves the attempt
+        in flight. A worker that no longer knows the job, or that answers
+        about another one, settles the attempt here.
+        """
         errors = 0
         while True:
-            if self._cancelled():
-                return self._cancel(attempt, "operator")
             try:
                 status = self.worker.poll(attempt.job)
-                errors = 0
             except WorkerError as exc:
-                errors += 1
                 if not exc.transient:
-                    # The worker has no such job any more: the work is lost.
-                    return self._fail(attempt, "infrastructure.worker_lost", True, None)
+                    if attempt.cancelling is None:
+                        # The work is lost; a retry may still be due.
+                        self._fail(attempt, "infrastructure.worker_lost", True, None)
+                    else:
+                        self._quarantine(attempt, None, "unknown_job")
+                    return None
+                errors += 1
                 if errors >= POLL_ERRORS:
                     raise EngineError(
                         f"the worker stopped answering about {attempt.attempt}; "
@@ -502,6 +562,23 @@ class Engine:
                     ) from None
                 self.clock.sleep(self.poll_interval)
                 continue
+            problem = identity_problem(status, attempt.lease, attempt.spec, attempt.job)
+            if problem is not None:
+                self._quarantine(attempt, status, problem)
+                return None
+            return status
+
+    def _await(self, attempt: Attempt) -> None:
+        if attempt.cancelling is not None:
+            return self._stop_job(attempt, attempt.cancelling)
+        started = self.clock.monotonic()
+        limit = self.manifest["measurement"]["timeouts"]["step_seconds"]
+        while True:
+            if self._cancelled():
+                return self._cancel(attempt, "operator")
+            status = self._poll(attempt)
+            if status is None:
+                return None
             if status.finished:
                 break
             if self.clock.monotonic() - started >= limit:
@@ -512,7 +589,7 @@ class Engine:
         if status.state == "failed":
             code = status.code or "infrastructure.tool_error"
             return self._fail(attempt, code, status.transient, status)
-        if self._report_problem(status.report) is not None:
+        if self._report_problem(status.report, attempt) is not None:
             return self._fail(attempt, "infrastructure.tool_error", False, status)
         if _exit_code(status) not in (0, None):
             # A flow that exits with an error has not succeeded, whatever it reported.
@@ -522,7 +599,7 @@ class Engine:
         charge = self._charge(attempt, status, promoted)
         payload = {
             "status": "succeeded",
-            "job": status.job,
+            "job": attempt.job,
             "report": self.store.put_record(report),
             "promoted": promoted,
         }
@@ -531,7 +608,14 @@ class Engine:
         self._emit("completion", payload, attempt=attempt.attempt, charge=charge)
         return None
 
-    def _report_problem(self, report: Any) -> str | None:
+    def _report_problem(self, report: Any, attempt: Attempt) -> str | None:
+        """Whether everything built from a report later can be built from this one.
+
+        A report is recorded as a success only if the records that will be
+        derived from it are valid: the attempt's result, and the observation
+        a policy is shown if the attempt becomes the incumbent. A report that
+        fails later would leave a campaign that can never resume.
+        """
         problem = report_problem(report)
         if problem is not None:
             return problem
@@ -539,6 +623,7 @@ class Engine:
             "schema": "pilot.result/v1",
             "campaign": self.store.campaign,
             "attempt": "probe",
+            "origin": "baseline",
             "outcome": "baseline",
             "artifacts": report["artifacts"],
             "measurements": report["measurements"],
@@ -552,21 +637,34 @@ class Engine:
         try:
             canonical_bytes(report)
             issues = check_record(probe, "pilot.result/v1")
-        except ValueError:
+            shown = self._observation_record("req-0000", attempt.attempt, report)
+            shown["last"] = {
+                "request": "req-0000",
+                "attempt": attempt.attempt,
+                "outcome": "neutral",
+                "metrics": report["measurements"],
+            }
+            issues = issues or check_record(shown, "pilot.observation/v1")
+        except (ValueError, TypeError, KeyError, AttributeError):
             return "cannot be serialized"
-        return "holds an invalid measurement or artifact" if issues else None
+        return "holds a member no record can carry" if issues else None
 
-    def _charge(self, attempt: Attempt, status: JobStatus | None, promoted: bool) -> dict:
+    def _charge(
+        self, attempt: Attempt, status: JobStatus | None, promoted: bool, started: bool = False
+    ) -> dict:
         """What an ended attempt actually used (plan section 5: debit actual resources).
 
         A time is charged only if the worker reported it. A reported zero is
         kept as a zero; a time that is missing stays out of the charge, and
-        the attempt's result then records it as unknown.
+        the attempt's result then records it as unknown. ``status`` is only
+        ever a status whose identity was confirmed. ``started`` says a job
+        may have been started although no confirmed status stands for it.
         """
         charge: dict[str, Any] = {}
         if attempt.purpose == "variant":
             charge["proposals"] = 1
-        charge["trials"] = 1 if status is not None or attempt.job is not None else 0
+        ran = status is not None or attempt.job is not None or started
+        charge["trials"] = 1 if ran else 0
         if promoted:
             charge["promotions"] = 1
         if status is not None:
@@ -598,13 +696,20 @@ class Engine:
         return costs
 
     def _execution(
-        self, attempt: Attempt, status_name: str, status: JobStatus | None, code: str | None
+        self,
+        attempt: Attempt,
+        status_name: str,
+        status: JobStatus | None,
+        code: str | None,
+        started: bool,
     ) -> dict[str, Any]:
         """What became of the attempt's job, for its result (plan section 5: exit status)."""
-        if status is None and attempt.job is None:
+        if status_name == "quarantined":
+            return {"status": "quarantined", "exit_code": None}
+        if status is None and attempt.job is None and not started:
             return NOT_DISPATCHED
         reported = _exit_code(status)
-        if status_name in ("timed_out", "cancelled", "quarantined"):
+        if status_name in ("timed_out", "cancelled"):
             return {"status": status_name, "exit_code": reported}
         if status is None or code == "infrastructure.worker_lost":
             return {"status": "lost", "exit_code": None}
@@ -620,43 +725,63 @@ class Engine:
         status: JobStatus | None,
         code: str | None,
         transient: bool,
+        started: bool = False,
     ) -> None:
         """Record an attempt that ended without a report to grade."""
         outcome = {
             "cancelled": "cancelled",
             "timed_out": "timed_out",
         }.get(status_name, "infrastructure_error")
-        charge = self._charge(attempt, status, False)
+        charge = self._charge(attempt, status, False, started)
         result = self._result(
             attempt.attempt,
             outcome,
             attempt.reserved_at,
+            origin="baseline" if attempt.origin == "baseline" else "proposal",
             request=attempt.request,
             idempotency_key=attempt.key,
             rejection_code=code if outcome != "cancelled" else None,
-            execution=self._execution(attempt, status_name, status, code),
+            execution=self._execution(attempt, status_name, status, code, started),
             costs=self._attempt_costs(attempt, charge),
             retry_of=attempt.retry_of,
         )
         payload: dict[str, Any] = {"status": status_name, "result": result}
-        job = status.job if status is not None else attempt.job
-        if job is not None:
-            payload["job"] = job
+        if attempt.job is not None:
+            payload["job"] = attempt.job
         if code is not None and outcome != "cancelled":
             payload["code"] = code
             payload["transient"] = transient
+        if status_name == "failed" and transient and attempt.retry_of is None:
+            blocked = self._retry_block(attempt, charge)
+            if blocked is not None:
+                payload["no_retry"] = blocked
         self._emit("completion", payload, attempt=attempt.attempt, charge=charge)
 
     def _fail(self, attempt: Attempt, code: str, transient: bool, status: JobStatus | None) -> None:
         self._finish(attempt, "failed", status, code, transient)
 
-    def _quarantine(self, attempt: Attempt, held: JobStatus | None) -> None:
-        """Set aside work whose identity cannot be confirmed. It is never rerun."""
-        payload = {"finding": "quarantined", "lease": attempt.lease}
-        if held is not None:
-            payload["job"] = held.job
+    def _quarantine(self, attempt: Attempt, held: Any, reason: str, started: bool = True) -> None:
+        """Set aside work whose identity cannot be confirmed. It is never rerun.
+
+        Nothing the worker said is used: not its report, not its costs. The
+        trial is charged, because a job may have run, and its time is recorded
+        as unknown. The job the worker named is kept in the reconciliation
+        event as a finding, and only if it is an identifier at all.
+        """
+        payload = {"finding": "quarantined", "lease": attempt.lease, "reason": reason}
+        named = getattr(held, "job", None)
+        if is_id(named):
+            payload["job"] = named
         self._emit("reconciliation", payload, attempt=attempt.attempt)
-        self._finish(attempt, "quarantined", held, "infrastructure.worker_lost", False)
+        self._finish(
+            attempt, "quarantined", None, "infrastructure.worker_lost", False, started=started
+        )
+
+    def _withdraw(self, attempt: Attempt) -> None:
+        """Cancel a reservation that never reached a worker. No job is started."""
+        if attempt.cancelling is None:
+            self._emit("cancellation", {"reason": "operator"}, attempt=attempt.attempt)
+        self._finish(attempt, "cancelled", None, None, False)
 
     def _cancel(self, attempt: Attempt, reason: str) -> None:
         payload = {"reason": reason}
@@ -666,9 +791,38 @@ class Engine:
         self._stop_job(attempt, reason)
 
     def _stop_job(self, attempt: Attempt, reason: str) -> None:
-        status = None
-        with contextlib.suppress(WorkerError):
+        """Ask the worker to stop the job and wait until it says the job stopped.
+
+        The cancellation is already in the ledger, so the attempt stays in
+        flight, and the campaign open, until this returns. If the worker
+        cannot be reached or does not stop the job in time, the run stops
+        here and a later resume comes back to this point.
+        """
+        try:
             status = self.worker.cancel(attempt.job)
+        except WorkerError as exc:
+            if exc.transient:
+                raise EngineError(
+                    f"the worker did not confirm that {attempt.attempt} was cancelled, so "
+                    "its job may still be running; resume once the worker is reachable"
+                ) from None
+            # The worker does not know the job any more. There is nothing to stop.
+            return self._quarantine(attempt, None, "unknown_job")
+        problem = identity_problem(status, attempt.lease, attempt.spec, attempt.job)
+        if problem is not None:
+            return self._quarantine(attempt, status, problem)
+        polls = 0
+        while not status.finished:
+            polls += 1
+            if polls > CANCEL_POLLS:
+                raise EngineError(
+                    f"the worker accepted the cancellation of {attempt.attempt} and its job "
+                    "is still running; resume to keep waiting for it to stop"
+                )
+            self.clock.sleep(self.poll_interval)
+            status = self._poll(attempt)
+            if status is None:
+                return None
         if reason == "deadline":
             self._finish(attempt, "timed_out", status, "infrastructure.step_timeout", False)
         else:
@@ -679,6 +833,7 @@ class Engine:
     def _grade(self, attempt: Attempt) -> None:
         report = self.store.get_record(attempt.report)
         common = {
+            "origin": "baseline" if attempt.origin == "baseline" else "proposal",
             "request": attempt.request,
             "idempotency_key": attempt.key,
             "artifacts": report["artifacts"],
@@ -728,10 +883,10 @@ class Engine:
 
     # -- the policy exchange -----------------------------------------------
 
-    def _observation(self, request: str) -> dict[str, Any]:
-        state = self.state
-        incumbent = state.attempts[state.incumbent]
-        report = self.store.get_record(incumbent.report)
+    def _observation_record(
+        self, request: str, attempt: str, report: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        """The observation that shows ``report`` as the incumbent's, without last or read."""
         allowed = set(self.task["allowed_edits"]["knobs"])
         knobs = [k for k in self.manifest["platform"]["knobs"] if k["name"] in allowed]
         kinds = []
@@ -741,35 +896,35 @@ class Engine:
             kinds.append("read")
         kinds += ["stop", "abstain"]
         deadline = self.clock.now() + timedelta(seconds=self.limits["reply_deadline_seconds"])
-        observation: dict[str, Any] = {
+        return {
             "schema": "pilot.observation/v1",
             "campaign": self.store.campaign,
             "request": request,
             "role": self._roles()[0],
-            "parent": {
-                "run": report["run"],
-                "graph": report["graph"],
-                "attempt": incumbent.attempt,
-            },
+            "parent": {"run": report["run"], "graph": report["graph"], "attempt": attempt},
             "metrics": report["measurements"],
             "reports": report["reports"],
             "legal_actions": {"kinds": kinds, "knobs": knobs},
             "deadline": stamp(deadline),
             "remaining": self._budget.remaining(),
         }
+
+    def _observation(self, request: str) -> dict[str, Any]:
+        state = self.state
+        incumbent = state.attempts[state.incumbent]
+        report = self.store.get_record(incumbent.report)
+        observation = self._observation_record(request, incumbent.attempt, report)
         if state.last is not None and state.last.get("request") is not None:
             observation["last"] = self._last()
-        if state.pending_read is not None:
-            try:
-                content = self.worker.read(incumbent.attempt, state.pending_read)
-            except WorkerError:
-                content = None
-            if content is not None:
-                observation["read"] = {
-                    "target": state.pending_read,
-                    "content": content[:65536],
-                    "truncated": len(content) > 65536,
-                }
+        delivered = state.pending_read
+        if delivered is not None:
+            # The text was fetched and stored when the read was accepted. Nothing
+            # is asked of the worker here, so a replayed request shows the same.
+            observation["read"] = {
+                "target": delivered["target"],
+                "content": self.store.get_bytes(delivered["content"]).decode("utf-8"),
+                "truncated": delivered["truncated"],
+            }
         return observation
 
     def _last(self) -> dict[str, Any]:
@@ -788,15 +943,14 @@ class Engine:
         """Ask the policy once and settle its request."""
         request = f"req-{self.state.requests + 1:04d}"
         observation = self._observation(request)
-        self._emit(
-            "observation",
-            {
-                "observation": self._record(observation, "pilot.observation/v1"),
-                "role": observation["role"],
-            },
-            request=request,
-            parent_attempt=self.state.incumbent,
-        )
+        payload = {
+            "observation": self._record(observation, "pilot.observation/v1"),
+            "role": observation["role"],
+        }
+        if self.state.reissue is not None:
+            # Lineage: this request replaces one whose reply a lost process never recorded.
+            payload["reissue_of"] = self.state.reissue
+        self._emit("observation", payload, request=request, parent_attempt=self.state.incumbent)
         opened = self.state.request
         try:
             self._session.send(observation)
@@ -820,8 +974,9 @@ class Engine:
         if reply.record is None:
             pointer = reply.issues[0].pointer if reply.issues else ""
             return not self._reject(opened, reply.code, pointer, name, raw, {"turns": 1}, True)
-        proposal = reply.record
-        proposal_digest = self.store.put_record(proposal)
+        proposal_digest = self.store.put_record(reply.record)
+        # Decide on the proposal as stored, which is what a restart would read.
+        proposal = self.store.get_record(proposal_digest)
         key = proposal["idempotency_key"]
         action = proposal["action"]
         known = self.state.operations.get(key)
@@ -860,7 +1015,12 @@ class Engine:
         """Check a recorded proposal and act on it. True when the request is settled."""
         key = proposal["idempotency_key"]
         refusal = check_proposal(
-            proposal, proposal_digest, observation, self.state.operations, self._budget
+            proposal,
+            proposal_digest,
+            observation,
+            self.state.operations,
+            self._budget,
+            self.state.keys,
         )
         if refusal is not None:
             corrected = self._reject(
@@ -880,21 +1040,55 @@ class Engine:
                 proposal=proposal_digest,
             )
             return True
-        result = self._result(
+        payload: dict[str, Any] = {"status": "succeeded"}
+        outcome, code = SETTLED_OUTCOMES[action["kind"]], None
+        if action["kind"] == "read":
+            text = self._read(opened, action["target"])
+            if text is None:
+                # The read was accepted and could not be delivered. It is not a read.
+                outcome, code = "infrastructure_error", "infrastructure.tool_error"
+                payload = {"status": "failed", "code": code, "transient": False}
+            else:
+                payload["content"] = self.store.put_bytes(text[:READ_LIMIT].encode("utf-8"))
+                payload["truncated"] = len(text) > READ_LIMIT
+        payload["result"] = self._result(
             name,
-            SETTLED_OUTCOMES[action["kind"]],
+            outcome,
             opened.sent_at,
             request=opened.request,
             idempotency_key=key,
+            rejection_code=code,
         )
         self._emit(
             "completion",
-            {"status": "succeeded", "result": result},
+            payload,
             request=opened.request,
             attempt=name,
             charge={"trials": 0},  # the turn was charged with the proposal; nothing ran
         )
         return True
+
+    def _read(self, opened: Request, target: str) -> str | None:
+        """The text of one report of the request's parent, or None if it cannot be had.
+
+        A worker that cannot be reached stops the run with the proposal still
+        pending, so a resume asks again. Any other failure is final.
+        """
+        try:
+            text = self.worker.read(opened.parent, target)
+        except WorkerError as exc:
+            if exc.transient:
+                raise EngineError(
+                    f"the worker cannot be reached to read {target}; resume once it is"
+                ) from None
+            return None
+        if not isinstance(text, str):
+            return None
+        try:
+            text.encode("utf-8")
+        except UnicodeError:
+            return None
+        return text
 
     def _reject(
         self,
@@ -965,6 +1159,7 @@ class Engine:
             request=opened.request,
             rejection_code=code,
         )
+        # ``fatal`` is recorded, so a restart knows the episode already ended here.
         self._emit(
             "rejection",
             {
@@ -973,11 +1168,10 @@ class Engine:
                 "result": result,
                 "correction": opened.corrections,
                 "corrected": False,
+                "fatal": fatal,
             },
             request=opened.request,
             charge={"turns": 1},
         )
-        if fatal:
-            self._protocol_lost = True
-            if self._session is not None:
-                self._session.kill()
+        if fatal and self._session is not None:
+            self._session.kill()

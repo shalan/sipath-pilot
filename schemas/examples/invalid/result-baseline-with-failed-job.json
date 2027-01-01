@@ -1,6 +1,7 @@
 {
   "schema": "pilot.result/v1",
   "campaign": "demo-01",
+  "origin": "baseline",
   "attempt": "place.0",
   "outcome": "baseline",
   "artifacts": [],

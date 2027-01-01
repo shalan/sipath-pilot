@@ -61,6 +61,7 @@ class Attempt:
     transient: bool = False
     promoted: bool = False
     exit_code: int | None = None
+    no_retry: str | None = None
     cancelling: str | None = None
     graded: bool = False
     outcome: str | None = None
@@ -76,8 +77,13 @@ class Attempt:
 
     @property
     def retryable(self) -> bool:
-        """A confirmed transient failure of an attempt that is not itself a retry."""
-        return self.status == "failed" and self.transient and self.retry_of is None
+        """A confirmed transient failure, not itself a retry, that a budget can still cover."""
+        return (
+            self.status == "failed"
+            and self.transient
+            and self.retry_of is None
+            and self.no_retry is None
+        )
 
 
 @dataclass
@@ -105,7 +111,10 @@ class State:
     head: str | None = None
     preflight_ok: bool | None = None
     attempts: dict[str, Attempt] = field(default_factory=dict)
+    # Every accepted action by its idempotency key, whatever its kind.
     operations: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # The first proposal received under each key, accepted or refused.
+    keys: dict[str, str] = field(default_factory=dict)
     baseline: str | None = None
     baseline_eligible: bool = False
     incumbent: str | None = None
@@ -115,8 +124,13 @@ class State:
     charged: Resources = field(default_factory=dict)
     reserved: Resources = field(default_factory=dict)
     last: dict[str, Any] | None = None
-    pending_read: str | None = None
+    # A delivered read the next observation carries: target, content digest, truncated.
+    pending_read: dict[str, Any] | None = None
     stop_requested: bool = False
+    # The policy timed out or was lost mid-episode. The episode ends; nothing more is asked.
+    protocol_lost: bool = False
+    # A request whose reply an earlier controller process lost, to be asked again.
+    reissue: str | None = None
     retried: set[str] = field(default_factory=set)
     nomination: dict[str, Any] | None = None
 
@@ -311,11 +325,20 @@ def _completion(state: State, event: Mapping[str, Any], refuse: Any) -> None:
         raise refuse("completes an attempt that is not in flight")
     status = payload["status"]
     if status == "succeeded":
-        if attempt.status != "dispatched" or "report" not in payload:
+        if attempt.status != "dispatched" or "report" not in payload or "job" not in payload:
             raise refuse("succeeds without a dispatch and a report")
+        if attempt.cancelling is not None:
+            raise refuse("succeeds after its cancellation was recorded")
     elif "result" not in payload:
         raise refuse("ends an attempt without a grade and without a result")
+    if "job" in payload and payload["job"] != attempt.job:
+        raise refuse("completes a job other than the one dispatched for the attempt")
+    if "no_retry" in payload and not (
+        status == "failed" and payload.get("transient") and attempt.retry_of is None
+    ):
+        raise refuse("forgoes a retry that was never due")
     attempt.status = status
+    attempt.no_retry = payload.get("no_retry")
     attempt.report = payload.get("report")
     attempt.result = payload.get("result")
     attempt.code = payload.get("code")
@@ -339,12 +362,30 @@ def _reply_completion(state: State, event: Mapping[str, Any], refuse: Any) -> No
     if pending is None or pending["kind"] == "variant":
         raise refuse("completes a reply that is not an accepted read, stop or abstention")
     payload = event["payload"]
-    if payload["status"] != "succeeded" or "result" not in payload:
-        raise refuse("a settled reply succeeds and cites its result")
+    if "result" not in payload:
+        raise refuse("a settled reply cites its result")
+    key = pending["key"]
+    if key in state.operations:
+        raise refuse("reuses an idempotency key")
+    delivered = payload["status"] == "succeeded"
     if pending["kind"] == "read":
-        state.pending_read = pending["target"]
+        if delivered != ("content" in payload):
+            raise refuse("a read is delivered exactly when it succeeds")
+        if delivered:
+            state.pending_read = {
+                "target": pending["target"],
+                "content": payload["content"],
+                "truncated": payload.get("truncated", False),
+            }
+    elif not delivered or "content" in payload:
+        raise refuse("only a read can fail or deliver content")
     elif pending["kind"] == "stop":
         state.stop_requested = True
+    state.operations[key] = {
+        "proposal": pending["proposal"],
+        "attempt": event["attempt"],
+        "request": opened.request,
+    }
     _settle(
         state,
         {"request": opened.request, "attempt": event["attempt"], "result": payload["result"]},
@@ -373,6 +414,11 @@ def _observation(state: State, event: Mapping[str, Any], refuse: Any) -> None:
         raise refuse("observes an attempt other than the incumbent")
     if state.in_flight() or state.awaiting_grade() or state.awaiting_retry():
         raise refuse("observes while an attempt is unsettled")
+    if state.protocol_lost:
+        raise refuse("asks a policy that was lost for the rest of the episode")
+    if event["payload"].get("reissue_of") != state.reissue:
+        raise refuse("misstates the request it asks again")
+    state.reissue = None
     state.requests += 1
     state.request = Request(
         request=event["request"],
@@ -390,6 +436,7 @@ def _proposal(state: State, event: Mapping[str, Any], refuse: Any) -> None:
         raise refuse("arrives while an accepted proposal is unsettled")
     payload = event["payload"]
     opened.replies += 1
+    state.keys.setdefault(event["idempotency_key"], payload["proposal"])
     if "duplicate_of" in payload:
         known = state.operations.get(event["idempotency_key"])
         if known is None or known["proposal"] != payload["proposal"]:
@@ -417,6 +464,11 @@ def _rejection(state: State, event: Mapping[str, Any], refuse: Any) -> None:
     if payload["corrected"]:
         opened.corrections += 1
         return
+    if payload["class"] == "infrastructure":
+        if payload.get("fatal", False):
+            state.protocol_lost = True
+        else:
+            state.reissue = opened.request
     _settle(state, {"request": opened.request, "result": payload["result"]})
 
 
@@ -441,6 +493,10 @@ def _visible_grade(state: State, event: Mapping[str, Any], refuse: Any) -> None:
 def _nomination(state: State, event: Mapping[str, Any], refuse: Any) -> None:
     if state.in_flight() is not None:
         raise refuse("nominates while an attempt is in flight")
+    if state.awaiting_grade() is not None:
+        raise refuse("nominates while a finished attempt awaits its grade")
+    if state.request is not None and state.request.pending is not None:
+        raise refuse("nominates while an accepted proposal is unsettled")
     nominated = event.get("attempt")
     if nominated != state.incumbent:
         raise refuse("nominates an attempt other than the incumbent")

@@ -156,6 +156,7 @@
         "unit": { "type": "string", "minLength": 1, "maxLength": 32 },
         "corner": { "$ref": "#/$defs/id" },
         "mode": { "$ref": "#/$defs/id" },
+        "workload": { "$ref": "#/$defs/id" },
         "source": { "$ref": "#/$defs/ref" }
       }
     },

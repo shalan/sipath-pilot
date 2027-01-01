@@ -127,7 +127,13 @@ TASK = {
         {"name": "antenna", "required": False, "min_level": "L0"},
     ]
 }
-OBJECTIVE = {"costs": ["effective_period", "cell_area"], "tolerance": 0.002}
+OBJECTIVE = {
+    "costs": [
+        {"metric": "effective_period", "unit": "ns"},
+        {"metric": "cell_area", "unit": "um^2"},
+    ],
+    "tolerance": 0.002,
+}
 
 
 def report(period=10.0, area=1000.0, **status):
@@ -145,7 +151,7 @@ def test_log_gain_is_the_mean_log_ratio_of_the_declared_costs():
     assert log_gain(OBJECTIVE, report(), report(period=9.5)) == pytest.approx(
         math.log(10 / 9.5) / 2
     )
-    single = {"costs": ["effective_period"], "tolerance": 0}
+    single = {"costs": [{"metric": "effective_period", "unit": "ns"}], "tolerance": 0}
     # Plan section 15: 0.50 ns of slack at 10 ns is a gain of 1.0172 on that term.
     assert math.exp(log_gain(single, report(), report(period=9.5)) / 3) == pytest.approx(
         1.0172, abs=5e-5

@@ -6,6 +6,16 @@ returned. It is a level L0 grade: it recomputes a verdict from stored reports
 and reruns nothing. The independent L1 regrade that the plan requires before
 an incumbent update is the grader of PR A4; until then an incumbent in this
 controller is a screening result and must not be ranked or published.
+
+Two rules keep a report from being read more favourably than it is:
+
+* A required check passes only if the report states it at least once and
+  every statement of it passes. A check reported for several corners or
+  modes passes only if it passes in all of them.
+* A cost is one measurement, found by its metric name and the exact corner,
+  mode and workload the objective declares, and converted to the unit the
+  objective declares. A value in a unit that cannot be converted is not a
+  cost, whatever its number.
 """
 
 from __future__ import annotations
@@ -15,7 +25,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from pilot.units import convert
+
 LEVEL = "L0"
+CONDITIONS = ("corner", "mode", "workload")
+"""Members that, with its name, say which measurement or check a record means."""
 
 
 @dataclass(frozen=True)
@@ -30,28 +44,47 @@ class Grade:
 
 
 def failed_checks(task: Mapping[str, Any], report: Mapping[str, Any]) -> tuple[str, ...]:
-    """Required checks that did not pass. A check the report omits did not pass."""
-    status = {check["name"]: check["status"] for check in report["checks"]}
+    """Required checks that did not pass.
+
+    A check the report omits did not pass. A check the report states more
+    than once, for different corners or modes, passes only if all pass.
+    """
+    statuses: dict[str, list[str]] = {}
+    for check in report["checks"]:
+        statuses.setdefault(check["name"], []).append(check["status"])
     return tuple(
         check["name"]
         for check in task["checks"]
-        if check["required"] and status.get(check["name"]) != "pass"
+        if check["required"]
+        and not (
+            statuses.get(check["name"])
+            and all(status == "pass" for status in statuses[check["name"]])
+        )
     )
 
 
-def cost(report: Mapping[str, Any], name: str) -> float | None:
-    """The one positive finite value reported for ``name``, or None."""
-    values = [m["value"] for m in report["measurements"] if m["name"] == name]
-    if len(values) != 1:
+def cost(report: Mapping[str, Any], wanted: Mapping[str, Any]) -> float | None:
+    """The one positive finite value reported for a declared cost, in its unit.
+
+    ``wanted`` is an entry of ``measurement.objective.costs``. None is
+    returned when no measurement, or more than one, matches its metric and
+    conditions, when the unit cannot be converted, or when the value is not
+    positive and finite.
+    """
+    matching = [
+        m
+        for m in report["measurements"]
+        if m["name"] == wanted["metric"]
+        and all(m.get(member) == wanted.get(member) for member in CONDITIONS)
+    ]
+    if len(matching) != 1:
         return None
-    value = values[0]
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return None
-    return float(value) if math.isfinite(value) and value > 0 else None
+    value = convert(matching[0]["value"], matching[0]["unit"], wanted["unit"])
+    return value if value is not None and value > 0 else None
 
 
 def unmeasured(objective: Mapping[str, Any], report: Mapping[str, Any]) -> tuple[str, ...]:
-    return tuple(name for name in objective["costs"] if cost(report, name) is None)
+    return tuple(wanted["metric"] for wanted in objective["costs"] if cost(report, wanted) is None)
 
 
 def qualifies(
@@ -68,11 +101,12 @@ def log_gain(
 ) -> float:
     """Mean of ln(reference cost / candidate cost) over the declared costs."""
     terms = []
-    for name in objective["costs"]:
-        before, after = cost(reference, name), cost(candidate, name)
+    for wanted in objective["costs"]:
+        before, after = cost(reference, wanted), cost(candidate, wanted)
         if before is None or after is None:
-            raise ValueError(f"cost '{name}' is missing or not positive")
-        terms.append(math.log(before / after))
+            raise ValueError(f"cost '{wanted['metric']}' is missing or not positive")
+        # A difference of logarithms is finite for any two positive values.
+        terms.append(math.log(before) - math.log(after))
     return sum(terms) / len(terms)
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
 from collections import Counter
@@ -38,13 +39,15 @@ def _policy_argv(words: list[str]) -> list[str]:
     """The policy command, with program and file arguments made absolute.
 
     A policy runs in its own empty directory, so a path relative to where
-    ``pilot`` was invoked would not resolve there.
+    ``pilot`` was invoked would not resolve there. A path is made absolute
+    without following symbolic links: the interpreter of a virtual
+    environment is a link to the base interpreter, and following it would
+    run the policy outside the environment the operator chose.
     """
     out = []
     for index, word in enumerate(words):
-        path = Path(word)
-        if path.exists():
-            out.append(str(path.resolve()))
+        if Path(word).exists():
+            out.append(os.path.abspath(word))
         elif index == 0 and (found := shutil.which(word)):
             out.append(found)
         else:

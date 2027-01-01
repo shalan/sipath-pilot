@@ -147,7 +147,13 @@ MANIFEST: Record = {
         },
         "timeouts": {"step_seconds": 1800, "episode_seconds": 14400},
         "verification_scope": ["development", "final"],
-        "objective": {"costs": ["effective_period", "cell_area"], "tolerance": 0.002},
+        "objective": {
+            "costs": [
+                {"metric": "effective_period", "unit": "ns", "corner": CORNER, "mode": "func"},
+                {"metric": "cell_area", "unit": "um^2"},
+            ],
+            "tolerance": 0.002,
+        },
     },
     "policy": {
         "name": "grid-density",
@@ -278,6 +284,7 @@ GDS = {"role": "gds", "digest": label("place.1 layout"), "bytes": 2250344}
 RESULT_IMPROVED: Record = {
     "schema": "pilot.result/v1",
     "campaign": CAMPAIGN,
+    "origin": "proposal",
     "request": "req-07",
     "idempotency_key": "req-07-a",
     "attempt": "place.1",
@@ -320,6 +327,7 @@ RESULT_REGRESSED: Record = {
 RESULT_REJECTED_FORMAT: Record = {
     "schema": "pilot.result/v1",
     "campaign": CAMPAIGN,
+    "origin": "proposal",
     "request": "req-08",
     "attempt": "req-08.reply.0",
     "outcome": "rejected_format",
@@ -633,6 +641,7 @@ OBSERVATION_AFTER_READ: Record = {
 RESULT_BASELINE: Record = {
     "schema": "pilot.result/v1",
     "campaign": CAMPAIGN,
+    "origin": "baseline",
     "attempt": "place.0",
     "outcome": "baseline",
     "artifacts": [],
@@ -1226,7 +1235,59 @@ INVALID: dict[str, Case] = {
         drop("measurement/resolution/effective_period"),
         "semantic",
         "semantic.resolution_missing",
-        "/measurement/objective/costs/0",
+        "/measurement/objective/costs/0/metric",
+    ),
+    "campaign-cost-without-unit": (
+        "campaign",
+        drop("measurement/objective/costs/1/unit"),
+        "schema",
+        "required",
+        "/measurement/objective/costs/1",
+    ),
+    "campaign-cost-at-unknown-corner": (
+        "campaign",
+        put("measurement/objective/costs/0/corner", "ss_100C_1v60"),
+        "semantic",
+        "semantic.unknown_condition",
+        "/measurement/objective/costs/0/corner",
+    ),
+    "campaign-cost-named-twice": (
+        "campaign",
+        put(
+            "measurement/objective/costs",
+            [{"metric": "cell_area", "unit": "um^2"}, {"metric": "cell_area", "unit": "mm^2"}],
+        ),
+        "semantic",
+        "semantic.duplicate_cost",
+        "/measurement/objective/costs/1",
+    ),
+    "result-without-origin": (
+        "result-improved",
+        drop("origin"),
+        "schema",
+        "required",
+        "",
+    ),
+    "result-failed-check-without-request": (
+        "result-regressed",
+        drop("request"),
+        "schema",
+        "required",
+        "",
+    ),
+    "result-baseline-origin-with-key": (
+        "result-improved",
+        put("origin", "baseline"),
+        "schema",
+        "not",
+        "",
+    ),
+    "ledger-event-success-without-report": (
+        "ledger-event-2",
+        drop("payload/report"),
+        "schema",
+        "required",
+        "/payload",
     ),
     "result-baseline-with-failed-job": (
         "result-baseline",
