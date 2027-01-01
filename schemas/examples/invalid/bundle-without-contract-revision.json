@@ -14,7 +14,7 @@
     "last_sequence": 2,
     "count": 3,
     "start_prev": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-    "head": "sha256:638f190e856307d829a961082a0f9912a132e943c5183b2c207df8d48fda16c3"
+    "head": "sha256:5de6afe6bc9b3d61f3fccabc2545618729f602fe6807ef596b3ab00196d90d3f"
   },
   "candidate": {
     "attempt": "place.1",
@@ -93,5 +93,5 @@
       }
     }
   ],
-  "inventory": "sha256:0bebfe3086586cca9ff1f6ed2859678794a05b2f903dd222ce9e14e6fe65f41b"
+  "inventory": "sha256:55b727100c014e1a5d6137518c24478f9fecc5b4fa0d11173760cbd9897bcdaf"
 }

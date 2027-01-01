@@ -12,6 +12,28 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
+MAX_POLL_SECONDS = 3600.0
+"""The longest wait between two polls that is accepted, in seconds.
+
+An hour is far above any useful cadence and far below what a sleep accepts on
+every supported platform, so an accepted interval can always be slept.
+"""
+
+
+def interval_problem(seconds: object) -> str | None:
+    """What is wrong with ``seconds`` as the wait between two polls, or None.
+
+    The answer completes a sentence whose subject the caller names, such as
+    ``--poll-interval``. A value that is no number, not above zero or not a
+    number at all (NaN) is one fault; one that is infinite or too long to be
+    slept is the other.
+    """
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not seconds > 0:
+        return "must be a positive number of seconds"
+    if not seconds <= MAX_POLL_SECONDS:
+        return f"must be at most {MAX_POLL_SECONDS:g} seconds"
+    return None
+
 
 class Clock(Protocol):
     def now(self) -> datetime:

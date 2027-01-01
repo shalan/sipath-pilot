@@ -313,6 +313,12 @@ def _reconciliation(state: State, event: Mapping[str, Any], refuse: Any) -> None
         # The decision to set the work aside stands. Nothing found later undoes it.
         raise refuse("reconciles an attempt that was already quarantined")
     if payload["finding"] == "quarantined":
+        if payload["reason"] == "lease_refused" and (
+            attempt.status != "reserved" or "job" in payload
+        ):
+            # The one quarantine that charges no trial says the worker took
+            # nothing under the lease. It cannot follow a job under that lease.
+            raise refuse("a lease is refused only before any job was dispatched under it")
         attempt.quarantined = payload["reason"]
     if payload["finding"] in ("reattached", "collected"):
         if "job" not in payload:
@@ -359,6 +365,8 @@ def _completion(state: State, event: Mapping[str, Any], refuse: Any) -> None:
         status == "failed" and payload.get("transient") and attempt.retry_of is None
     ):
         raise refuse("forgoes a retry that was never due")
+    if status == "quarantined":
+        _quarantine_charge(attempt, event["charge"], refuse)
     attempt.status = status
     attempt.no_retry = payload.get("no_retry")
     attempt.report = payload.get("report")
@@ -375,6 +383,27 @@ def _completion(state: State, event: Mapping[str, Any], refuse: Any) -> None:
             "attempt": name,
             "result": attempt.result,
         }
+
+
+def _quarantine_charge(attempt: Attempt, charge: Mapping[str, Any], refuse: Any) -> None:
+    """Hold the charge of a quarantine to the reason that was recorded for it.
+
+    A quarantine uses nothing the worker said, so it charges no time and no
+    promotion. It charges the trial, because a job may have run, in every
+    case but one: a lease the worker refused started nothing. Beside the
+    trial it charges the proposal, if the attempt carried one out. A ledger
+    that charged otherwise would make a trial appear or disappear on replay.
+    """
+    trials = 0 if attempt.quarantined == "lease_refused" else 1
+    if charge.get("trials") != trials:
+        raise refuse(
+            f"a quarantine for '{attempt.quarantined}' charges {trials} trial"
+            + ("" if trials == 1 else "s")
+        )
+    if charge.get("proposals", 0) != (1 if attempt.purpose == "variant" else 0):
+        raise refuse("a quarantine charges the proposal of a variant and of nothing else")
+    if set(charge) - {"trials", "proposals"}:
+        raise refuse("a quarantine charges nothing the worker reported")
 
 
 def _reply_completion(state: State, event: Mapping[str, Any], refuse: Any) -> None:
@@ -532,6 +561,11 @@ def _nomination(state: State, event: Mapping[str, Any], refuse: Any) -> None:
         raise refuse("nominates an attempt other than the incumbent")
     if event["payload"]["improved"] != (nominated is not None and nominated != state.baseline):
         raise refuse("misstates whether the nomination improves on the baseline")
+    if state.operator_stop and event["payload"]["reason"] != "cancelled":
+        # Nothing follows a recorded operator stop but the nomination it leads
+        # to. A stop that never reached the ledger, and a job that was stopped
+        # on its deadline, are not operator stops and bind nothing here.
+        raise refuse("an episode the operator stopped is nominated as cancelled")
     state.request = None
     state.nomination = {"attempt": nominated, **event["payload"]}
 

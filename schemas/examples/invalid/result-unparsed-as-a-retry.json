@@ -1,0 +1,31 @@
+{
+  "schema": "pilot.result/v1",
+  "campaign": "demo-01",
+  "origin": "proposal",
+  "request": "req-08",
+  "attempt": "req-08.reply.0",
+  "outcome": "rejected_format",
+  "rejection_class": "format",
+  "rejection_code": "format.not_json",
+  "artifacts": [],
+  "measurements": [],
+  "revisions": {
+    "policy": "0.1.0a1",
+    "harness": "0.1.0a1"
+  },
+  "execution": {
+    "status": "not_dispatched",
+    "exit_code": null
+  },
+  "costs": {
+    "turns": 1,
+    "proposals": 0,
+    "promotions": 0,
+    "trials": 0,
+    "cpu_seconds": 0,
+    "wall_seconds": 0
+  },
+  "retry_of": "place.1",
+  "started": "2027-01-04T09:15:00Z",
+  "finished": "2027-01-04T09:15:01Z"
+}

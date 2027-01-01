@@ -44,7 +44,8 @@ FAULTS = (
     "forget",  # the worker loses the job once it was started
     "corrupt",  # the lease ends up holding a different specification
     "bad_report",  # the job succeeds with a malformed report
-    "bad_exit",  # the job reports success and the process exit status "exit_code"
+    "bad_exit",  # the job reports success and the process exit status "exit_code";
+    # "transient" is reported with it as given
     "unmetered",  # the job succeeds and reports none of the times named in "times"
     # The three cancel faults take "hang": true to keep the job from finishing by itself.
     "cancel_error",  # cancel cannot reach the worker, "times" times (default 1; -1 always)
@@ -200,6 +201,8 @@ class SimWorker:
         else:
             job["state"] = "succeeded"
             job["exit_code"] = fault.get("exit_code", 0)
+            if kind == "bad_exit":
+                job["transient"] = bool(fault.get("transient", False))
 
     def _status(self, job: Mapping[str, Any], where: str = "") -> JobStatus:
         fault = job["fault"] or {}

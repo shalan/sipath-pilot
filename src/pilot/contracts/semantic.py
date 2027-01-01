@@ -9,8 +9,10 @@ fields and rules, never values.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterable, Mapping
+import sys
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
+from fractions import Fraction
 from typing import Any
 
 from pilot.canonical import MAX_SAFE_INTEGER, FormatError
@@ -273,6 +275,49 @@ def check_result(result: Mapping[str, Any]) -> list[Issue]:
                 "a reply that never arrived dispatched nothing",
             )
         )
+    if result["outcome"] == "rejected_format" or code in _UNANSWERED:
+        out += _no_proposal(result, code, dispatched)
+    return out
+
+
+_UNANSWERED = ("infrastructure.policy_timeout", "infrastructure.policy_lost")
+"""The codes of a request the policy never answered."""
+_ACCEPTED_WORK = ("proposals", "trials", "promotions")
+"""The charges that only follow a proposal that was read and accepted."""
+
+
+def _no_proposal(result: Mapping[str, Any], code: str | None, dispatched: bool) -> list[Issue]:
+    """Hold a result that says no proposal was read to everything that follows from it.
+
+    A reply that could not be parsed and a request that was never answered
+    gave the controller no proposal. So nothing was accepted, nothing was
+    sent to a worker and nothing was promoted, and the attempt is not a
+    worker's retry of another. The turn is charged all the same, and so are
+    tokens a model spent on a reply that could not be used. (A job under a
+    reply that timed out is reported by the rule above, under its own code.)
+    """
+    out: list[Issue] = []
+    if dispatched and code != "infrastructure.policy_timeout":
+        out.append(
+            _issue(
+                "no_proposal_with_job",
+                ("execution", "status"),
+                "a reply that gave no proposal dispatched nothing",
+            )
+        )
+    for name in _ACCEPTED_WORK:
+        if result["costs"].get(name):
+            out.append(
+                _issue(
+                    "no_proposal_charged",
+                    ("costs", name),
+                    "a reply that gave no proposal is not charged for accepted work",
+                )
+            )
+    if result["retry_of"] is not None:
+        out.append(
+            _issue("no_proposal_retry", ("retry_of",), "only a job a worker ran is run again")
+        )
     return out
 
 
@@ -285,23 +330,68 @@ def _close(actual: float, expected: float) -> bool:
     return math.isclose(actual, expected, rel_tol=_RELATIVE_TOLERANCE, abs_tol=_RELATIVE_TOLERANCE)
 
 
-_SUBNORMAL_STEPS = 4 * 5e-324
-"""A few steps of the smallest spacing a double has, for gains too small to be normal."""
+_SMALLEST_NORMAL = sys.float_info.min
+_STEP = Fraction(1, 2**1074)
+"""Below the normal range doubles are this fixed step apart."""
+_HALF = Fraction(1, 2)
+_RELATIVE = Fraction(1, 10**9)
+"""``_RELATIVE_TOLERANCE`` as an exact number."""
+_ARITHMETIC = Fraction(1, 2**38)
+"""How far a gain computed in doubles can lie from the exact one, as a share of it.
+
+A log gain is a mean of differences of logarithms. Where the gain is below
+the normal range those logarithms are as large as 745, and a double of that
+size is known to about 1.1e-13. A few such errors add up in the mean, so the
+exponent is known to about 1e-12 and the gain to about one part in 10**12.
+Two to the power of -38 is 3.6e-12.
+"""
 
 
-def _close_positive(actual: float, expected: float) -> bool:
-    """Whether a stated gain is the computed one, at the scale of the gain itself.
+def _close_gain(actual: float, log_gain: float, ratios: Sequence[Fraction]) -> bool:
+    """Whether a stated gain is exp(``log_gain``), at the scale of the gain itself.
+
+    ``ratios`` are the cost ratios the log gain is the mean logarithm of, as
+    exact numbers. The gain is their geometric mean.
 
     A gain is strictly positive and can be any size: 1e-15 is a gain, and
     5e-10 is not that gain. So the comparison is relative only. An absolute
     allowance, however small it looks, would accept every value below it as
-    equal to every other. The one exception is below the normal range, where
-    doubles are a fixed step apart and rounding is measured in steps.
+    equal to every other.
+
+    Below the normal range a relative allowance alone would refuse honest
+    records, because doubles there are a fixed step apart: the double
+    nearest to a value can be further from it than one part in a billion,
+    up to a factor of two at the very bottom. So there the double nearest to
+    the gain, which is the correctly rounded gain, is accepted as well. Its
+    neighbours are not. A neighbouring double is a different ratio, however
+    few steps away it is. A gain that lies exactly halfway between two
+    doubles has two nearest doubles, and either is accepted.
+
+    Which double is nearest is decided on exact numbers, not on a computed
+    exponential: the stated gain is nearest when the product of the ratios
+    lies between the cubes (for three ratios) of the two midpoints beside it.
+    Nothing is rounded in that test, so it has no allowance of its own. The
+    one allowance is for whoever wrote the record with ordinary doubles: a
+    gain computed that way can miss the exact one by ``_ARITHMETIC`` of
+    itself, and can therefore fall on the other side of a midpoint it is
+    that close to. Only there are two doubles accepted for a gain that is
+    not a tie.
     """
     if not actual > 0:
         return False
-    allowed = max(_RELATIVE_TOLERANCE * max(actual, expected), _SUBNORMAL_STEPS)
-    return abs(actual - expected) <= allowed
+    expected = math.exp(log_gain)
+    if max(actual, expected) >= _SMALLEST_NORMAL:
+        return abs(actual - expected) <= _RELATIVE_TOLERANCE * max(actual, expected)
+    # Everything from here on is exact. In units of the step, the stated gain
+    # is a whole number and the true gain is the root of ``product``.
+    steps = Fraction(actual) / _STEP
+    power = len(ratios)
+    product = Fraction(1)
+    for ratio in ratios:
+        product *= ratio / _STEP
+    lowest = min((steps - _HALF) / (1 + _ARITHMETIC), steps * (1 - _RELATIVE))
+    highest = max((steps + _HALF) / (1 - _ARITHMETIC), steps / (1 - _RELATIVE))
+    return lowest**power <= product <= highest**power
 
 
 _MAX_LOG_GAIN = math.log(MAX_SAFE_INTEGER)
@@ -321,10 +411,12 @@ def log_ratio(baseline: float, candidate: float) -> float:
 def _score(score: Mapping[str, Any]) -> list[Issue]:
     out: list[Issue] = []
     total = 0.0
+    ratios = []
     for name in ("energy", "performance", "area"):
         term = score[name]
         expected = log_ratio(term["baseline"], term["candidate"])
         total += expected
+        ratios.append(Fraction(term["baseline"]) / Fraction(term["candidate"]))
         if not _close(term["log_ratio"], expected):
             out.append(
                 _issue(
@@ -349,7 +441,7 @@ def _score(score: Mapping[str, Any]) -> list[Issue]:
                 "the costs differ by more than a gain can express",
             )
         )
-    elif not _close_positive(score["gain"], gain):
+    elif not _close_gain(score["gain"], mean, ratios):
         out.append(_issue("score_arithmetic", ("score", "gain"), "must equal exp(log_gain)"))
     return out
 

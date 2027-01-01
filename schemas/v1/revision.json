@@ -25,12 +25,12 @@
     },
     {
       "revision": 5,
-      "digest": "sha256:f5e3c1d13d819d6a6d19cff9d065488cb878d5395488afb58cfb8d43eec61364",
-      "summary": "Post-merge retest of PR A1 and PR A2. Result: a proposal whose job was dispatched names its key whatever became of the job; a model-backed reply states its sampling, with null for unconfirmed. Ledger event: a quarantine reason for a lease the worker refused."
+      "digest": "sha256:f23c8fdad06b503ec372e1d7dafb9408eee017874884df9ec72aa7e273cee2ce",
+      "summary": "Post-merge retest of PR A1 and PR A2. Result: a result of origin proposal names its key unless the reply could not be parsed or the request was never answered, which its outcome or code must say, so a dispatched job, a withdrawn reservation and an undelivered read are all keyed; a model-backed reply states its sampling, with null for unconfirmed; a result that says no proposal was read dispatched nothing, charges no accepted work and is no retry (semantic rule). Ledger event: a quarantine reason for a lease the worker refused."
     },
     {
       "revision": 6,
-      "digest": "sha256:d26210ac602f8d8beb94f39b34bd84f3dee9b18649258917293ad5ebec1c81bd",
+      "digest": "sha256:04e94a4f4f9763c64e7201b74e955a72b4adfed2bf120b5b8c4219f86611f59b",
       "summary": "SiPath worker (PR A3). New: pilot.job-report/v1, the report a worker hands back for a job, which both workers now state and the engine holds them to. New: pilot.calibration/v1, the measured noise floor a task cites by digest. No existing contract changed."
     }
   ]

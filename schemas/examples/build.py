@@ -388,6 +388,54 @@ RESULT_STEP_TIMEOUT: Record = {
     "finished": "2027-01-04T09:47:00Z",
 }
 
+# The proposal was accepted and its resources reserved, and the campaign was
+# cancelled before the job started. Nothing ran, and the result still names
+# the proposal it answers.
+RESULT_WITHDRAWN: Record = {
+    **RESULT_STEP_TIMEOUT,
+    "request": "req-12",
+    "idempotency_key": "req-12-a",
+    "attempt": "place.4",
+    "outcome": "cancelled",
+    "execution": NOT_DISPATCHED,
+    "costs": {
+        "turns": 1,
+        "proposals": 1,
+        "promotions": 0,
+        "trials": 0,
+        "cpu_seconds": 0,
+        "wall_seconds": 0,
+    },
+    "started": "2027-01-04T09:48:00Z",
+    "finished": "2027-01-04T09:48:01Z",
+}
+del RESULT_WITHDRAWN["rejection_class"], RESULT_WITHDRAWN["rejection_code"]
+
+# A read was accepted and the worker could not deliver the file. No job is
+# involved; the proposal was read, so its key is recorded.
+RESULT_READ_UNDELIVERED: Record = {
+    **RESULT_POLICY_TIMEOUT,
+    "request": "req-13",
+    "idempotency_key": "req-13-a",
+    "attempt": "req-13.reply.0",
+    "outcome": "infrastructure_error",
+    "rejection_code": "infrastructure.tool_error",
+    "started": "2027-01-04T09:49:00Z",
+    "finished": "2027-01-04T09:49:02Z",
+}
+
+# The policy went away before it answered. Like a reply that timed out, there
+# is no proposal and no key, and the code is what says so.
+RESULT_POLICY_LOST: Record = {
+    **RESULT_POLICY_TIMEOUT,
+    "request": "req-14",
+    "attempt": "req-14.reply.0",
+    "outcome": "infrastructure_error",
+    "rejection_code": "infrastructure.policy_lost",
+    "started": "2027-01-04T09:50:00Z",
+    "finished": "2027-01-04T09:50:05Z",
+}
+
 
 def _check(name: str, required: bool, level: str | None, status: str, requested: str) -> Record:
     return {
@@ -793,6 +841,9 @@ VALID: dict[str, Record] = {
     "result-rejected-format": RESULT_REJECTED_FORMAT,
     "result-policy-timeout": RESULT_POLICY_TIMEOUT,
     "result-step-timeout": RESULT_STEP_TIMEOUT,
+    "result-withdrawn": RESULT_WITHDRAWN,
+    "result-read-undelivered": RESULT_READ_UNDELIVERED,
+    "result-policy-lost": RESULT_POLICY_LOST,
     "verdict-ranked-l1": VERDICT_RANKED,
     "verdict-screening-l0": VERDICT_SCREENING,
     "verdict-failed-check": VERDICT_FAILED,
@@ -1192,6 +1243,27 @@ INVALID: dict[str, Case] = {
         "required",
         "",
     ),
+    "result-withdrawn-without-key": (
+        "result-withdrawn",
+        drop("idempotency_key"),
+        "schema",
+        "required",
+        "",
+    ),
+    "result-undelivered-read-without-key": (
+        "result-read-undelivered",
+        drop("idempotency_key"),
+        "schema",
+        "required",
+        "",
+    ),
+    "result-unanswered-without-code": (
+        "result-policy-timeout",
+        drop("rejection_code"),
+        "schema",
+        "required",
+        "",
+    ),
     "result-model-without-sampling": (
         "result-model-backed",
         drop("sampling"),
@@ -1441,6 +1513,43 @@ INVALID: dict[str, Case] = {
         "semantic",
         "semantic.timeout_with_job",
         "/rejection_code",
+    ),
+    # A reply that gave no proposal caused no accepted work, whatever else it states.
+    **{
+        f"result-{kind}-charged-{name}": (
+            f"result-{base}",
+            put(f"costs/{name}", 1),
+            "semantic",
+            "semantic.no_proposal_charged",
+            f"/costs/{name}",
+        )
+        for kind, base in (("unanswered", "policy-timeout"), ("unparsed", "rejected-format"))
+        for name in ("proposals", "trials", "promotions")
+    },
+    "result-unanswered-as-a-retry": (
+        "result-policy-timeout",
+        put("retry_of", "place.1"),
+        "semantic",
+        "semantic.no_proposal_retry",
+        "/retry_of",
+    ),
+    "result-unparsed-as-a-retry": (
+        "result-rejected-format",
+        put("retry_of", "place.1"),
+        "semantic",
+        "semantic.no_proposal_retry",
+        "/retry_of",
+    ),
+    "result-policy-lost-with-job": (
+        "result-policy-lost",
+        # With a key, as a dispatched job must have: what is wrong is the job itself.
+        both(
+            put("execution", {"status": "failed", "exit_code": None}),
+            put("idempotency_key", "req-14-a"),
+        ),
+        "semantic",
+        "semantic.no_proposal_with_job",
+        "/execution/status",
     ),
     "campaign-endpoint-not-approved": (
         "campaign-model-backed",

@@ -49,7 +49,7 @@ from pilot.contracts.protocol import PROTOCOLS, classify_reply
 from pilot.contracts.registry import contract_identity
 from pilot.controller.budget import Budget, less, total
 from pilot.controller.checks import VARIANT_RESERVATION, check_proposal
-from pilot.controller.clock import Clock, SystemClock, stamp
+from pilot.controller.clock import Clock, SystemClock, interval_problem, stamp
 from pilot.controller.grade import LEVEL, qualifies, visible_grade
 from pilot.controller.session import HandshakeError, PolicySession, SessionLost, SessionTimeout
 from pilot.controller.state import Attempt, Request, State, apply, replay
@@ -108,6 +108,10 @@ class EngineError(Exception):
     """The campaign cannot be run as configured."""
 
 
+class _Overdue(Exception):
+    """The step deadline of a job was reached with no answer that it had ended."""
+
+
 class PreflightFailed(EngineError):
     """The campaign must not run here. ``mismatch`` holds pointers, never values."""
 
@@ -163,6 +167,11 @@ class Engine:
         poll_interval: float = 0.5,
         policy_dir: Path | None = None,
     ) -> None:
+        problem = interval_problem(poll_interval)
+        if problem is not None:
+            # Refused here, where nothing has been read or written yet, and
+            # not at the first wait, which comes after work was recorded.
+            raise EngineError(f"the poll interval {problem}")
         self.store = store
         self.worker = worker
         self.policy = list(policy)
@@ -532,7 +541,7 @@ class Engine:
             return self._quarantine(attempt, None, "unknown_job")
         elif recovered:
             self._reattach(attempt, held)
-        return self._await(attempt)
+        return self._await(attempt, held)
 
     def _lookup(self, attempt: Attempt) -> JobStatus | None:
         """Ask the worker what it holds. Not knowing is a reason to stop, not to guess."""
@@ -577,12 +586,18 @@ class Engine:
             attempt=attempt.attempt,
         )
 
-    def _poll(self, attempt: Attempt) -> JobStatus | None:
+    def _poll(self, attempt: Attempt, deadline: float | None = None) -> JobStatus | None:
         """One confirmed status of the attempt's job, or None once it is settled.
 
         A worker that cannot be reached stops the run and leaves the attempt
         in flight. A worker that no longer knows the job, or that answers
         about another one, settles the attempt here.
+
+        ``deadline`` is the moment, on the controller's clock, at which the
+        step deadline of the job is reached. A poll that failed is repeated
+        only while that moment lies ahead, and the wait before it is cut to
+        end there. Once it has come, ``_Overdue`` is raised: the job has no
+        answer that arrived in time.
         """
         errors = 0
         while True:
@@ -597,12 +612,16 @@ class Engine:
                         self._quarantine(attempt, None, "unknown_job")
                     return None
                 errors += 1
+                if deadline is not None and self.clock.monotonic() >= deadline:
+                    # Out of time before out of patience: the job is overdue,
+                    # and stopping here instead would hand it a new deadline.
+                    raise _Overdue from None
                 if errors >= POLL_ERRORS:
                     raise EngineError(
                         f"the worker stopped answering about {attempt.attempt}; "
                         "resume once it is reachable"
                     ) from None
-                self.clock.sleep(self.poll_interval)
+                self._pause(deadline)
                 continue
             problem = identity_problem(status, attempt.lease, attempt.spec, attempt.job)
             if problem is not None:
@@ -610,22 +629,56 @@ class Engine:
                 return None
             return status
 
-    def _await(self, attempt: Attempt) -> None:
+    def _await(self, attempt: Attempt, held: JobStatus | None = None) -> None:
+        """Wait for the attempt's job and record how it ended.
+
+        ``held`` is the answer that brought the attempt here: what ``submit``
+        returned, or what ``lookup`` found. Its identity was checked. If it
+        already says the job ended, that is the job's end and it is recorded
+        as it stands. The worker is not asked again: it owes no second answer
+        about a job it has reported finished, and a second answer could only
+        lose the first or contradict it.
+        """
         if attempt.cancelling is not None:
-            return self._stop_job(attempt, attempt.cancelling)
-        started = self.clock.monotonic()
-        limit = self.manifest["measurement"]["timeouts"]["step_seconds"]
+            return self._stop_job(attempt, attempt.cancelling, held)
+        if held is not None and held.finished:
+            return self._settle(attempt, held)
+        # The step deadline is a moment on the controller's clock. No wait
+        # below runs past it, so a poll is always sent when it is reached,
+        # whatever the poll interval. That poll is the last one whose answer
+        # can end the job in time. After it the cancellation is recorded, and
+        # a recorded cancellation decides the outcome whatever is heard later.
+        deadline = self.clock.monotonic() + self.manifest["measurement"]["timeouts"]["step_seconds"]
         while True:
             if self._cancelled():
                 return self._cancel(attempt, "operator")
-            status = self._poll(attempt)
-            if status is None:
-                return None
-            if status.finished:
-                break
-            if self.clock.monotonic() - started >= limit:
+            try:
+                status = self._poll(attempt, deadline)
+                if status is None:
+                    return None
+                if status.finished:
+                    break
+                self._pause(deadline)
+            except _Overdue:
                 return self._cancel(attempt, "deadline")
-            self.clock.sleep(self.poll_interval)
+        return self._settle(attempt, status)
+
+    def _pause(self, deadline: float | None = None) -> None:
+        """Wait one poll interval, and never past ``deadline``.
+
+        With the deadline reached there is nothing left to wait for, and
+        ``_Overdue`` says so. The clock is read here, after the answer that
+        led to the wait, so time a worker took to answer counts as waited.
+        """
+        if deadline is None:
+            return self.clock.sleep(self.poll_interval)
+        remaining = deadline - self.clock.monotonic()
+        if remaining <= 0:
+            raise _Overdue
+        self.clock.sleep(min(self.poll_interval, remaining))
+
+    def _settle(self, attempt: Attempt, status: JobStatus) -> None:
+        """Record the end of a job from one confirmed answer that says it ended."""
         if status.state == "cancelled":
             return self._finish(attempt, "cancelled", status, None, False)
         if status.state == "failed":
@@ -639,12 +692,20 @@ class Engine:
             # is a separate statement of the worker's and is kept as it is.
             code = status.code if status.code in WORKER_FAILURES else "infrastructure.tool_error"
             return self._fail(attempt, code, status.transient, status)
-        if self._report_problem(status.report, attempt) is not None:
-            return self._fail(attempt, "infrastructure.tool_error", False, status)
         if exit_kind(status.exit_code) not in ("absent", "clean"):
             # A flow that exits with an error, or is ended by a signal, has not
             # succeeded, whatever it reported. (A status that is no exit status
             # at all never gets here: the answer carrying it was quarantined.)
+            # It is a failed job like any other, so what the worker said about
+            # its being transient stands, as it would had the worker called
+            # the job failed itself. The exit is judged before the report: a
+            # process that was killed owes no usable report, and a report
+            # that is missing or broken says nothing about why it ended.
+            return self._fail(attempt, "infrastructure.tool_error", status.transient, status)
+        if self._report_problem(status.report, attempt) is not None:
+            # The flow says it ended well, or says nothing of how it ended,
+            # and what it reports cannot be used. Running it again would
+            # give the same report, so this is not retried.
             return self._fail(attempt, "infrastructure.tool_error", False, status)
         report = status.report
         promoted = bool(report["promoted"]) and attempt.origin == "variant"
@@ -855,27 +916,34 @@ class Engine:
         self._emit("cancellation", payload, attempt=attempt.attempt)
         self._stop_job(attempt, reason)
 
-    def _stop_job(self, attempt: Attempt, reason: str) -> None:
+    def _stop_job(self, attempt: Attempt, reason: str, held: JobStatus | None = None) -> None:
         """Ask the worker to stop the job and wait until it says the job stopped.
 
         The cancellation is already in the ledger, so the attempt stays in
         flight, and the campaign open, until this returns. If the worker
         cannot be reached or does not stop the job in time, the run stops
         here and a later resume comes back to this point.
+
+        ``held`` is a confirmed answer already in hand. If it says the job
+        has ended there is nothing left to stop and nothing more to ask; the
+        recorded cancellation still decides how the attempt is recorded.
         """
-        try:
-            status = self.worker.cancel(attempt.job)
-        except WorkerError as exc:
-            if exc.transient:
-                raise EngineError(
-                    f"the worker did not confirm that {attempt.attempt} was cancelled, so "
-                    "its job may still be running; resume once the worker is reachable"
-                ) from None
-            # The worker does not know the job any more. There is nothing to stop.
-            return self._quarantine(attempt, None, "unknown_job")
-        problem = identity_problem(status, attempt.lease, attempt.spec, attempt.job)
-        if problem is not None:
-            return self._quarantine(attempt, status, problem)
+        if held is not None and held.finished:
+            status = held
+        else:
+            try:
+                status = self.worker.cancel(attempt.job)
+            except WorkerError as exc:
+                if exc.transient:
+                    raise EngineError(
+                        f"the worker did not confirm that {attempt.attempt} was cancelled, so "
+                        "its job may still be running; resume once the worker is reachable"
+                    ) from None
+                # The worker does not know the job any more. There is nothing to stop.
+                return self._quarantine(attempt, None, "unknown_job")
+            problem = identity_problem(status, attempt.lease, attempt.spec, attempt.job)
+            if problem is not None:
+                return self._quarantine(attempt, status, problem)
         polls = 0
         while not status.finished:
             polls += 1

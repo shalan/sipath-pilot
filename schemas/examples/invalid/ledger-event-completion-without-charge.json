@@ -6,13 +6,13 @@
   "event": "ev-0002",
   "kind": "completion",
   "at": "2027-01-04T09:02:00Z",
-  "prev": "sha256:d2360303dc59317b4c9bd8f318f9232f7562288425ae02cb427e74617e32335a",
+  "prev": "sha256:343eeee36ad9da4f29cedce2450c4618f48a1a17d05c802bff59b457c56b01dd",
   "attempt": "place.1",
   "payload": {
     "status": "succeeded",
     "job": "job-0001",
     "report": "sha256:fa9728a50122db302eb75fe25645a02bde7e341856b77fafa454456d09de4f52"
   },
-  "digest": "sha256:638f190e856307d829a961082a0f9912a132e943c5183b2c207df8d48fda16c3",
-  "inventory": "sha256:4cff7d2524fc6e1b0f47ba35d5d223615832b48bfbe46ffe69c6a85abdb3d1f2"
+  "digest": "sha256:5de6afe6bc9b3d61f3fccabc2545618729f602fe6807ef596b3ab00196d90d3f",
+  "inventory": "sha256:c5e3c22fc2fa0c704a3c9f2c76522538fbdd260eff138533e24bf1bd72a9e07c"
 }
