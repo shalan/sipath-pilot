@@ -34,6 +34,11 @@ and read again at every ``open_run``, so a test can change it between calls::
     hide_attempts  [steps whose attempts list_attempts leaves out]
     relabel        {step: status}: the status list_attempts and the graph give the step's attempt
     outputs_about  members merged over every get_outputs answer
+    stored         what the graph written into the run directory says, where it is not
+                   what the server answers: {"empty": true} for no attempts,
+                   {"status" | "params" | "metrics": {step: value}} for another record
+                   of that step's attempt, {"unselected": [steps]} for steps the
+                   graph names no selected attempt of
 
 A design's inputs are pretend files. ``content(kind, design)`` is the sha256
 of one, and the run's graph records its leading sixteen digits under a path,
@@ -215,6 +220,24 @@ class Server:
             shown.append(entry)
         return shown
 
+    @staticmethod
+    def _stored(attempts: list[Any], settings: dict[str, Any]) -> list[Any]:
+        """The attempts as the stored graph has them, where the scenario makes it differ."""
+        stored = settings.get("stored", {})
+        if stored.get("empty"):
+            return []
+        out = []
+        for attempt in attempts:
+            entry = dict(attempt)
+            for member in ("status", "params", "metrics"):
+                if attempt["step"] in stored.get(member, {}):
+                    changed = stored[member][attempt["step"]]
+                    entry[member] = (
+                        {**entry[member], **changed} if isinstance(changed, dict) else changed
+                    )
+            out.append(entry)
+        return out
+
     def get_outputs(self, run_id: str, attempt: str) -> dict[str, Any]:
         run = self.runs[run_id]
         found = next(a for a in run["attempts"] if a["id"] == attempt)
@@ -348,7 +371,13 @@ class Server:
             "pdk": "sky130A",
             "provenance": provenance,
             "head": run.get("head"),
-            "attempts": self._shown(run, settings, summaries=False),
+            "attempts": self._stored(self._shown(run, settings, summaries=False), settings),
+            "steps": {
+                attempt["step"]: {"selected": attempt["id"]}
+                for attempt in run["attempts"]
+                if attempt["status"] == "selected"
+                and attempt["step"] not in settings.get("stored", {}).get("unselected", [])
+            },
         }
         if not settings.get("no_inputs"):
             # As SiPath records them: a digest of the resolved description, and

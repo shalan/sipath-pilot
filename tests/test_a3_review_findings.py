@@ -676,9 +676,10 @@ def test_r1_08_the_chain_must_be_the_steps_that_ran():
         {"id": "synth.0", "step": "synth", "status": "selected", "parent": None},
         {"id": "place.0", "step": "place", "status": "selected", "parent": "synth.0"},
     ]
-    graph = {"head": "place.0"}
+    steps = {"synth": {"selected": "synth.0"}, "place": {"selected": "place.0"}}
+    graph = {"head": "place.0", "attempts": [dict(a) for a in chain], "steps": steps}
     assert flow.chain_problem(chain, done, graph) is None
-    assert "head" in flow.chain_problem(chain, done, {"head": "cts.0"})
+    assert "head" in flow.chain_problem(chain, done, {**graph, "head": "cts.0"})
     assert "holds 1 attempts" in flow.chain_problem(chain[1:], done, graph)
     moved = [chain[0], {**chain[1], "parent": "floorplan.0"}]
     assert "does not follow" in flow.chain_problem(moved, done, graph)
@@ -693,7 +694,7 @@ def test_r1_08_the_chain_must_be_the_steps_that_ran():
 @pytest.mark.parametrize(
     ("provenance", "words"),
     [
-        ({"pdk_release": {"version": "release-1", "match": False}}, "not the release SiPath locks"),
+        ({"pdk_release": {"version": "release-1", "match": False}}, "did not confirm that the PDK"),
         ({"cpus": 1}, "preflight: cpus"),
         ({"pdk_release": {"version": "release-2", "match": True}}, "preflight: pdk"),
     ],
@@ -950,7 +951,11 @@ class Counting(SimWorker):
 def hung(tmp_path: Path, *faults: dict) -> tuple[dict, dict, Counting]:
     record = sim_record()
     record["measurement"]["timeouts"].update(step_seconds=1, episode_seconds=2)
-    settings = {"faults": list(faults) or [{"attempt": "cal.0", "kind": "hang"}]}
+    # A job of the simulation says it ran 0.5 s, within the limit of 1 s set above.
+    settings = {
+        "wall_seconds": 0.5,
+        "faults": list(faults) or [{"attempt": "cal.0", "kind": "hang"}],
+    }
     return record, sim_plan(record), Counting(tmp_path, record, settings)
 
 
@@ -961,7 +966,7 @@ def test_r1_12_a_hung_run_is_stopped_at_the_step_limit_and_the_schedule_goes_on(
     first, *rest = runs[0]["runs"]
     assert (first["state"], first["code"]) == ("cancelled", "infrastructure.step_timeout")
     assert w.cancelled == [first["job"]]
-    assert w.cancelled_at == [1.25]  # stopped at the limit, one poll after it passed
+    assert w.cancelled_at == [1.0]  # stopped at the limit, by the poll sent when it was reached
     assert all(run["state"] == "succeeded" for run in rest)
     report = calibrate.summarize(record, plan, runs, "sim", {}, CREATED)
     assert check_record(report, calibrate.SCHEMA) == []

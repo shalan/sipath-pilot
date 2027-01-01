@@ -43,7 +43,7 @@ gh pr list --repo shalan/sipath-pilot --state open --label review:changes-reques
 gh pr list --repo shalan/sipath-pilot --state open --label review:approved
 ```
 
-An agent acts only on the label that gives it the move, and does nothing on a pull request labelled `needs-owner`. That label holds the one pull request it is set on. Every other pull request goes on through the loop.
+An agent acts only on the label that gives it the move. A pull request labelled `needs-owner` is held: neither agent reviews, changes, comments on or merges it until the owner removes the label. The label holds the one pull request it is set on. Every other pull request goes on through the loop.
 
 ### Keeping the loop alive
 
@@ -53,8 +53,8 @@ Nothing outside the two agents wakes them. Each is responsible for its own next 
 - An agent that has just handed the move over (a `ready`, `dispositions` or verdict comment with its label) goes on checking: the other side's answer is its next piece of work.
 - Before it acts, an agent reads the labels and the latest marker again. The state it saw ten minutes ago may have changed.
 - An empty queue is not the end of the work. Between two increments no pull request is open, and the next one appears without notice: both agents go on checking through that gap.
-- A pull request labelled `needs-owner` is skipped, and only that one. The agent says so on it once and goes on checking the others, and that one again for the label's removal.
-- An agent stops checking only when one of these holds: the owner tells it to; or the last approved increment is merged, no pull request is open and no issue labelled `post-merge-finding` is open.
+- A pull request labelled `needs-owner` is skipped, and only that one. The agent that escalates says why once, in the escalation comment it posts when it sets the label. After that neither agent posts on the held pull request. Both go on checking the others, and the held one for the label's removal.
+- An agent stops checking only when one of these holds: the owner tells it to; or the last approved increment is merged and no issue labelled `post-merge-finding` is open.
 - An agent that cannot continue, because it has lost access, a tool fails repeatedly or it cannot schedule its next check, says so on the pull request in an escalation comment and sets `needs-owner`. It does not go silent.
 - When that end is reached, each agent stops and reports to the owner. Neither starts work the owner has not approved.
 
