@@ -513,7 +513,7 @@ class Engine:
             return self._quarantine(attempt, None, "unknown_job")
         elif recovered:
             self._reattach(attempt, held)
-        return self._await(attempt)
+        return self._await(attempt, held)
 
     def _lookup(self, attempt: Attempt) -> JobStatus | None:
         """Ask the worker what it holds. Not knowing is a reason to stop, not to guess."""
@@ -591,9 +591,20 @@ class Engine:
                 return None
             return status
 
-    def _await(self, attempt: Attempt) -> None:
+    def _await(self, attempt: Attempt, held: JobStatus | None = None) -> None:
+        """Wait for the attempt's job and record how it ended.
+
+        ``held`` is the answer that brought the attempt here: what ``submit``
+        returned, or what ``lookup`` found. Its identity was checked. If it
+        already says the job ended, that is the job's end and it is recorded
+        as it stands. The worker is not asked again: it owes no second answer
+        about a job it has reported finished, and a second answer could only
+        lose the first or contradict it.
+        """
         if attempt.cancelling is not None:
-            return self._stop_job(attempt, attempt.cancelling)
+            return self._stop_job(attempt, attempt.cancelling, held)
+        if held is not None and held.finished:
+            return self._settle(attempt, held)
         started = self.clock.monotonic()
         limit = self.manifest["measurement"]["timeouts"]["step_seconds"]
         while True:
@@ -607,6 +618,10 @@ class Engine:
             if self.clock.monotonic() - started >= limit:
                 return self._cancel(attempt, "deadline")
             self.clock.sleep(self.poll_interval)
+        return self._settle(attempt, status)
+
+    def _settle(self, attempt: Attempt, status: JobStatus) -> None:
+        """Record the end of a job from one confirmed answer that says it ended."""
         if status.state == "cancelled":
             return self._finish(attempt, "cancelled", status, None, False)
         if status.state == "failed":
@@ -626,7 +641,10 @@ class Engine:
             # A flow that exits with an error, or is ended by a signal, has not
             # succeeded, whatever it reported. (A status that is no exit status
             # at all never gets here: the answer carrying it was quarantined.)
-            return self._fail(attempt, "infrastructure.tool_error", False, status)
+            # It is a failed job like any other, so what the worker said about
+            # its being transient stands, as it would had the worker called
+            # the job failed itself.
+            return self._fail(attempt, "infrastructure.tool_error", status.transient, status)
         report = status.report
         promoted = bool(report["promoted"]) and attempt.origin == "variant"
         charge = self._charge(attempt, status, promoted)
@@ -836,27 +854,34 @@ class Engine:
         self._emit("cancellation", payload, attempt=attempt.attempt)
         self._stop_job(attempt, reason)
 
-    def _stop_job(self, attempt: Attempt, reason: str) -> None:
+    def _stop_job(self, attempt: Attempt, reason: str, held: JobStatus | None = None) -> None:
         """Ask the worker to stop the job and wait until it says the job stopped.
 
         The cancellation is already in the ledger, so the attempt stays in
         flight, and the campaign open, until this returns. If the worker
         cannot be reached or does not stop the job in time, the run stops
         here and a later resume comes back to this point.
+
+        ``held`` is a confirmed answer already in hand. If it says the job
+        has ended there is nothing left to stop and nothing more to ask; the
+        recorded cancellation still decides how the attempt is recorded.
         """
-        try:
-            status = self.worker.cancel(attempt.job)
-        except WorkerError as exc:
-            if exc.transient:
-                raise EngineError(
-                    f"the worker did not confirm that {attempt.attempt} was cancelled, so "
-                    "its job may still be running; resume once the worker is reachable"
-                ) from None
-            # The worker does not know the job any more. There is nothing to stop.
-            return self._quarantine(attempt, None, "unknown_job")
-        problem = identity_problem(status, attempt.lease, attempt.spec, attempt.job)
-        if problem is not None:
-            return self._quarantine(attempt, status, problem)
+        if held is not None and held.finished:
+            status = held
+        else:
+            try:
+                status = self.worker.cancel(attempt.job)
+            except WorkerError as exc:
+                if exc.transient:
+                    raise EngineError(
+                        f"the worker did not confirm that {attempt.attempt} was cancelled, so "
+                        "its job may still be running; resume once the worker is reachable"
+                    ) from None
+                # The worker does not know the job any more. There is nothing to stop.
+                return self._quarantine(attempt, None, "unknown_job")
+            problem = identity_problem(status, attempt.lease, attempt.spec, attempt.job)
+            if problem is not None:
+                return self._quarantine(attempt, status, problem)
         polls = 0
         while not status.finished:
             polls += 1
