@@ -350,6 +350,22 @@ How the controller treats a broken policy is a separate matter, tested against t
 
 `pilot.workers.sim` implements the worker interface without running anything. A job's measurements are a fixed function of its knob settings and seed: a smooth bowl around a configured optimum, with optional seeded noise. Its state lives in a directory, so it outlives the controller as a real job server would.
 
+**The settings are checked before anything is started.** The worker is given its settings as JSON, with `--worker-config`; the header of [`sim.py`](../src/pilot/workers/sim.py) lists them. It checks all of them when it is made, before it creates its directory. Settings it cannot use are never a campaign's:
+
+| Setting | Must be |
+| --- | --- |
+| `duration_polls` | A whole number of at least 0, written as one: `2`, not `"2"` and not `2.0`. |
+| `cpu_seconds`, `wall_seconds`, `noise` | A finite number of at least 0. |
+| `optimum` | An object that names numeric knobs of the platform and gives a finite number for each. |
+| `defaults` | An object that names knobs of the platform, with a finite number for a numeric one. |
+| `environment` | An object. Its members replace the declared ones and may hold anything: a wrong environment is what the setting is for, and preflight refuses it. |
+| `violations` | A list of objects with a `knob`, a `check` and a finite `above` or `below`. |
+| `faults` | A list of objects, each with an `attempt`, a known `kind` and only the members that kind reads. A count (`times`, `polls`) is a whole number, `hang` is true or false, `where` is one of the four calls, `patch` is an object. |
+
+True and false are not numbers. A setting or a fault member the worker does not know is refused as well, because a misspelt one would change nothing and say nothing. What a fault only passes on to the controller is not checked: a failure `code`, an `exit_code`, a `transient` mark, a measured `value` and `unit`, and the members of a `patch` exist to report what no sound worker would.
+
+`pilot run` makes the worker once in a directory of its own, which is removed again, before it creates the campaign directory. Unusable settings end it with exit status 2 and a message that names the setting, and nothing is left behind: no directory, no ledger, no job. `pilot resume` makes the worker from the settings saved in `run.json` before the engine reads or writes anything. If they cannot be used, because the file was edited or was written by an earlier version that did not check, it exits with status 2, names the setting, starts no job and appends no event. Correcting the settings in `run.json` makes the campaign resumable again. This check is apart from the one of `--poll-interval`, which is the controller's setting and not the worker's.
+
 It can be told to misbehave for a named attempt: fail, hang, fail a check, lose a submit reply, forget a job, return a malformed report or a report with chosen members replaced, report an extra measurement in any unit, report success with a failing exit status, with or without calling it transient, leave a time unreported, hold the wrong specification, answer about another job at any of the four calls, refuse, delay or ignore a cancellation, or fail a read. The header of [`sim.py`](../src/pilot/workers/sim.py) lists the settings.
 
 The SiPath MCP worker of PR A3 implements the same interface: `environment`, `lookup`, `submit`, `poll`, `cancel` and `read`.

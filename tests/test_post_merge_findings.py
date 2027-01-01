@@ -3396,3 +3396,387 @@ def test_r3_03_run_closes_the_ledger_it_could_not_freeze(tmp_path, capsys, monke
     assert main(command) == 2
     assert all_closed(stores)
     assert "cannot start the campaign" in capsys.readouterr().err
+
+
+# == 39 == the simulated worker's settings are checked before anything is started ============
+
+SIM_POLICY = [sys.executable, str(GRID), "--name", "grid", "--build", "0.1.0"]
+
+
+def sim_command(tmp_path, settings, text: str | None = None) -> tuple[list[str], Path]:
+    """``pilot run`` of the example campaign with ``settings`` as the worker's."""
+    (tmp_path / "manifest.json").write_bytes(canonical_bytes(manifest()))
+    written = json.dumps(settings) if text is None else text
+    (tmp_path / "sim.json").write_text(written, encoding="utf-8")
+    root = tmp_path / "campaign"
+    command = [
+        "run", str(tmp_path / "manifest.json"), "--dir", str(root),
+        "--worker-config", str(tmp_path / "sim.json"), "--poll-interval", "0.01",
+        "--", *SIM_POLICY,
+    ]  # fmt: skip
+    return command, root
+
+
+def ledger_of(root) -> list[dict]:
+    store = CampaignStore.open(root)
+    try:
+        return store.events()
+    finally:
+        store.close()
+
+
+def test_39_the_reproduction_of_the_finding(tmp_path, capsys):
+    """Its three rows: two settings that cannot be used, and the control that can."""
+    for number, settings in enumerate(({"environment": None}, {"duration_polls": "2"})):
+        (tmp_path / str(number)).mkdir()
+        command, root = sim_command(tmp_path / str(number), settings)
+        assert main(command) == 2
+        error = capsys.readouterr().err
+        assert "the worker's settings cannot be used" in error and "Traceback" not in error
+        assert next(iter(settings)) in error
+        assert not root.exists(), "a refusal leaves no campaign behind"
+    (tmp_path / "control").mkdir()
+    command, root = sim_command(tmp_path / "control", {"duration_polls": 2})
+    assert main(command) == 0
+    events = ledger_of(root)
+    assert len(events) == 40 and events[-1]["kind"] == "nomination"
+    assert main(["resume", str(root)]) == 0
+    assert ledger_of(root) == events
+
+
+def a_fault(kind: str, **members) -> dict:
+    return {"faults": [{"attempt": "var.1", "kind": kind, **members}]}
+
+
+def a_rule(**members) -> dict:
+    return {
+        "violations": [{"knob": "place.density", "above": 0.8, "check": "sta.setup", **members}]
+    }
+
+
+def without(settings: dict, table: str, member: str) -> dict:
+    entry = dict(settings[table][0])
+    del entry[member]
+    return {table: [entry]}
+
+
+UNUSABLE_SETTINGS = [
+    # The two of the finding, and their kin.
+    ({"environment": None}, '"environment" must be an object'),
+    ({"environment": []}, '"environment" must be an object'),
+    ({"environment": "arm64"}, '"environment" must be an object'),
+    ({"duration_polls": "2"}, '"duration_polls" must be a whole number of at least 0'),
+    ({"duration_polls": 2.0}, '"duration_polls" must be a whole number of at least 0'),
+    ({"duration_polls": 1.5}, '"duration_polls" must be a whole number of at least 0'),
+    ({"duration_polls": True}, '"duration_polls" must be a whole number of at least 0'),
+    ({"duration_polls": None}, '"duration_polls" must be a whole number of at least 0'),
+    ({"duration_polls": [2]}, '"duration_polls" must be a whole number of at least 0'),
+    ({"duration_polls": -1}, '"duration_polls" must be a whole number of at least 0'),
+    # Times and the share of noise.
+    ({"cpu_seconds": "12"}, '"cpu_seconds" must be a finite number of at least 0'),
+    ({"cpu_seconds": True}, '"cpu_seconds" must be a finite number of at least 0'),
+    ({"cpu_seconds": -1}, '"cpu_seconds" must be a finite number of at least 0'),
+    ({"wall_seconds": None}, '"wall_seconds" must be a finite number of at least 0'),
+    ({"wall_seconds": {}}, '"wall_seconds" must be a finite number of at least 0'),
+    ({"noise": "0.01"}, '"noise" must be a finite number of at least 0'),
+    ({"noise": -0.01}, '"noise" must be a finite number of at least 0'),
+    ({"noise": False}, '"noise" must be a finite number of at least 0'),
+    # The knob tables.
+    ({"optimum": [0.6]}, '"optimum" must be an object'),
+    ({"optimum": {"place.density": "0.6"}}, '"optimum" must give a finite number'),
+    ({"optimum": {"place.density": True}}, '"optimum" must give a finite number'),
+    ({"optimum": {"place.density": None}}, '"optimum" must give a finite number'),
+    ({"optimum": {"place.densty": 0.6}}, "is not a knob of the platform"),
+    ({"optimum": {"synth.strategy": 1}}, "is not a numeric knob"),
+    ({"defaults": 3}, '"defaults" must be an object'),
+    ({"defaults": {"place.density": "0.6"}}, '"defaults" must give a finite number'),
+    ({"defaults": {"no.such.knob": 1}}, "is not a knob of the platform"),
+    # Checks that fail by rule.
+    ({"violations": {}}, '"violations" must be a list'),
+    ({"violations": ["sta.setup"]}, '"violations" entry 0: must be an object'),
+    (a_rule(above="0.8"), '"above" must be a finite number'),
+    (a_rule(below=True), '"below" must be a finite number'),
+    (a_rule(knob=3), '"knob" must be a name'),
+    (a_rule(check=None), '"check" must be a name'),
+    (a_rule(over=0.9), "has no member over"),
+    (without(a_rule(), "violations", "above"), 'must state "above" or "below"'),
+    (without(a_rule(), "violations", "check"), '"check" must be a name'),
+    # Faults.
+    ({"faults": {}}, '"faults" must be a list'),
+    ({"faults": ["hang"]}, '"faults" entry 0: must be an object'),
+    (a_fault("explode"), "unknown fault kind"),
+    (a_fault(["hang"]), "unknown fault kind"),
+    (a_fault(None), "unknown fault kind"),
+    (without(a_fault("forget"), "faults", "attempt"), '"attempt" must name the attempt'),
+    (a_fault("forget", attempt=3), '"attempt" must name the attempt'),
+    (a_fault("no_promotion", atempt="var.1"), 'a "no_promotion" fault has no member atempt'),
+    (a_fault("no_promotion", polls=2), 'a "no_promotion" fault has no member polls'),
+    (a_fault("fail", hang=0), '"hang" must be true or false'),
+    (a_fault("fail", hang=None), '"hang" must be true or false'),
+    (a_fault("check_fail"), '"check" must name the check that fails'),
+    (a_fault("check_fail", check=["drc"]), '"check" must name the check that fails'),
+    (a_fault("wrong_identity", where="read"), '"where" must be one of'),
+    (a_fault("wrong_identity", where=None), '"where" must be one of'),
+    (a_fault("cancel_slow", polls="2"), '"polls" must be a whole number'),
+    (a_fault("cancel_slow", polls=-1), '"polls" must be a whole number'),
+    (a_fault("cancel_slow", polls=True), '"polls" must be a whole number'),
+    (a_fault("cancel_error", times="1"), '"times" must be a whole number'),
+    (a_fault("cancel_error", times=1.5), '"times" must be a whole number'),
+    (a_fault("read_error", times=None), '"times" must be a whole number'),
+    (a_fault("read_error", times=-2), '"times" must be a whole number'),
+    (a_fault("unmetered", times="cpu_seconds"), '"times" must be a list of'),
+    (a_fault("unmetered", times=["cpu"]), '"times" must be a list of'),
+    (a_fault("unmetered", times=3), '"times" must be a list of'),
+    (a_fault("patch_report"), '"patch" must be an object'),
+    (a_fault("patch_report", patch=[1]), '"patch" must be an object'),
+    (a_fault("measure", metric="cell_area"), 'a "measure" fault must state value, unit'),
+    (a_fault("measure", metric=3, value=1, unit="um^2"), '"metric" must name a metric'),
+    # A name the worker does not read.
+    ({"duration_pols": 2}, "unknown settings: duration_pols"),
+    ({"seed": 1, "threads": 4}, "unknown settings: seed, threads"),
+]
+
+
+@pytest.mark.parametrize(
+    ("settings", "reason"), UNUSABLE_SETTINGS, ids=lambda value: str(value)[:48]
+)
+def test_39_run_refuses_unusable_settings_before_the_campaign_exists(
+    tmp_path, capsys, monkeypatch, settings, reason
+):
+    command, root = sim_command(tmp_path, settings)
+    stores = watched(monkeypatch)
+    assert main(command) == 2
+    error = capsys.readouterr().err
+    assert "the worker's settings cannot be used" in error and reason in error
+    assert "Traceback" not in error
+    assert not root.exists() and stores == ([], []), "no directory, no ledger"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["manifest.json", "sim.json"]
+
+
+@pytest.mark.parametrize(
+    ("settings", "reason"), UNUSABLE_SETTINGS, ids=lambda value: str(value)[:48]
+)
+def test_39_the_worker_refuses_them_when_it_is_made_and_creates_nothing(tmp_path, settings, reason):
+    from pilot.workers.base import SettingsError
+
+    with pytest.raises(SettingsError) as refusal:
+        SimWorker(tmp_path / "worker", manifest(), settings)
+    assert reason in str(refusal.value) and isinstance(refusal.value, ValueError)
+    assert not (tmp_path / "worker").exists()
+
+
+@pytest.mark.parametrize("text", ["null", "[]", '"sim"', "3", "true"])
+def test_39_settings_that_are_no_object_are_refused_as_that(tmp_path, capsys, text):
+    command, root = sim_command(tmp_path, None, text)
+    assert main(command) == 2
+    assert "the worker's settings are not an object" in capsys.readouterr().err
+    assert not root.exists()
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+@pytest.mark.parametrize("name", ["cpu_seconds", "wall_seconds", "noise"])
+def test_39_a_number_that_is_not_finite_is_no_setting(tmp_path, name, value):
+    """Not reachable from a settings file, which holds no such number. Refused all the same."""
+    with pytest.raises(ValueError, match=f'"{name}" must be a finite number'):
+        SimWorker(tmp_path / "worker", manifest(), {name: value})
+    with pytest.raises(ValueError, match='"optimum" must give a finite number'):
+        SimWorker(tmp_path / "worker", manifest(), {"optimum": {"place.density": value}})
+    with pytest.raises(ValueError, match='"above" must be a finite number'):
+        SimWorker(tmp_path / "worker", manifest(), a_rule(above=value))
+    assert not (tmp_path / "worker").exists()
+
+
+SAVED_UNUSABLE = [
+    ({"environment": None}, '"environment" must be an object'),
+    ({"duration_polls": "2"}, '"duration_polls" must be a whole number'),
+    ({**FIVE_POLLS, "duration_polls": 2.5}, '"duration_polls" must be a whole number'),
+    ({**FIVE_POLLS, "cpu_seconds": "12"}, '"cpu_seconds" must be a finite number'),
+    (a_fault("cancel_slow", polls="2"), '"polls" must be a whole number'),
+    ({**FIVE_POLLS, "duration_pols": 2}, "unknown settings"),
+    ([], "the settings must be an object"),
+    ("sim", "the settings must be an object"),
+]
+
+
+def save_settings(root, settings) -> None:
+    binding = json.loads((root / "run.json").read_text(encoding="utf-8"))
+    binding["worker"]["config"] = settings
+    (root / "run.json").write_text(json.dumps(binding, indent=2) + "\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize(("settings", "reason"), SAVED_UNUSABLE, ids=lambda value: str(value)[:40])
+def test_39_resume_refuses_saved_settings_it_cannot_use_and_changes_nothing(
+    tmp_path, capsys, monkeypatch, settings, reason
+):
+    root = in_flight_on_disk(tmp_path)
+    save_settings(root, settings)
+    before = on_disk(root)
+    assert before["events"][-1]["kind"] == "dispatch" and len(before["jobs"]) == 1, "in flight"
+    with monkeypatch.context() as patched:
+        stores = watched(patched)
+        for _again in range(2):  # refused the same way every time, and nothing adds up
+            assert main(["resume", str(root)]) == 2
+            error = capsys.readouterr().err
+            assert "the worker's settings cannot be used" in error and reason in error
+            assert "run.json" in error and "Traceback" not in error
+        assert all_closed(stores)
+    assert on_disk(root) == before, "no event, no poll of the job, no policy started"
+    # Corrected, the same command goes on from where the campaign stood.
+    save_settings(root, FIVE_POLLS)
+    assert main(["resume", str(root)]) == 0
+    events = ledger_of(root)
+    assert events[: len(before["events"])] == before["events"]
+    assert events[-1]["kind"] == "nomination"
+    dispatched = [event["kind"] for event in events].count("dispatch")
+    assert dispatched == len(on_disk(root)["jobs"]) > 1, "no job was made twice"
+
+
+USABLE_SETTINGS = [
+    {},
+    {"duration_polls": 0},
+    {"duration_polls": 2},
+    {"duration_polls": 10**9},
+    {"cpu_seconds": 0, "wall_seconds": 1e9, "noise": 0.01},
+    {"cpu_seconds": 130.5, "wall_seconds": 4},
+    {"optimum": {"place.density": 0.6}, "defaults": {"place.density": 1, "synth.strategy": "x"}},
+    {"defaults": {"route.antenna_repair": True}},
+    {"environment": {}},
+    {"environment": {"threads_per_trial": 64, "images": None, "anything": [1, "two"]}},
+    {"violations": []},
+    a_rule(),
+    a_rule(below=0.4),
+    {"violations": [{"knob": "place.density", "below": 0, "check": "no.such.check"}]},
+    {"faults": []},
+    a_fault("hang"),
+    a_fault("forget", hang=True),
+    a_fault("check_fail", check="drc"),
+    a_fault("unmetered", times=["cpu_seconds", "wall_seconds"]),
+    a_fault("unmetered"),
+    a_fault("cancel_error", times=-1, hang=True),
+    a_fault("cancel_error", times=0),
+    a_fault("cancel_slow", polls=0, hang=True),
+    a_fault("cancel_ignored", hang=True),
+    a_fault("wrong_identity", where="submit"),
+    a_fault("wrong_identity"),
+    a_fault("patch_report", patch={}),
+    a_fault("read_error", times=3, transient=True),
+    a_fault("measure", metric="cell_area", value=1.0, unit="um^2"),
+    # What a fault only passes on may be anything: it is there to be malformed.
+    a_fault("fail", code=7, transient="yes", exit_code="x"),
+    a_fault("fail", code=None, exit_code=None),
+    a_fault("bad_exit", exit_code=True, transient=1),
+    a_fault("bad_exit", exit_code=3.5),
+    a_fault("measure", metric="cell_area", value=None, unit=3),
+    a_fault("patch_report", patch={"promoted": "no", "checks": 3, "no.such.member": None}),
+]
+
+
+@pytest.mark.parametrize("settings", USABLE_SETTINGS, ids=lambda value: str(value)[:48])
+def test_39_settings_the_worker_can_use_are_accepted(tmp_path, settings):
+    from pilot.workers.sim import settings_problem
+
+    assert settings_problem(settings, manifest()) is None
+    SimWorker(tmp_path / "worker", manifest(), settings)
+    assert (tmp_path / "worker").is_dir()
+    assert cli._worker_fault("sim", manifest(), settings) is None
+
+
+def test_39_no_settings_at_all_are_the_defaults(tmp_path):
+    assert SimWorker(tmp_path / "a", manifest()).config == {}
+    assert SimWorker(tmp_path / "b", manifest(), None).config == {}
+
+
+def test_39_every_fault_kind_and_every_setting_has_its_rule():
+    """A kind or a setting added later must say what it reads, or this fails."""
+    from pilot.workers import sim
+
+    assert set(sim.FAULT_MEMBERS) == set(sim.FAULTS)
+    header = sim.__doc__.split("Configuration", 1)[1]
+    for name in sim.SETTINGS:
+        assert f"    {name} " in header, name
+
+
+def test_39_the_check_is_apart_from_the_poll_interval(tmp_path, capsys):
+    """Both are refused before the directory exists, each under its own name."""
+    command, root = sim_command(tmp_path, {"duration_polls": "2"})
+    command[command.index("0.01")] = "inf"
+    assert main(command) == 2
+    error = capsys.readouterr().err
+    assert "--poll-interval" in error and "duration_polls" not in error
+    assert not root.exists()
+
+
+def test_39_the_engine_document_states_the_check():
+    text = (DOCS / "engine.md").read_text(encoding="utf-8")
+    rule = text.split("**The settings are checked before anything is started.**", 1)[1]
+    rule = rule.split("\n## ", 1)[0]
+    for phrase in (
+        "before it creates its directory",
+        "A whole number of at least 0",
+        "True and false are not numbers",
+        "exit status 2",
+        "starts no job and appends no event",
+        "Correcting the settings in `run.json`",
+        "apart from the one of `--poll-interval`",
+    ):
+        assert phrase in rule, phrase
+
+
+# == 40 == the first rounding interval, as the contracts guide now describes it ==============
+
+ALLOWANCE = 2.0**-38
+
+
+@pytest.mark.parametrize(
+    ("baseline", "candidate", "one", "two", "underflow"),
+    [
+        # The rows of the issue: steps over a divisor, then whether one step is
+        # accepted, whether two are, and whether the gain is out of range.
+        (1, 2, True, False, False),  # half a step: one positive nearest double
+        (1, 1, True, False, False),  # inside the first interval
+        (3, 2, True, True, False),  # one and a half: both are nearest
+        (7, 4, False, True, False),  # 1.75 steps: the general rule
+        (2, 1, False, True, False),
+        (1, 2 + 2**-40, True, False, False),  # just below half, within the allowance
+        (1, 3, False, False, True),  # a third of a step: true underflow
+    ],
+)
+def test_40_the_numerical_controls_of_the_issue(baseline, candidate, one, two, underflow):
+    stated_one = steps_of(baseline, candidate, 1)
+    assert accepted_both_ways(stated_one) is one
+    assert accepted_both_ways(steps_of(baseline, candidate, 2)) is two
+    assert out_of_range_both_ways(stated_one) is underflow
+    assert out_of_range_both_ways(steps_of(baseline, candidate, 2)) is underflow
+
+
+def test_40_the_ends_of_the_first_interval_are_where_the_guide_puts_them():
+    # The lower end: (1/2) / (1 + 2^-38) steps is 1 step over 2 + 2^-37.
+    assert accepted_both_ways(steps_of(1, 2 + 2 * ALLOWANCE, 1)), "the end itself"
+    assert out_of_range_both_ways(steps_of(1, 2 + 4 * ALLOWANCE, 1)), "beyond the allowance"
+    assert not accepted_both_ways(steps_of(1, 2, 2)), "half a step is never two steps"
+    # The upper end: (3/2) / (1 - 2^-38) steps is 3 steps over 2 - 2^-37.
+    assert accepted_both_ways(steps_of(3, 2 - 2 * ALLOWANCE, 1)), "the end itself"
+    assert accepted_both_ways(steps_of(3, 2 - 2 * ALLOWANCE, 2))
+    assert not accepted_both_ways(steps_of(3, 2 - 4 * ALLOWANCE, 1)), "beyond the allowance"
+    assert accepted_both_ways(steps_of(3, 2 - 4 * ALLOWANCE, 2))
+    # Above it the general rule: 2.5 steps is two or three, 2.25 only two.
+    assert [accepted_both_ways(steps_of(5, 2, n)) for n in (1, 2, 3)] == [False, True, True]
+    assert [accepted_both_ways(steps_of(9, 4, n)) for n in (1, 2, 3)] == [False, True, False]
+
+
+def test_40_the_contracts_guide_describes_the_first_interval():
+    text = (DOCS / "contracts.md").read_text(encoding="utf-8")
+    rule = text.split("**The smallest gain.**", 1)[1].split("\nA stated `gain`", 1)[0]
+    assert "It is the nearest double of every gain from half a step upwards" not in text
+    for phrase in (
+        "*The first rounding interval* runs from half a step to one and a half steps",
+        "only one positive nearest double",
+        "Both are nearest, and either is accepted",
+        "`(1/2) / (1 + 2^-38)` steps to `(3/2) / (1 - 2^-38)` steps",
+        "just below half a step, within 3.6e-12 of it, can still be stated as one step",
+        "A gain of 1.75 steps or of 2 steps is two steps and not one",
+        "*True underflow*",
+        "One third of a step",
+        "`semantic.score_out_of_range`",
+    ):
+        assert phrase in rule, phrase
