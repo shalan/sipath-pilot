@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -82,7 +83,14 @@ def _execute(root: Path, store: CampaignStore, binding: dict[str, Any]) -> int:
                 poll_interval=binding.get("poll_interval", 0.5),
             )
         except (ValueError, TypeError, KeyError, AttributeError) as exc:
-            return _fail(f"the worker's settings cannot be used: {exc}", EXIT_USAGE)
+            # The settings saved with the campaign, since ``run`` refuses
+            # unusable ones before it creates anything. The worker is made
+            # before the engine reads or writes: no job, no event.
+            return _fail(
+                f"{root}: the worker's settings cannot be used: {exc}. No job was started; "
+                f"correct them in {BINDING}, then run 'pilot resume'",
+                EXIT_USAGE,
+            )
         except EngineError as exc:
             # Refused by the engine before it read or wrote anything.
             return _fail(f"{root}: the campaign cannot be run as it was started: {exc}", EXIT_USAGE)
@@ -127,6 +135,9 @@ def _run(args: argparse.Namespace) -> int:
     if problem:
         # Before the directory exists: the first wait comes after work was recorded.
         return _fail(f"--poll-interval {problem}", EXIT_USAGE)
+    refusal = _worker_fault("sim", manifest, config)
+    if refusal:
+        return _fail(*refusal)
     root = Path(args.dir)
     seed = args.seed if args.seed is not None else manifest["measurement"]["seeds"][0]
     binding = {
@@ -144,6 +155,22 @@ def _run(args: argparse.Namespace) -> int:
             store.close()
         return _fail(f"cannot start the campaign: {exc}", EXIT_USAGE)
     return _execute(root, store, binding)
+
+
+def _worker_fault(kind: str, manifest: dict[str, Any], config: Any) -> tuple[str, int] | None:
+    """Why a campaign cannot run on this worker with these settings, before it is created.
+
+    Everything that can be refused without running anything is refused here,
+    so that a refusal never leaves a frozen campaign directory behind.
+    """
+    if not isinstance(config, dict):
+        return "the worker's settings are not an object", EXIT_USAGE
+    try:
+        with tempfile.TemporaryDirectory() as scratch:
+            SimWorker(Path(scratch) / "worker", manifest, config)
+    except (ValueError, TypeError) as exc:
+        return f"the worker's settings cannot be used: {exc}", EXIT_USAGE
+    return None
 
 
 def _binding(root: Path) -> dict[str, Any]:
