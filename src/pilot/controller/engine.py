@@ -108,6 +108,10 @@ class EngineError(Exception):
     """The campaign cannot be run as configured."""
 
 
+class _Overdue(Exception):
+    """The step deadline of a job was reached with no answer that it had ended."""
+
+
 class PreflightFailed(EngineError):
     """The campaign must not run here. ``mismatch`` holds pointers, never values."""
 
@@ -558,12 +562,18 @@ class Engine:
             attempt=attempt.attempt,
         )
 
-    def _poll(self, attempt: Attempt) -> JobStatus | None:
+    def _poll(self, attempt: Attempt, deadline: float | None = None) -> JobStatus | None:
         """One confirmed status of the attempt's job, or None once it is settled.
 
         A worker that cannot be reached stops the run and leaves the attempt
         in flight. A worker that no longer knows the job, or that answers
         about another one, settles the attempt here.
+
+        ``deadline`` is the moment, on the controller's clock, at which the
+        step deadline of the job is reached. A poll that failed is repeated
+        only while that moment lies ahead, and the wait before it is cut to
+        end there. Once it has come, ``_Overdue`` is raised: the job has no
+        answer that arrived in time.
         """
         errors = 0
         while True:
@@ -578,12 +588,16 @@ class Engine:
                         self._quarantine(attempt, None, "unknown_job")
                     return None
                 errors += 1
+                if deadline is not None and self.clock.monotonic() >= deadline:
+                    # Out of time before out of patience: the job is overdue,
+                    # and stopping here instead would hand it a new deadline.
+                    raise _Overdue from None
                 if errors >= POLL_ERRORS:
                     raise EngineError(
                         f"the worker stopped answering about {attempt.attempt}; "
                         "resume once it is reachable"
                     ) from None
-                self.clock.sleep(self.poll_interval)
+                self._pause(deadline)
                 continue
             problem = identity_problem(status, attempt.lease, attempt.spec, attempt.job)
             if problem is not None:
@@ -605,20 +619,39 @@ class Engine:
             return self._stop_job(attempt, attempt.cancelling, held)
         if held is not None and held.finished:
             return self._settle(attempt, held)
-        started = self.clock.monotonic()
-        limit = self.manifest["measurement"]["timeouts"]["step_seconds"]
+        # The step deadline is a moment on the controller's clock. No wait
+        # below runs past it, so a poll is always sent when it is reached,
+        # whatever the poll interval. That poll is the last one whose answer
+        # can end the job in time. After it the cancellation is recorded, and
+        # a recorded cancellation decides the outcome whatever is heard later.
+        deadline = self.clock.monotonic() + self.manifest["measurement"]["timeouts"]["step_seconds"]
         while True:
             if self._cancelled():
                 return self._cancel(attempt, "operator")
-            status = self._poll(attempt)
-            if status is None:
-                return None
-            if status.finished:
-                break
-            if self.clock.monotonic() - started >= limit:
+            try:
+                status = self._poll(attempt, deadline)
+                if status is None:
+                    return None
+                if status.finished:
+                    break
+                self._pause(deadline)
+            except _Overdue:
                 return self._cancel(attempt, "deadline")
-            self.clock.sleep(self.poll_interval)
         return self._settle(attempt, status)
+
+    def _pause(self, deadline: float | None = None) -> None:
+        """Wait one poll interval, and never past ``deadline``.
+
+        With the deadline reached there is nothing left to wait for, and
+        ``_Overdue`` says so. The clock is read here, after the answer that
+        led to the wait, so time a worker took to answer counts as waited.
+        """
+        if deadline is None:
+            return self.clock.sleep(self.poll_interval)
+        remaining = deadline - self.clock.monotonic()
+        if remaining <= 0:
+            raise _Overdue
+        self.clock.sleep(min(self.poll_interval, remaining))
 
     def _settle(self, attempt: Attempt, status: JobStatus) -> None:
         """Record the end of a job from one confirmed answer that says it ended."""
