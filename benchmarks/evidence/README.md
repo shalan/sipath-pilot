@@ -63,7 +63,7 @@ The grid policy proposed five placement densities. Baseline: effective period 6.
 - 0.65 and 0.75 gained about as much as changing the seed does, and were held neutral. Without the calibration they would have counted as improvements.
 - 0.85 cleared the tolerance by 0.0008 and was nominated. That margin is far too small to call density 0.85 better than 0.65 on this design. What the run shows is the harness drawing the line where the measured noise puts it.
 
-Six jobs, 373 s of tool wall time, about seven minutes in all. The two fixtures were run at the same time, so the times say little.
+Six jobs, 388 s of tool wall time, about seven minutes in all. The test suite was running on the same machine, so the times say little.
 
 ### Interruption and recovery
 
