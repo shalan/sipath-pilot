@@ -49,7 +49,7 @@ Nothing in Phase A needs a model or a paid API. There are two workers: a simulat
 - Three checks of the worker's own beside SiPath's signoff verdict: the flow completed, the run used the parameters that were asked for, and a workload covered enough of the design.
 - An execution environment taken from what SiPath recorded, checked at preflight and again on every job.
 - `pilot calibrate`, which measures a fixture's noise floor over 18 fresh runs in two thread profiles, and a calibration report that a manifest is bound to by digest.
-- Two more contracts, for the job report and the calibration report (contract revision 5).
+- Two more contracts, for the job report and the calibration report (contract revision 6).
 - A manifest builder for the SKY130 GCD8 fixtures, with and without a workload-driven power profile, and the recorded runs under [`benchmarks/evidence`](benchmarks/evidence).
 
 [`docs/sipath-worker.md`](docs/sipath-worker.md) describes the worker, what a job is, recovery, calibration, the decisions made, what SiPath lacks and the known limitations.
@@ -112,7 +112,7 @@ This runs the example manifest against the simulated worker with the grid policy
 .venv/bin/pilot run schemas/examples/valid/campaign.json --dir /tmp/pilot-demo -- .venv/bin/python policies/grid/policy.py --name grid-density --build 0.1.0a1
 ```
 
-The example allows two promotions, so the episode ends with reason `budget` after two trials. Inspect the ledger it wrote; this also verifies the hash chain.
+The example allows two promotions, so the episode ends with reason `budget` after three trials: the baseline and two promoted variants. It records 19 events and nominates `var.2`. Inspect the ledger it wrote; this also verifies the hash chain.
 
 ```bash
 .venv/bin/pilot inspect /tmp/pilot-demo --events

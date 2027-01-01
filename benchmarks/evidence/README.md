@@ -12,7 +12,7 @@ The records of the runs that were made on real SiPath for this increment. Each f
 | PDK | `sky130A`, open_pdks `8afc8346a57fe1ab7934ba5a6056ea8b43078e71`, matching SiPath's lock |
 | Host | arm64, 18 cores, not emulated |
 | Threads per job | 12; 6 in the alternative calibration profile |
-| Contracts | v1 revision 5 |
+| Contracts | v1 revision 6 |
 
 The same facts are in the `execution` member of each manifest and of each calibration profile, as SiPath recorded them.
 

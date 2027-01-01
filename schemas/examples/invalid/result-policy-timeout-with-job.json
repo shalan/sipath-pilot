@@ -27,5 +27,6 @@
   },
   "retry_of": null,
   "started": "2027-01-04T09:16:00Z",
-  "finished": "2027-01-04T09:16:30Z"
+  "finished": "2027-01-04T09:16:30Z",
+  "idempotency_key": "req-10-a"
 }

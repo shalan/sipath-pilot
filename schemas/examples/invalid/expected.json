@@ -119,6 +119,12 @@
     "code": "semantic.unknown_condition",
     "pointer": "/measurement/objective/costs/0/corner"
   },
+  "campaign-cost-name-too-long.json": {
+    "base": "campaign",
+    "stage": "semantic",
+    "code": "semantic.cost_name_too_long",
+    "pointer": "/measurement/objective/costs/1/metric"
+  },
   "campaign-cost-named-twice.json": {
     "base": "campaign",
     "stage": "semantic",
@@ -503,6 +509,18 @@
     "code": "required",
     "pointer": ""
   },
+  "result-model-without-sampling.json": {
+    "base": "result-model-backed",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
+  },
+  "result-model-without-tokens.json": {
+    "base": "result-model-backed",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/costs"
+  },
   "result-policy-timeout-with-job.json": {
     "base": "result-policy-timeout",
     "stage": "semantic",
@@ -538,6 +556,12 @@
     "stage": "semantic",
     "code": "semantic.self_retry",
     "pointer": "/retry_of"
+  },
+  "result-step-timeout-without-key.json": {
+    "base": "result-step-timeout",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
   },
   "result-success-with-failed-exit.json": {
     "base": "result-improved",

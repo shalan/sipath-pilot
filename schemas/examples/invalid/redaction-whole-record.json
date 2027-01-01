@@ -1,8 +1,8 @@
 {
   "schema": "pilot.redaction/v1",
   "campaign": "demo-01",
-  "original_inventory": "sha256:bd9dd717d4836da81afef23f345e38a92aa96eb1887d5f615c2f347ffa3d8860",
-  "redacted_inventory": "sha256:04aa38bc7a893a8c7f147ae6a554e899aa8c0e37c69c61d7e71dc168343004d3",
+  "original_inventory": "sha256:029281789047e1d93c28c6c8333979ca3d49aa3eb64aa99add251ff4010454c3",
+  "redacted_inventory": "sha256:84f35867915703f1e6513385de98f3b5cacc227aab8fbb708213b30c45f72891",
   "entries": [
     {
       "target": "artifact",

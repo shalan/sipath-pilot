@@ -3,8 +3,8 @@
   "id": "demo-01-noise",
   "created": "2027-01-04T08:00:00Z",
   "contracts": {
-    "revision": 5,
-    "digest": "sha256:a0a297d8708e81e29438809f4574756a4bbcb9f3cb60d6a4c8510c0c392ecd77"
+    "revision": 6,
+    "digest": "sha256:9d0096b8d2fa3c1209fbdcfbf75057af3c6e1645d833934816f0561ae497a66e"
   },
   "fixture": {
     "source": {

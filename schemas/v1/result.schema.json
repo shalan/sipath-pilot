@@ -223,6 +223,20 @@
       "then": { "required": ["idempotency_key"] }
     },
     {
+      "description": "A job that was dispatched for a proposal proves the proposal was accepted, whatever became of the job: it timed out, was cancelled, failed, was lost or was quarantined. Its result names the proposal's key. A request that was never answered dispatched nothing and has no key to name.",
+      "if": {
+        "required": ["execution"],
+        "properties": {
+          "origin": { "const": "proposal" },
+          "execution": {
+            "required": ["status"],
+            "properties": { "status": { "not": { "const": "not_dispatched" } } }
+          }
+        }
+      },
+      "then": { "required": ["idempotency_key"] }
+    },
+    {
       "description": "An attempt that ran nothing has no job.",
       "if": {
         "properties": {
@@ -255,9 +269,12 @@
       }
     },
     {
-      "description": "A model-backed reply states its token counts.",
+      "description": "A model-backed reply states its token counts, and says whether constrained sampling was in effect: true, false, or null when that could not be confirmed. Leaving the member out is not a way to say it is unknown.",
       "if": { "properties": { "revisions": { "required": ["model"] } } },
-      "then": { "properties": { "costs": { "required": ["tokens_in", "tokens_out"] } } }
+      "then": {
+        "required": ["sampling"],
+        "properties": { "costs": { "required": ["tokens_in", "tokens_out"] } }
+      }
     },
     {
       "if": {

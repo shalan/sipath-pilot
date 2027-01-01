@@ -10,9 +10,9 @@
   "payload": {
     "seed": 1,
     "contracts": {
-      "revision": 5,
-      "digest": "sha256:a0a297d8708e81e29438809f4574756a4bbcb9f3cb60d6a4c8510c0c392ecd77"
+      "revision": 6,
+      "digest": "sha256:9d0096b8d2fa3c1209fbdcfbf75057af3c6e1645d833934816f0561ae497a66e"
     }
   },
-  "digest": "sha256:384978799993d11780a5cdc3de6e1d70e26ecf50bb1067a1e8b3d81114a260ae"
+  "digest": "sha256:c74ae3e0005a990ada4dbede53da513632ffa30f137589938afafdd6898e71a5"
 }
