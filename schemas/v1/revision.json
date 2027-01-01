@@ -25,8 +25,8 @@
     },
     {
       "revision": 5,
-      "digest": "sha256:f5e3c1d13d819d6a6d19cff9d065488cb878d5395488afb58cfb8d43eec61364",
-      "summary": "Post-merge retest of PR A1 and PR A2. Result: a proposal whose job was dispatched names its key whatever became of the job; a model-backed reply states its sampling, with null for unconfirmed. Ledger event: a quarantine reason for a lease the worker refused."
+      "digest": "sha256:f23c8fdad06b503ec372e1d7dafb9408eee017874884df9ec72aa7e273cee2ce",
+      "summary": "Post-merge retest of PR A1 and PR A2. Result: a result of origin proposal names its key unless the reply could not be parsed or the request was never answered, which its outcome or code must say, so a dispatched job, a withdrawn reservation and an undelivered read are all keyed; a model-backed reply states its sampling, with null for unconfirmed. Ledger event: a quarantine reason for a lease the worker refused."
     }
   ]
 }

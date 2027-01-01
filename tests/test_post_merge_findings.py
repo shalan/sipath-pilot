@@ -772,8 +772,6 @@ def test_23_the_correctly_rounded_gain_is_accepted_and_a_different_one_is_not(ba
     for wrong in (gain * (1 + 1e-6), gain * (1 - 1e-6), gain * 2, gain / 2):
         if wrong == gain or wrong <= 0:
             continue  # below the normal range a relative step can be no step at all
-        if abs(wrong - gain) <= 4 * 5e-324:
-            continue  # a few steps of the smallest spacing are rounding there
         assert found(scored(baseline, candidate, wrong)) == {
             ("semantic.score_arithmetic", "/score/gain")
         }, (gain, wrong)
@@ -783,8 +781,10 @@ def test_23_rounding_in_the_last_places_is_still_accepted():
     gain = math.exp(math.log(812.5) - math.log(770.25))
     for nearly in (math.nextafter(gain, 0), math.nextafter(gain, 2), gain * (1 + 1e-12)):
         assert check_record(scored(812.5, 770.25, nearly)) == []
-    tiny = math.exp(math.log(5e-324))
-    assert check_record(scored(5e-324, 1.0, math.nextafter(tiny, 1))) == []
+    # Just below the normal range a last place is still far below one part in a billion.
+    low = math.exp(math.log(1e-310))
+    for nearly in (math.nextafter(low, 0), math.nextafter(low, 1)):
+        assert check_record(scored(1e-310, 1.0, nearly)) == []
 
 
 def test_23_logarithms_keep_their_allowance_around_zero():

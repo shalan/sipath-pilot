@@ -473,6 +473,24 @@
     "code": "required",
     "pointer": ""
   },
+  "result-unanswered-without-code.json": {
+    "base": "result-policy-timeout",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
+  },
+  "result-undelivered-read-without-key.json": {
+    "base": "result-read-undelivered",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
+  },
+  "result-withdrawn-without-key.json": {
+    "base": "result-withdrawn",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
+  },
   "result-without-execution.json": {
     "base": "result-improved",
     "stage": "schema",

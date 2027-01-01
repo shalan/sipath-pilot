@@ -9,6 +9,7 @@ fields and rules, never values.
 from __future__ import annotations
 
 import math
+import sys
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime
 from typing import Any
@@ -284,23 +285,46 @@ def _close(actual: float, expected: float) -> bool:
     return math.isclose(actual, expected, rel_tol=_RELATIVE_TOLERANCE, abs_tol=_RELATIVE_TOLERANCE)
 
 
-_SUBNORMAL_STEPS = 4 * 5e-324
-"""A few steps of the smallest spacing a double has, for gains too small to be normal."""
+_SMALLEST_NORMAL = sys.float_info.min
+_STEP_BITS = 1074
+"""Below the normal range doubles are a fixed step of 2**-1074 apart."""
+_STEP_SLACK = 1 / 16
+"""Allowance, in steps, for how an exponential is computed, beside the half step of rounding."""
 
 
-def _close_positive(actual: float, expected: float) -> bool:
-    """Whether a stated gain is the computed one, at the scale of the gain itself.
+def _close_gain(actual: float, log_gain: float) -> bool:
+    """Whether a stated gain is exp(``log_gain``), at the scale of the gain itself.
 
     A gain is strictly positive and can be any size: 1e-15 is a gain, and
     5e-10 is not that gain. So the comparison is relative only. An absolute
     allowance, however small it looks, would accept every value below it as
-    equal to every other. The one exception is below the normal range, where
-    doubles are a fixed step apart and rounding is measured in steps.
+    equal to every other.
+
+    Below the normal range a relative allowance alone would refuse honest
+    records, because doubles there are a fixed step apart: the double
+    nearest to a value can be further from it than one part in a billion,
+    up to a factor of two at the very bottom. So there the double nearest to
+    the exponential, which is the correctly rounded gain, is accepted as
+    well. Its neighbours are not. A neighbouring double is a different
+    ratio, however few steps away it is.
+
+    That comparison is made in units of the step, where the numbers are
+    ordinary ones. It then depends neither on how the platform rounds a
+    result it cannot represent, nor on products that are themselves rounded
+    to whole steps.
     """
     if not actual > 0:
         return False
-    allowed = max(_RELATIVE_TOLERANCE * max(actual, expected), _SUBNORMAL_STEPS)
-    return abs(actual - expected) <= allowed
+    expected = math.exp(log_gain)
+    if max(actual, expected) >= _SMALLEST_NORMAL:
+        return abs(actual - expected) <= _RELATIVE_TOLERANCE * max(actual, expected)
+    # Half a step is the rounding. The rest covers the arithmetic of this
+    # test and of the library that produced the gain, and is far from
+    # reaching the next double.
+    steps = math.ldexp(actual, _STEP_BITS)
+    exact = math.exp(log_gain + _STEP_BITS * math.log(2.0))
+    allowed = max(_RELATIVE_TOLERANCE * max(steps, exact), 0.5 + _STEP_SLACK)
+    return abs(steps - exact) <= allowed
 
 
 _MAX_LOG_GAIN = math.log(MAX_SAFE_INTEGER)
@@ -348,7 +372,7 @@ def _score(score: Mapping[str, Any]) -> list[Issue]:
                 "the costs differ by more than a gain can express",
             )
         )
-    elif not _close_positive(score["gain"], gain):
+    elif not _close_gain(score["gain"], mean):
         out.append(_issue("score_arithmetic", ("score", "gain"), "must equal exp(log_gain)"))
     return out
 

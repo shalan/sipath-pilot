@@ -6,7 +6,7 @@
   "event": "ev-0002",
   "kind": "completion",
   "at": "2027-01-04T09:02:00Z",
-  "prev": "sha256:e29ccd829e0baa952c58cba96195869c33d1ec0292f78a1ce691c919568bdcbe",
+  "prev": "sha256:d724544dac0996007916c1c9ea046febb0e9dfc4b4e4e0fd9c1f327534b557d1",
   "attempt": "place.1",
   "charge": {
     "promotions": 1,
@@ -18,5 +18,5 @@
     "status": "succeeded",
     "job": "job-0001"
   },
-  "digest": "sha256:5c7d44bdb6f892a3fb7fac46f4efdcde7a4d6b2880f6f6b32d6b6fb08d5d2b3e"
+  "digest": "sha256:5c05361a30473805f5d5b89129e65b61c48b0f95498b71ebfb1a106ea1d78812"
 }

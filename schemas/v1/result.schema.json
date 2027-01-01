@@ -201,23 +201,24 @@
       }
     },
     {
-      "description": "An attempt that carried out a proposal names the proposal's key.",
+      "description": "A result of origin 'proposal' names the key of the proposal it carried out. Two things leave no key to name, and each is stated by the record: a reply that could not be parsed (outcome rejected_format), and a request that was never answered (rejection_code infrastructure.policy_timeout or infrastructure.policy_lost). Anything else followed a proposal that was read and accepted, whether or not a job was dispatched for it: a reservation withdrawn before its job started and a read the worker could not deliver are keyed like the rest.",
       "if": {
-        "properties": {
-          "origin": { "const": "proposal" },
-          "outcome": {
-            "enum": [
-              "improved",
-              "neutral",
-              "regressed",
-              "check_failed",
-              "pruned",
-              "read",
-              "stopped",
-              "abstained",
-              "rejected_policy"
-            ]
-          }
+        "properties": { "origin": { "const": "proposal" } },
+        "not": {
+          "anyOf": [
+            {
+              "required": ["outcome"],
+              "properties": { "outcome": { "const": "rejected_format" } }
+            },
+            {
+              "required": ["rejection_code"],
+              "properties": {
+                "rejection_code": {
+                  "enum": ["infrastructure.policy_timeout", "infrastructure.policy_lost"]
+                }
+              }
+            }
+          ]
         }
       },
       "then": { "required": ["idempotency_key"] }
