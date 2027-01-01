@@ -131,6 +131,22 @@ def freeze(store: CampaignStore, seed: int, clock: Clock | None = None) -> None:
     store.append("campaign_frozen", stamp(clock.now()), payload)
 
 
+def unmetered_limit(worker: Any, manifest: Mapping[str, Any]) -> str | None:
+    """The limit of the task that this worker, or kind of worker, could never enforce.
+
+    A worker names the times it cannot report in ``unmetered``. A limit on a
+    time nobody measures would never be reached, so a task that sets one is
+    refused. ``worker`` may be a worker or its class, so the question can be
+    asked before a campaign is created.
+    """
+    for time in getattr(worker, "unmetered", ()):
+        limit = f"max_{time}"
+        if limit in manifest["task"]["budgets"]:
+            name = getattr(worker, "name", "?")
+            return f"the task sets {limit}, and worker '{name}' reports no {time}"
+    return None
+
+
 class Engine:
     def __init__(
         self,
@@ -236,6 +252,9 @@ class Engine:
             raise EngineError(f"the worker cannot report its environment: {exc}") from None
         if check_record(effective, "pilot.execution/v1"):
             raise EngineError("the worker reported an invalid execution environment")
+        unmetered = unmetered_limit(self.worker, self.manifest)
+        if unmetered:
+            raise EngineError(unmetered)
         mismatch = execution_mismatch(self.manifest["execution"], effective)
         handshake = "skipped"
         if not mismatch:

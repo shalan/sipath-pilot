@@ -1,0 +1,584 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The worker that runs a job with SiPath, through SiPath's MCP server.
+
+The controller sees the same interface as with the simulated worker. Behind
+it, every job is a detached runner process that owns an MCP session (see
+``runner``) and a directory of files that say where the job stands (see
+``jobs``). The worker itself only starts runners and reads those files, so
+any controller process can pick up where another one stopped.
+
+Settings (``pilot run --worker sipath --worker-config FILE``)::
+
+    server     the command that starts SiPath's MCP server, as a list. Required.
+               Its first member is made absolute; nothing is looked up later.
+    design     an example name SiPath lists, or the path of a design file. Required.
+    threads    threads SiPath may use for one job (SIPATH_THREADS). Required.
+    through    the last step to run; default: the design's whole flow
+    seed_parameters   step parameters set from the campaign seed;
+               default ["place.seed"]
+    mode       the mode timing is measured in, stated on timing measurements
+    workload   the workload a power profile was simulated with
+    power_corner      the corner the power profile was taken at
+    min_activity_coverage   least fraction of pins a workload must annotate;
+               default 1.0
+    env        extra environment for the server: SIPATH_* settings, PDK_ROOT,
+               PYTHONPATH. The server otherwise inherits only PATH, HOME and
+               what Docker needs, so a setting in the operator's shell cannot
+               change a result unnoticed.
+    poll_seconds, timeouts   how often the runner polls and how long it waits
+
+What this worker cannot do is said where it matters: it reports no CPU time
+(SiPath records none), and it supports SiPath's Docker runtime only.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from pilot.mcp import McpClient, McpError
+from pilot.workers.base import JobSpec, JobStatus, LeaseConflict, WorkerError, is_id
+from pilot.workers.sipath import flow as mapping
+from pilot.workers.sipath import jobs
+from pilot.workers.sipath.flow import flow_names, provenance_of
+
+REQUIRED_TOOLS = (
+    "list_designs",
+    "describe_step",
+    "open_run",
+    "run_step",
+    "job_status",
+    "cancel_job",
+    "list_attempts",
+    "get_outputs",
+    "close_run",
+)
+SETTINGS = {
+    "server",
+    "design",
+    "threads",
+    "through",
+    "seed_parameters",
+    "mode",
+    "workload",
+    "power_corner",
+    "min_activity_coverage",
+    "env",
+    "poll_seconds",
+    "timeouts",
+}
+TIMEOUTS = {"start": 60.0, "call": 120.0, "cancel": 60.0, "probe": 900.0, "handover": 30.0}
+INHERITED = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "DOCKER_HOST", "DOCKER_CONFIG")
+ARCHITECTURES = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x86_64", "amd64": "x86_64"}
+STALE_SECONDS = 2.0  # how long a job that was handed over may take to report at all
+
+
+class SettingsError(ValueError):
+    """The worker's settings cannot be used."""
+
+
+def _settings(config: Mapping[str, Any]) -> dict[str, Any]:
+    unknown = sorted(set(config) - SETTINGS)
+    if unknown:
+        raise SettingsError(f"unknown settings: {unknown}")
+    server = config.get("server")
+    if not isinstance(server, list) or not server or not all(isinstance(s, str) for s in server):
+        raise SettingsError("'server' must be the command that starts SiPath's MCP server")
+    program = shutil.which(server[0]) if os.sep not in server[0] else os.path.abspath(server[0])
+    if program is None or not os.path.exists(program):
+        raise SettingsError(f"the server program '{server[0]}' was not found")
+    design = config.get("design")
+    if not isinstance(design, str) or not design:
+        raise SettingsError("'design' must name a SiPath example or a design file")
+    if os.sep in design or design.endswith((".yaml", ".yml", ".json")):
+        design = os.path.abspath(design)
+        if not os.path.isfile(design):
+            raise SettingsError("the design file was not found")
+    threads = config.get("threads")
+    if not isinstance(threads, int) or isinstance(threads, bool) or threads < 1:
+        raise SettingsError("'threads' must be a positive integer")
+    seeds = config.get("seed_parameters", ["place.seed"])
+    if not isinstance(seeds, list) or not all(isinstance(s, str) for s in seeds):
+        raise SettingsError("'seed_parameters' must be a list of <step>.<parameter> names")
+    for name in seeds:
+        try:
+            mapping.split_knob(name)
+        except mapping.PlanError as exc:
+            raise SettingsError(str(exc)) from None
+    extra = config.get("env", {})
+    if not isinstance(extra, Mapping) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in extra.items()
+    ):
+        raise SettingsError("'env' must map names to strings")
+    coverage = config.get("min_activity_coverage", 1.0)
+    if not isinstance(coverage, int | float) or isinstance(coverage, bool) or not 0 < coverage <= 1:
+        raise SettingsError("'min_activity_coverage' must be above 0 and at most 1")
+    timeouts = dict(TIMEOUTS)
+    given = config.get("timeouts", {})
+    if not isinstance(given, Mapping) or set(given) - set(TIMEOUTS):
+        raise SettingsError(f"'timeouts' may set {sorted(TIMEOUTS)}")
+    for key, value in given.items():
+        if not isinstance(value, int | float) or isinstance(value, bool) or value <= 0:
+            raise SettingsError(f"timeout '{key}' must be a positive number of seconds")
+        timeouts[key] = float(value)
+    poll = config.get("poll_seconds", 0.5)
+    if not isinstance(poll, int | float) or isinstance(poll, bool) or poll <= 0:
+        raise SettingsError("'poll_seconds' must be a positive number")
+    poll = float(poll)
+    labels = {}
+    for member in ("mode", "workload", "power_corner", "through"):
+        value = config.get(member)
+        if value is not None and not is_id(value):
+            raise SettingsError(f"'{member}' must be an identifier")
+        labels[member] = value
+    env = {name: os.environ[name] for name in INHERITED if name in os.environ}
+    env.update(extra)
+    env["SIPATH_THREADS"] = str(threads)
+    env["SIPATH_RUNTIME"] = "docker"
+    return {
+        "server": [program, *server[1:]],
+        "design": design,
+        "threads": threads,
+        "seed_parameters": list(seeds),
+        "min_activity_coverage": float(coverage),
+        "env": env,
+        "poll_seconds": poll,
+        "timeouts": timeouts,
+        **labels,
+    }
+
+
+class SiPathWorker:
+    name = "sipath"
+    #: Times this worker cannot report. A task that limits one cannot run here.
+    unmetered = ("cpu_seconds",)
+
+    def __init__(
+        self,
+        root: Path | str,
+        manifest: Mapping[str, Any],
+        config: Mapping[str, Any] | None = None,
+    ) -> None:
+        self.root = Path(root).resolve()
+        self.manifest = manifest
+        self.settings = _settings(config or {})
+        self.jobs = self.root / "jobs"
+        self.jobs.mkdir(parents=True, exist_ok=True)
+        self._probe: dict[str, Any] | None = None
+
+    # -- the Worker interface ----------------------------------------------
+
+    def environment(self) -> dict[str, Any]:
+        """Ask SiPath what it would run under, by running the first step of the flow.
+
+        SiPath records a run's provenance (tool image, platform, threads, PDK
+        release, its own code) in the run's graph, and the graph exists only
+        once a step has run. So the probe opens a throwaway run, runs the
+        first step and reads that record. The same members are checked again
+        on every job.
+        """
+        probe = self._probed(fresh=True)
+        found = probe["provenance"]
+        declared = self.manifest["execution"]
+        host = ARCHITECTURES.get(platform.machine().lower(), platform.machine().lower())
+        container = ARCHITECTURES.get(str(found["platform"]).rpartition("/")[2], "unknown")
+        cpus = found["cpus"] if isinstance(found["cpus"], int) else (os.cpu_count() or 1)
+        return {
+            "schema": "pilot.execution/v1",
+            "id": declared["id"],
+            "recorded": "effective",
+            "hardware_class": f"{host}-{os.cpu_count() or 1}c",
+            "host_arch": host,
+            "container_arch": container,
+            "emulated": host != container,
+            "workers": 1,
+            "cpus_per_worker": cpus,
+            "threads_per_trial": found["threads"],
+            "threads_per_tool": {"openroad": found["threads"]},
+            "images": [{"name": "sipath-tools", "digest": found["image"]}],
+            "runtimes": {
+                "python": platform.python_version(),
+                "sipath": f"{found['sipath']['version']}+{found['sipath']['code']}",
+                "openroad": probe["openroad"],
+                "pdk": f"{found['pdk']['name']}@{found['pdk']['release']}",
+                "mcp": probe["protocol"],
+            },
+        }
+
+    def lookup(self, lease: str) -> JobStatus | None:
+        directory = self._directory(lease)
+        job = self._job(directory)
+        if job is None:
+            return None
+        state = self._state(directory)
+        if state is None:
+            # Handed over, and nothing has reported. A runner that was just
+            # started gets a moment; after that the lease is voided, which
+            # also keeps a runner that shows up late from doing anything.
+            deadline = time.monotonic() + STALE_SECONDS
+            while state is None and time.monotonic() < deadline:
+                time.sleep(0.1)
+                state = self._state(directory)
+            if state is None:
+                state = self._void(directory, job, "the job was handed over and never started")
+        return self._status(directory, job, state)
+
+    def submit(self, lease: str, spec: JobSpec) -> JobStatus:
+        directory = self._directory(lease)
+        wanted = spec.digest()
+        held = self._job(directory)
+        if held is None:
+            record = {
+                "job": jobs.job_id(lease),
+                "lease": lease,
+                "spec": wanted,
+                "record": spec.record(),
+                "plan": self._plan(spec),
+                "created": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            }
+            try:
+                directory.mkdir(parents=True, exist_ok=True)
+                # If another controller created the job first, that one is the job.
+                created = jobs.create(directory / jobs.JOB, record)
+            except OSError as exc:
+                raise WorkerError(f"the job could not be recorded: {exc.strerror}") from None
+            held = record if created else self._job(directory)
+        if held is None or held.get("spec") != wanted or held.get("lease") != lease:
+            raise LeaseConflict(lease)
+        if self._state(directory) is None:
+            self._start(directory)
+        deadline = time.monotonic() + self.settings["timeouts"]["handover"]
+        while time.monotonic() < deadline:
+            state = self._state(directory)
+            if state is not None:
+                return self._status(directory, held, state)
+            time.sleep(0.05)
+        raise WorkerError("the job was handed over and has not reported yet", transient=True)
+
+    def poll(self, job: str) -> JobStatus:
+        directory, held, state = self._held(job)
+        return self._status(directory, held, state)
+
+    def cancel(self, job: str) -> JobStatus:
+        directory, held, state = self._held(job)
+        if state.get("state") == "running":
+            try:
+                (directory / jobs.CANCEL).touch()
+            except OSError as exc:
+                raise WorkerError(f"the stop could not be recorded: {exc.strerror}") from None
+            # The runner sees the request at its next poll. Give it that long.
+            deadline = time.monotonic() + 2 * self.settings["poll_seconds"] + 1.0
+            while time.monotonic() < deadline:
+                state = self._state(directory) or state
+                if state.get("state") != "running":
+                    break
+                time.sleep(0.1)
+        return self._status(directory, held, state)
+
+    def details(self, job: str) -> dict[str, Any]:
+        """What the run of a job recorded about itself: its run and its thread count."""
+        _, _, state = self._held(job)
+        found = state.get("provenance")
+        threads = found.get("threads") if isinstance(found, Mapping) else None
+        return {"run": state.get("run"), "threads": threads if isinstance(threads, int) else None}
+
+    def read(self, attempt: str, target: str) -> str:
+        for path in sorted(self.jobs.glob(f"*/{jobs.JOB}")):
+            try:
+                job = jobs.load(path)
+                state = jobs.load(path.parent / jobs.STATE)
+            except (OSError, ValueError):
+                continue
+            if not job or not state or state.get("state") != "succeeded":
+                continue
+            if job.get("record", {}).get("attempt") != attempt:
+                continue
+            try:
+                index = jobs.load(path.parent / jobs.REPORTS / "index.json") or {}
+                name = index.get(target)
+                if not isinstance(name, str) or os.sep in name:
+                    break
+                return (path.parent / jobs.REPORTS / name).read_text(encoding="utf-8")
+            except (OSError, ValueError):
+                break
+        raise WorkerError(f"no report {target} for {attempt}", transient=False)
+
+    # -- job directories ----------------------------------------------------
+
+    def _directory(self, lease: str) -> Path:
+        if not is_id(lease):
+            raise WorkerError("the lease is not an identifier", transient=False)
+        return self.jobs / lease
+
+    def _job(self, directory: Path) -> dict[str, Any] | None:
+        try:
+            return jobs.load(directory / jobs.JOB)
+        except (OSError, ValueError) as exc:
+            raise WorkerError(f"the job record of {directory.name} cannot be read: {exc}") from None
+
+    def _state(self, directory: Path) -> dict[str, Any] | None:
+        try:
+            return jobs.load(directory / jobs.STATE)
+        except (OSError, ValueError) as exc:
+            raise WorkerError(f"the state of {directory.name} cannot be read: {exc}") from None
+
+    def _held(self, job: str) -> tuple[Path, dict[str, Any], dict[str, Any]]:
+        lease = jobs.lease_of(job) if isinstance(job, str) else None
+        if lease is None or not is_id(lease):
+            raise WorkerError(f"no such job: {job}", transient=False)
+        directory = self.jobs / lease
+        held = self._job(directory)
+        state = self._state(directory)
+        if held is None or state is None:
+            raise WorkerError(f"no such job: {job}", transient=False)
+        return directory, held, state
+
+    def _void(self, directory: Path, job: Mapping[str, Any], detail: str) -> dict[str, Any]:
+        """Take a lease nobody reported on, so that nothing can start under it later."""
+        state = {
+            "job": job["job"],
+            "lease": job["lease"],
+            "spec": job["spec"],
+            "state": "failed",
+            "code": "infrastructure.worker_lost",
+            "transient": True,
+            "detail": detail,
+            "by": "worker",
+        }
+        try:
+            created = jobs.create(directory / jobs.STATE, state)
+        except OSError as exc:
+            raise WorkerError(f"the lease could not be voided: {exc.strerror}") from None
+        if created:
+            return state
+        found = self._state(directory)  # the runner got there first after all
+        if found is None:
+            raise WorkerError(f"the state of {directory.name} cannot be read")
+        return found
+
+    def _status(self, directory: Path, job: Mapping[str, Any], state: dict[str, Any]) -> JobStatus:
+        if state.get("state") == "running" and not self._alive(state):
+            state = self._lost(directory, state)
+        report = None
+        if state.get("state") == "succeeded":
+            try:
+                report = jobs.load(directory / jobs.REPORT)
+            except (OSError, ValueError):
+                report = None
+        costs = {}
+        wall = state.get("wall_seconds")
+        if state.get("by") != "worker" and isinstance(wall, int | float):
+            costs["wall_seconds"] = float(wall)
+        return JobStatus(
+            job=state.get("job"),  # type: ignore[arg-type]
+            lease=state.get("lease"),  # type: ignore[arg-type]
+            spec=state.get("spec"),  # type: ignore[arg-type]
+            state=state.get("state"),  # type: ignore[arg-type]
+            report=report,
+            code=state.get("code"),
+            transient=bool(state.get("transient", False)),
+            costs=costs,
+            exit_code=None,
+        )
+
+    @staticmethod
+    def _alive(record: Mapping[str, Any]) -> bool:
+        """Whether the process a record names is running. Not knowing is an error, not a no."""
+        try:
+            return jobs.same_process(record.get("pid"), record.get("started"))
+        except jobs.Unknown as exc:
+            raise WorkerError(f"whether the job is still running is not known: {exc}") from None
+
+    def _lost(self, directory: Path, state: dict[str, Any]) -> dict[str, Any]:
+        """The runner of a running job is gone. End what it left and say the job is lost.
+
+        All of it happens under the job's lock, and the runner writes under
+        the same lock only while the state is still its own. So the state
+        written here is final even if the runner turns out to be alive: at its
+        next write it finds the job taken, ends its server and stops.
+        """
+        try:
+            with jobs.locked(directory):
+                fresh = self._state(directory) or state
+                if fresh.get("state") != "running":
+                    return fresh  # it finished between the two reads
+                if self._alive(fresh):
+                    return fresh  # another runner state than the one first read; it is alive
+                server = fresh.get("server")
+                if isinstance(server, Mapping) and self._alive(server):
+                    with contextlib.suppress(ProcessLookupError, PermissionError, TypeError):
+                        os.killpg(server["pid"], 9)
+                jobs.end_containers(directory / jobs.RUN)
+                fresh = dict(fresh)
+                fresh.update(
+                    state="failed",
+                    code="infrastructure.worker_lost",
+                    transient=True,
+                    detail="the runner of the job is gone",
+                )
+                jobs.replace(directory / jobs.STATE, fresh)
+                return fresh
+        except OSError as exc:
+            raise WorkerError(f"the lost job could not be recorded: {exc.strerror}") from None
+
+    def _start(self, directory: Path) -> None:
+        try:
+            subprocess.run(
+                [sys.executable, "-m", "pilot.workers.sipath.runner", str(directory)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=30,
+                check=True,
+                env=self._runner_env(),
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise WorkerError(f"the job runner could not be started: {exc}") from None
+
+    @staticmethod
+    def _runner_env() -> dict[str, str]:
+        env = {name: os.environ[name] for name in INHERITED if name in os.environ}
+        env["PYTHONPATH"] = os.pathsep.join(path for path in sys.path if path)
+        return env
+
+    # -- planning and the probe ---------------------------------------------
+
+    def _plan(self, spec: JobSpec) -> dict[str, Any]:
+        probe = self._probed(fresh=False)
+        settings = self.settings
+        try:
+            parameters = mapping.step_parameters(
+                spec.config, spec.seed, settings["seed_parameters"]
+            )
+        except mapping.PlanError as exc:
+            raise WorkerError(str(exc), transient=False) from None
+        steps = probe["steps"]
+        missing = sorted(set(parameters) - set(steps))
+        if missing:
+            raise WorkerError(f"the job sets a step that is not run: {missing}", transient=False)
+        return {
+            "server": settings["server"],
+            "env": settings["env"],
+            "design": settings["design"],
+            "flow": probe["flow"],
+            "steps": steps,
+            "parameters": parameters,
+            "expect": probe["provenance"],
+            "mode": settings["mode"],
+            "workload": settings["workload"],
+            "power_corner": settings["power_corner"],
+            "min_activity_coverage": settings["min_activity_coverage"],
+            "poll_seconds": settings["poll_seconds"],
+            "timeouts": settings["timeouts"],
+            "artifacts": str(self.root / "artifacts" / "sha256"),
+        }
+
+    def _probed(self, fresh: bool) -> dict[str, Any]:
+        if fresh or self._probe is None:
+            self._probe = self._run_probe()
+        return self._probe
+
+    def _run_probe(self) -> dict[str, Any]:
+        settings = self.settings
+        parent = self.root / "preflight"
+        try:
+            parent.mkdir(parents=True, exist_ok=True)
+            directory = Path(tempfile.mkdtemp(dir=parent, prefix="probe-"))
+        except OSError as exc:
+            raise WorkerError(f"the probe directory could not be made: {exc.strerror}") from None
+        client = McpClient(settings["server"], directory, settings["env"], directory / "server.log")
+        run_dir = directory / jobs.RUN
+        try:
+            client.start(settings["timeouts"]["start"])
+            offered = {tool.get("name") for tool in client.tools()}
+            lacking = sorted(set(REQUIRED_TOOLS) - offered)
+            if lacking:
+                raise WorkerError(f"the MCP server lacks the tools {lacking}", transient=False)
+            call = settings["timeouts"]["call"]
+            design = settings["design"]
+            if not os.path.isabs(design):
+                listed = client.call("list_designs", {}, call)
+                known = listed.get("designs") if isinstance(listed, Mapping) else None
+                if not isinstance(known, Mapping) or design not in known:
+                    raise WorkerError(f"SiPath lists no design '{design}'", transient=False)
+            opened = client.call("open_run", {"design": design, "workdir": str(run_dir)}, call)
+            if not isinstance(opened, Mapping) or not isinstance(opened.get("run_id"), str):
+                raise WorkerError("open_run returned no run", transient=False)
+            flow = flow_names(opened)
+            if not flow:
+                raise WorkerError("the design has no flow", transient=False)
+            through = settings["through"]
+            if through is not None and through not in flow:
+                raise WorkerError(f"the flow has no step '{through}'", transient=False)
+            steps = flow[: flow.index(through) + 1] if through else list(flow)
+            schemas = client.call("describe_step", {}, call)
+            problems = mapping.knob_problems(
+                self.manifest["platform"]["knobs"],
+                settings["seed_parameters"],
+                schemas if isinstance(schemas, Mapping) else {},
+                steps,
+            )
+            if problems:
+                raise WorkerError("; ".join(problems), transient=False)
+            run = opened["run_id"]
+            started = client.call(
+                "run_step", {"run_id": run, "step": flow[0], "background": True}, call
+            )
+            job = started.get("job_id") if isinstance(started, Mapping) else None
+            if not isinstance(job, str):
+                raise WorkerError("run_step started no job", transient=False)
+            deadline = time.monotonic() + settings["timeouts"]["probe"]
+            while True:
+                status = client.call("job_status", {"job_id": job}, call)
+                state = status.get("status") if isinstance(status, Mapping) else None
+                if state != "running":
+                    break
+                if time.monotonic() > deadline:
+                    with contextlib.suppress(McpError):
+                        client.call("cancel_job", {"job_id": job}, call)
+                    raise WorkerError("the probe step did not finish in time")
+                time.sleep(settings["poll_seconds"])
+            if state != "done":
+                raise WorkerError(f"the probe step ended '{state}'", transient=False)
+            with contextlib.suppress(McpError):
+                client.call("close_run", {"run_id": run}, call)
+            graph = jobs.load(run_dir / "graph.json")
+            if graph is None:
+                raise WorkerError("the probe run recorded no graph", transient=False)
+            found = provenance_of(graph)
+            if found["runtime"] != "docker":
+                raise WorkerError("only SiPath's Docker runtime is supported", transient=False)
+            recorded = graph.get("provenance")
+            release = recorded.get("pdk_release") if isinstance(recorded, Mapping) else None
+            if isinstance(release, Mapping) and release.get("match") is False:
+                raise WorkerError("the PDK is not the release SiPath locks", transient=False)
+            if found["threads"] != settings["threads"]:
+                raise WorkerError(
+                    "SiPath did not run with the configured thread count", transient=False
+                )
+            return {
+                "provenance": found,
+                "flow": flow,
+                "steps": steps,
+                "openroad": str(opened.get("openroad"))[:200],
+                "protocol": client.protocol,
+            }
+        except McpError as exc:
+            raise WorkerError(f"SiPath's MCP server: {exc}", transient=exc.transient) from None
+        except (OSError, ValueError) as exc:
+            raise WorkerError(f"the probe failed: {exc}") from None
+        finally:
+            with contextlib.suppress(Exception):
+                client.close()
+            jobs.end_containers(run_dir)
+            shutil.rmtree(directory, ignore_errors=True)
