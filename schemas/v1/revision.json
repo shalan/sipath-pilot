@@ -1,7 +1,7 @@
 {
   "contracts": "v1",
   "status": "provisional",
-  "revision": 4,
+  "revision": 5,
   "history": [
     {
       "revision": 1,
@@ -22,6 +22,11 @@
       "revision": 4,
       "digest": "sha256:343a9d8d894195ca1b1e681f9a1cb7cbaf9bfcd42beac81fdce4f7ca17472c73",
       "summary": "Review of PR A2. Campaign: each objective cost states its metric, unit and conditions. Common: workload on a metric. Result: mandatory origin, request required unless the origin is the baseline. Ledger event: no_retry, content and truncated in completion, fatal in rejection, reissue_of in observation, reason in a quarantine, job and reply completions held to their own shape."
+    },
+    {
+      "revision": 5,
+      "digest": "sha256:f5e3c1d13d819d6a6d19cff9d065488cb878d5395488afb58cfb8d43eec61364",
+      "summary": "Post-merge retest of PR A1 and PR A2. Result: a proposal whose job was dispatched names its key whatever became of the job; a model-backed reply states its sampling, with null for unconfirmed. Ledger event: a quarantine reason for a lease the worker refused."
     }
   ]
 }

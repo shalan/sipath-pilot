@@ -507,6 +507,8 @@ def test_06_unmeasured_time_is_null_and_a_count_is_never_unknown(example):
 def test_06_a_model_backed_reply_states_its_tokens(example):
     result = example("result-improved")
     result["revisions"]["model"] = "example-model-2027-01-01"
+    # Its sampling is stated as well (post-merge finding 24); here it is, as unconfirmed.
+    result["sampling"] = {"constrained": None}
     assert [(i.code, i.pointer) for i in check_record(result)] == [("required", "/costs")] * 2
     result["costs"].update(tokens_in=1200, tokens_out=0)
     assert check_record(result) == []
@@ -624,6 +626,9 @@ def test_06_a_timeout_code_matches_what_timed_out(example):
     assert found(step) == {("semantic.timeout_without_job", "/rejection_code")}
     reply = example("result-policy-timeout")
     reply["execution"] = {"status": "timed_out", "exit_code": None}
+    # A job that ran names its proposal's key (post-merge finding 22). With the
+    # key there, what remains wrong is the code.
+    reply["idempotency_key"] = "req-10-a"
     assert found(reply) == {("semantic.timeout_with_job", "/rejection_code")}
 
 

@@ -127,6 +127,10 @@ def check_execution(execution: Mapping[str, Any], base: tuple[Any, ...] = ()) ->
     return out
 
 
+_MAX_COST_NAME = 128 - len("objective.")
+"""A missing cost is reported as ``objective.<metric>``, which must itself be an identifier."""
+
+
 def _objective(manifest: Mapping[str, Any]) -> list[Issue]:
     """Each cost is one identifiable measurement under conditions the campaign defines."""
     measurement, task, platform = manifest["measurement"], manifest["task"], manifest["platform"]
@@ -139,6 +143,15 @@ def _objective(manifest: Mapping[str, Any]) -> list[Issue]:
     seen: set[tuple[Any, ...]] = set()
     for index, cost in enumerate(measurement.get("objective", {}).get("costs", [])):
         at = ("measurement", "objective", "costs", index)
+        if len(cost["metric"]) > _MAX_COST_NAME:
+            out.append(
+                _issue(
+                    "cost_name_too_long",
+                    (*at, "metric"),
+                    f"a ranked metric is named in at most {_MAX_COST_NAME} characters, so that "
+                    "'objective.<metric>' is still an identifier",
+                )
+            )
         if cost["metric"] not in measurement["resolution"]:
             out.append(
                 _issue(
@@ -263,7 +276,31 @@ def check_result(result: Mapping[str, Any]) -> list[Issue]:
 
 
 def _close(actual: float, expected: float) -> bool:
+    """Whether a stated logarithm is the computed one.
+
+    A logarithm may be zero or next to it, so a small absolute difference is
+    allowed beside the relative one.
+    """
     return math.isclose(actual, expected, rel_tol=_RELATIVE_TOLERANCE, abs_tol=_RELATIVE_TOLERANCE)
+
+
+_SUBNORMAL_STEPS = 4 * 5e-324
+"""A few steps of the smallest spacing a double has, for gains too small to be normal."""
+
+
+def _close_positive(actual: float, expected: float) -> bool:
+    """Whether a stated gain is the computed one, at the scale of the gain itself.
+
+    A gain is strictly positive and can be any size: 1e-15 is a gain, and
+    5e-10 is not that gain. So the comparison is relative only. An absolute
+    allowance, however small it looks, would accept every value below it as
+    equal to every other. The one exception is below the normal range, where
+    doubles are a fixed step apart and rounding is measured in steps.
+    """
+    if not actual > 0:
+        return False
+    allowed = max(_RELATIVE_TOLERANCE * max(actual, expected), _SUBNORMAL_STEPS)
+    return abs(actual - expected) <= allowed
 
 
 _MAX_LOG_GAIN = math.log(MAX_SAFE_INTEGER)
@@ -311,7 +348,7 @@ def _score(score: Mapping[str, Any]) -> list[Issue]:
                 "the costs differ by more than a gain can express",
             )
         )
-    elif not _close(score["gain"], gain):
+    elif not _close_positive(score["gain"], gain):
         out.append(_issue("score_arithmetic", ("score", "gain"), "must equal exp(log_gain)"))
     return out
 
