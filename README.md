@@ -10,16 +10,16 @@ Phase A (the harness) is in progress. It is delivered in four pull requests:
 
 | PR | Scope | State |
 | --- | --- | --- |
-| A1 | Repository structure, schemas and contracts | In review |
-| A2 | Execution engine and policy framework | This increment |
-| A3 | SiPath MCP integration and SKY130 demonstration | Not started |
+| A1 | Repository structure, schemas and contracts | Merged |
+| A2 | Execution engine and policy framework | Merged |
+| A3 | SiPath MCP integration and SKY130 demonstration | This increment |
 | A4 | Portability, independent grading and qualification | Not started |
 
-Nothing in Phase A needs a model or a paid API. Nothing in this increment runs an EDA tool: the only worker is a simulation, so a campaign run here exercises the harness and says nothing about any design.
+Nothing in Phase A needs a model or a paid API. There are two workers: a simulation that runs no tool, and one that runs SiPath. A campaign on the simulation exercises the harness and says nothing about any design.
 
 ## What A1 provides
 
-- Sixteen versioned record contracts as JSON Schema files in [`schemas/v1`](schemas/v1), covering the campaign manifest, the policy wire protocol, results, verdicts and the evidence bundle.
+- Versioned record contracts as JSON Schema files in [`schemas/v1`](schemas/v1), covering the campaign manifest, the policy wire protocol, results, verdicts and the evidence bundle.
 - Strict parsing, RFC 8785 canonical serialization and SHA-256 digests, so a record has exactly one identity.
 - Cross-field rules a schema cannot express, such as the independence level of a verdict and the arithmetic of a score.
 - Qualification of a verdict against the campaign it claims to grade: identity, permitted scope, coverage of the required checks, minimum levels and calibration.
@@ -41,6 +41,18 @@ Nothing in Phase A needs a model or a paid API. Nothing in this increment runs a
 - A simulated worker with fault injection, so all of this runs offline.
 
 [`docs/engine.md`](docs/engine.md) describes the loop, the accounting, recovery, the decisions made and the known limitations.
+
+## What A3 adds
+
+- A worker that runs a job with SiPath through SiPath's own MCP server, behind the same interface as the simulation. SiPath is used as it is; nothing in it was changed.
+- Jobs that outlive the controller: each runs under a detached process, and a restarted controller adopts or collects it instead of starting it again.
+- Three checks of the worker's own beside SiPath's signoff verdict: the flow completed, the run used the parameters that were asked for, and a workload covered enough of the design.
+- An execution environment taken from what SiPath recorded, checked at preflight and again on every job.
+- `pilot calibrate`, which measures a fixture's noise floor over 18 fresh runs in two thread profiles, and a calibration report that a manifest is bound to by digest.
+- Two more contracts, for the job report and the calibration report (contract revision 5).
+- A manifest builder for the SKY130 GCD8 fixtures, with and without a workload-driven power profile, and the recorded runs under [`benchmarks/evidence`](benchmarks/evidence).
+
+[`docs/sipath-worker.md`](docs/sipath-worker.md) describes the worker, what a job is, recovery, calibration, the decisions made, what SiPath lacks and the known limitations.
 
 ## Install
 
@@ -118,6 +130,36 @@ Check that a policy command speaks the protocol, before integrating it.
 .venv/bin/pilot conformance -- .venv/bin/python policies/grid/policy.py
 ```
 
+## Run a campaign on SiPath
+
+This needs SiPath installed in a Python environment of its own, Docker, SiPath's pinned tool image and the SKY130 PDK release SiPath locks. `sipath toolchain --check` reports whether they are in place. A GCD8 job takes about a minute.
+
+Build the manifest from what is installed. This runs one synthesis to learn the execution environment.
+
+```bash
+.venv/bin/python benchmarks/sky130.py gcd8 --sipath-python /path/to/sipath-venv/bin/python --threads 12 --out build/gcd8
+```
+
+Measure the noise floor: 18 runs, in the manifest's thread profile and one alternative.
+
+```bash
+.venv/bin/pilot calibrate build/gcd8/campaign.json --dir build/gcd8-noise --worker sipath --worker-config build/gcd8/worker.json --alternative 6
+```
+
+Build the manifest again, now bound to the calibration report.
+
+```bash
+.venv/bin/python benchmarks/sky130.py gcd8 --sipath-python /path/to/sipath-venv/bin/python --threads 12 --calibration build/gcd8-noise/calibration.json --out build/gcd8-scored
+```
+
+Run it. The grid policy compares five placement densities with the baseline.
+
+```bash
+.venv/bin/pilot run build/gcd8-scored/campaign.json --dir build/run --worker sipath --worker-config build/gcd8-scored/worker.json --calibration build/gcd8-noise/calibration.json -- .venv/bin/python policies/grid/policy.py --name grid-density --build 0.1.0a1 --points 5
+```
+
+[`benchmarks/README.md`](benchmarks/README.md) has the power fixture and the interruption demonstration.
+
 ## Test
 
 ```bash
@@ -126,6 +168,12 @@ Check that a policy command speaks the protocol, before integrating it.
 
 ```bash
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
+```
+
+The suite needs no EDA tool: the SiPath worker is tested against a stand-in MCP server. The same behaviour is tested against real SiPath when an interpreter that imports it is named. Seven tests, a few minutes.
+
+```bash
+PILOT_SIPATH_PYTHON=/path/to/sipath-venv/bin/python .venv/bin/pytest tests/test_sipath_live.py
 ```
 
 The examples are generated so that their digests stay consistent. After changing a schema or an example, regenerate them and rerun the tests.
@@ -142,15 +190,16 @@ src/pilot/contracts/     schema registry, semantic rules, protocol framing, evid
 src/pilot/cli/           the pilot command
 src/pilot/controller/    ledger store, state, budgets, policy session and the engine
 src/pilot/conformance.py probes for a policy's side of the protocol
-src/pilot/workers/       worker interface and the simulated worker; SiPath MCP in A3
-src/pilot/evaluation/    independent grading and reports            (A4)
+src/pilot/mcp.py         a minimal MCP client over stdio
+src/pilot/workers/       worker interface, the simulated worker and the SiPath worker
+src/pilot/evaluation/    noise-floor calibration; independent grading and reports (A4)
 src/pilot/knowledge/     retrieval                                  (Phase C, not approved)
 schemas/v1/              versioned JSON contracts
 schemas/examples/        valid and invalid records, and their generator
 policies/                the scripted and grid policies, which import nothing from pilot
-benchmarks/              public manifests and platform profiles     (A3)
-tests/                   contract, protocol, engine, fault-injection and recovery tests
-docs/                    contract reference and engine description
+benchmarks/              manifest builder for the SKY130 fixtures, the recovery demonstration, recorded runs
+tests/                   contract, protocol, engine, fault-injection, recovery and worker tests
+docs/                    contract reference, engine description and the SiPath worker
 ```
 
 ## Licence

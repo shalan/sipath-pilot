@@ -1,0 +1,271 @@
+# The SiPath worker
+
+`pilot.workers.sipath` runs a job with SiPath, through the MCP server SiPath ships (`sipath mcp`). It implements the same six calls as the simulated worker, so the controller does not know which one it is talking to. This page covers what a job is, how it maps onto SiPath, what happens when something stops, and what the worker cannot do.
+
+It was written against SiPath at commit `5d7c2aa8ce5a036eebf5262ee31ac2356ca4a794`, the commit the plan cites. Nothing in SiPath was changed. What SiPath lacks is listed under [Upstream gaps](#upstream-gaps).
+
+## Running a campaign
+
+```bash
+# 1. Build the manifest of a SKY130 fixture from what is installed here.
+python benchmarks/sky130.py gcd8 --sipath-python /path/to/venv/bin/python --threads 12 --out build/gcd8
+
+# 2. Measure the fixture's noise floor: 18 fresh runs in two thread profiles.
+pilot calibrate build/gcd8/campaign.json --dir build/gcd8-noise \
+    --worker sipath --worker-config build/gcd8/worker.json --alternative 6
+
+# 3. Bind the report and run.
+python benchmarks/sky130.py gcd8 --sipath-python /path/to/venv/bin/python --threads 12 \
+    --calibration build/gcd8-noise/calibration.json --out build/gcd8-scored
+pilot run build/gcd8-scored/campaign.json --dir build/run --worker sipath \
+    --worker-config build/gcd8-scored/worker.json \
+    --calibration build/gcd8-noise/calibration.json \
+    -- python policies/grid/policy.py --name grid-density --build 0.1.0a1 --points 5
+```
+
+It needs SiPath installed in some Python environment, the open_pdks release SiPath locks, Docker, and SiPath's pinned tool image. `sipath toolchain --check` says whether the last three are in place. No model and no network are involved.
+
+The manifest is built, not written, because it freezes identities: the digests of the design sources, of the PDK files the flow reads and of the tool image, and the thread count. `benchmarks/sky130.py` reads them from the SiPath package, from the installed PDK tree and from SiPath itself. `worker.json` holds paths of the machine it was made on and is not meant to be shared.
+
+## What a job is
+
+One job is one fresh SiPath run of the whole flow, in its own directory, with the job's knob settings.
+
+| In the campaign | In SiPath |
+| --- | --- |
+| Knob `place.density` | Parameter `density` of step `place`, passed as `run_step variants: [{density: …}]` |
+| The campaign seed | The parameters named in `seed_parameters`, by default `place.seed` |
+| Attempt `var.2` with its cumulative settings | A new run (`open_run` on a new directory), every step run in order |
+| `report.run`, `report.graph` | SiPath's run identifier and the identifier of the last selected attempt |
+| A check | SiPath's signoff verdict for that check, plus the worker's own three |
+| A measurement | A metric of the selected attempts, with a unit and its corner, mode and workload |
+
+A job does not fork an earlier run. Each candidate is built from synthesis, so no candidate inherits anything from another and a campaign's results do not depend on the order it explored in. The cost is time: on GCD8 a job takes about 50 seconds, of which synthesis is 20. Forking from a shared prefix is a later optimization, and it has to be shown not to change results before it is used.
+
+**The seed is not a knob.** A parameter listed in `seed_parameters` is set from the campaign seed. A job that tries to set it is refused, and preflight checks that SiPath's step has the parameter and that it takes an integer.
+
+**Knobs are checked against SiPath before anything runs.** Preflight reads SiPath's own description of every step (`describe_step`) and refuses a platform profile that permits a knob SiPath cannot carry: an unknown step or parameter, a type SiPath does not take, a bound outside SiPath's, a choice SiPath does not offer. The profile may be narrower than SiPath. It may not be wider.
+
+### The worker's own checks
+
+| Check | Fails when |
+| --- | --- |
+| `flow` | A planned step produced no usable attempt. The report then has no measurements: a flow that stopped measured nothing. |
+| `applied` | The run did not use the parameters the job asked for. |
+| `activity_coverage` | A workload-driven power profile annotated less of the design than `min_activity_coverage`. Stated only when the run has such a profile. |
+
+`applied` exists because SiPath adjusts a parameter it cannot honour and says so only in a metric. On GCD8 a placement density of 0.45 is raised to 0.46, the lowest the design fits in. The run completes and passes signoff, and it is not the candidate that was proposed. The worker compares every parameter it asked for with what SiPath recorded for the attempt and, where SiPath reports the value a parameter took (`placement_density` for `place.density`), with that value. A run that differs fails `applied`, reports no measurements and says what differed in its summary. So does a run whose flow completed and whose selected chain holds no attempt of a step that was given parameters: nothing then shows what the step ran with. Integers are compared exactly, so a seed one off is another seed.
+
+SiPath cannot overrule these three: a check SiPath itself names `flow`, `applied` or `activity_coverage` is dropped from its verdict.
+
+Anything SiPath did not state as `passed` or `failed` is `inconclusive`. A skipped or omitted check has not passed.
+
+### Measurements
+
+| Name | Unit | Conditions | Source |
+| --- | --- | --- | --- |
+| `setup_slack`, `hold_slack` | ns | corner, mode | Signoff STA per corner (`sta_wns_*`, `sta_whs_*`). Without a signoff step, the last step that reports timing. |
+| `effective_period` | ns | corner, mode | The period synthesis was constrained to, less the corner's setup slack |
+| `clock_period` | ns | mode | `synth_period_ns` |
+| `cell_area` | um^2 | | `cell_area_um2` of the last attempt |
+| `utilization`, `wirelength_hpwl`, `instances` | ratio, um, cells | | Last attempt |
+| `power_default_activity` | W | corner | OpenROAD's estimate at default switching activity. No workload stands behind it. |
+| `power_workload`, `power_workload_peak` | W | corner, mode, workload | The power plugin's profile of the supplied stimulus |
+| `activity_coverage` | ratio | corner, mode, workload | Fraction of pins the stimulus annotated |
+| `energy_per_cycle` | pJ | corner, mode, workload | `power_workload` times the clock period |
+| `tool_seconds` | s | | Sum of SiPath's per-attempt times |
+
+A value that is not a finite number is not reported. Nothing is estimated in its place.
+
+`power_default_activity` and `power_workload` are different quantities under different names on purpose. Plain GCD8 has only the first and so cannot stand in an objective that costs energy. The power fixture has both.
+
+If coverage is below the bar, the three values that depend on the stimulus are withheld and the coverage itself is still reported.
+
+### Artifacts and readable reports
+
+The GDS, DEF, netlist, signoff summary, the SPEF of each extracted corner and SiPath's attempt graph are copied into `worker/artifacts/sha256/<aa>/<digest>` and listed in the report by role, digest and length. A path SiPath names is used only if it resolves to a regular file inside the job's own run directory.
+
+A policy may read the flow summary, the signoff verdict, the placement and extraction metrics and the three signoff timing reports. They are written when the job ends, with the run directory and the home directory replaced by `<run>`, `<job>` and `<home>`, and cut at 262,144 characters. `read` serves those files and nothing else: it looks a reference up in an index and never builds a path from it.
+
+## Jobs outlive the controller
+
+`submit` writes `worker/jobs/<lease>/job.json` and starts a **runner**: a detached process that owns one MCP session for one job.
+
+```text
+controller ── submit/poll/cancel ──► files in worker/jobs/<lease>/ ◄── runner ── MCP ──► sipath mcp ──► tool containers
+```
+
+The controller-side calls only read and write files, so any controller process can stand in for another.
+
+| File | Written by | Meaning |
+| --- | --- | --- |
+| `job.json` | `submit`, once | The lease, the specification digest and the plan: steps, parameters, expected environment |
+| `state.json` | created once, then replaced under the job's lock | `running` with the runner's process identity and current step, or a final state |
+| `report.json`, `reports/` | the runner | The job report and the texts a policy may read |
+| `cancel` | `cancel` | A request to stop |
+| `calls.ndjson` | the runner | Every MCP call with its arguments, its duration and the digest of its answer |
+| `run/` | SiPath | The run directory |
+
+`state.json` can be created only once (a hard link to a unique temporary file). Whoever creates it owns the lease. That is what makes "at most one job per lease" hold across crashes:
+
+| What happened | What the next controller finds | What it does |
+| --- | --- | --- |
+| Controller died after the job started | `state.json` says `running`, the runner is alive | Adopts the job (`reattached`) |
+| Controller died, the job finished meanwhile | A final `state.json` | Collects the result (`collected`) |
+| Controller died between writing `job.json` and the runner starting | `job.json`, no `state.json` | Waits two seconds, then creates `state.json` itself as `failed`, `infrastructure.worker_lost`. A runner that starts late finds the lease taken and exits. |
+| The runner died | `running`, and no process with the recorded identifier and start time | Ends the recorded server process group if it is still the same process, ends the run's tool containers, and marks the job `failed`, `infrastructure.worker_lost`, transient |
+| Whether the runner lives cannot be determined | `running`, and the system gives no answer | Raises a transient error and changes nothing. "Cannot tell" is never read as "gone". |
+| `job.json` or `state.json` is damaged | A file that is not a JSON object | Raises an error. A damaged record is never read as "no job". |
+
+A process is identified by its identifier and its start time together. An identifier alone can be reused by an unrelated process. The start time is read where the system keeps it as a fixed number: from the proc filesystem on Linux (clock ticks since boot), from `ps` elsewhere.
+
+A state the worker has written is final. The worker gives a job up, and the runner replaces the state, under the same lock, and the runner replaces it only while it still says that this runner is running the job. If the worker was wrong about a runner, the runner finds the job taken at its next write, ends its server and the run's containers, and stops without writing. A job that was reported lost therefore never turns up as succeeded later, and never runs beside its retry for longer than one poll interval.
+
+A lost job is an infrastructure failure. It is not charged to the candidate, and the engine's retry rule decides whether it runs again under a new lease.
+
+### Stopping
+
+`cancel` writes the request and returns. The runner sees it at its next poll, asks SiPath to cancel the step (`cancel_job`) and waits `timeouts.cancel` seconds. If SiPath has not stopped by then, the runner ends the server's process group and the tool containers of this run. The job is `cancelled` only after that, so the controller's rule holds: a cancellation is complete when the worker confirms the job stopped.
+
+Tool containers are ended by label. SiPath labels each container with the directory it works in, and only containers whose directory lies inside this job's run directory are touched. Another SiPath run on the same machine is never affected.
+
+## Which failures are whose
+
+| What happened | State | Code | Charged to the candidate |
+| --- | --- | --- | --- |
+| A step ran and none of its attempts succeeded | `succeeded`, with `flow: fail` | | Yes: `check_failed` |
+| A signoff check failed | `succeeded`, with that check `fail` | | Yes: `check_failed` |
+| SiPath changed a parameter | `succeeded`, with `applied: fail` | | Yes: `check_failed` |
+| SiPath refused a call, or a step's job failed with no attempt recorded | `failed` | `infrastructure.tool_error` | No |
+| The run's environment differs from the one verified at preflight | `failed` | `infrastructure.tool_error` | No |
+| The server died or stopped answering | `failed` | `infrastructure.worker_lost`, transient | No |
+| The runner died or was terminated | `failed` | `infrastructure.worker_lost`, transient | No |
+
+SiPath ends a step's job as `failed` both when every attempt of the step failed and when the step could not be run at all. The worker tells them apart by whether an attempt of the step was recorded. That is the best signal available and it is not exact: an attempt that fails because its container was killed is recorded like one that fails on a design error. See [Upstream gaps](#upstream-gaps).
+
+## The execution environment
+
+The engine refuses to run when the worker's effective environment differs from the manifest's in any field. For this worker the effective environment is what SiPath records as a run's provenance, and SiPath writes that record only once a step has run. So `environment()` runs a **probe**: it opens a throwaway run, runs the first step of the flow and reads the record. That takes about 20 seconds on GCD8 and happens at every `run` and `resume`.
+
+| Field | Where it comes from |
+| --- | --- |
+| `images` | The tool image's identifier as Docker resolved it |
+| `container_arch`, `emulated` | The platform the container ran as, compared with the host's architecture |
+| `threads_per_trial`, `threads_per_tool` | The thread count SiPath recorded, which must equal the `threads` setting |
+| `runtimes.sipath` | SiPath's version and the digest of its code |
+| `runtimes.pdk` | The PDK variant and the open_pdks release, which must be the one SiPath locks |
+| `runtimes.openroad`, `runtimes.mcp`, `runtimes.python` | As the server reported them |
+| `hardware_class`, `host_arch`, `cpus_per_worker` | This machine |
+
+Every job is then checked again: the provenance of its own run must equal the probe's in image, platform, thread count, SiPath code, PDK release and runtime. A job that ran under anything else fails with `infrastructure.tool_error` and names what differed. A changed image or thread count can therefore not slip into a campaign between two jobs.
+
+The server does not inherit the operator's environment. It gets `PATH`, `HOME`, what Docker needs, the `env` setting and the thread count. A `SIPATH_*` variable in the operator's shell cannot change a result unnoticed.
+
+Only SiPath's Docker runtime is supported. A native toolchain has no image identifier to pin, and the probe refuses it.
+
+### Time
+
+The worker reports wall time: the runner's elapsed time for the job. It reports **no CPU time**, because SiPath records none. The result shows `cpu_seconds` as `null`, as the engine already does for an unreported time. So that a limit is never silently unenforced, preflight now refuses a task that sets `max_cpu_seconds` against a worker that does not report CPU time.
+
+## Calibration
+
+`pilot calibrate` measures a fixture's noise floor as plan §4 A5 describes. In the manifest's thread profile and in each alternative it runs the baseline `--repeats` times at the first seed and once at every other seed. With five seeds, five repeats and one alternative that is 18 runs. Every run is a new lease, so a new run directory: nothing is reused.
+
+The report (`pilot.calibration/v1`) keeps every run with its state, the thread count the run itself recorded, the digest of its job report and its raw values. Per profile it states, for each metric and for the composite log gain:
+
+- the **repeat range**, over the runs at the repeated seed;
+- the **seed range**, over the first run of each seed;
+- the **resolution**: the manifest's reporting resolution, or for the log gain what one reporting step of every cost amounts to;
+- the **tolerance**: the largest of the three.
+
+Every log gain is measured against one reference, the first scheduled run of the repeated seed. Profiles are never pooled. How they differ is reported apart, as the log gain between their references.
+
+A run that fails, or fails a required check, stays in the report and leaves the profile's composite uncalibrated. No value is estimated around it. `pilot calibrate` exits 1 in that case and still writes the report.
+
+Interrupted, the same command continues: a lease is a function of profile, seed and repeat, so runs already made are found and not repeated. A lease is also a function of what the runs are made with: the manifest, the worker's settings and the environment the worker reports. The same command in the same directory after a setting or the tool image changed therefore starts afresh, and old runs are never mixed into a report about the new environment.
+
+A run lost to a transient infrastructure fault is made again under a lease of its own, at most twice in one invocation. A later invocation walks past the lost runs and tries again, so an outage that has ended does not leave a profile that can never be completed.
+
+### Binding
+
+A task cites its calibration report by digest. `pilot run --calibration FILE` checks that the report is the one cited, that it was measured with the same kind of worker the campaign runs on, that it measured this task, platform, objective and resolution over the manifest's own seeds, that one of its profiles ran in exactly the environment the manifest declares, that this profile is calibrated, and that the objective's tolerance is not below the profile's gating tolerance. The report is copied into the campaign directory and checked again at every `resume`.
+
+The kind of worker matters because the simulated worker reports whatever environment the manifest declares. A report measured with it would otherwise pass as evidence about a real tool.
+
+Everything `pilot run` can refuse without running anything is refused before the campaign directory is created: settings the worker cannot use, a limit on a time the worker does not report, and a calibration report that does not fit. A refusal leaves nothing behind to trip over on the next try.
+
+With the SiPath worker a task that cites a report must be given it. A task that cites none is uncalibrated: it runs, and its results cannot be ranked.
+
+The report cannot cite the manifest that cites it. It records the digests of the task (with its tolerance report cleared) and of the platform profile instead.
+
+## Settings
+
+`--worker-config FILE` is a JSON object.
+
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| `server` | Command that starts SiPath's MCP server, as a list. Its program is made absolute. | required |
+| `design` | An example name SiPath lists, or the path of a design file | required |
+| `threads` | Threads SiPath may use for one job | required |
+| `through` | Last step to run | the whole flow |
+| `seed_parameters` | Step parameters set from the campaign seed | `["place.seed"]` |
+| `mode` | Mode stated on timing measurements | none |
+| `workload`, `power_corner` | Workload and corner stated on a power profile's measurements | none |
+| `min_activity_coverage` | Least fraction of pins a workload must annotate | `1.0` |
+| `env` | Extra environment for the server | none |
+| `poll_seconds` | How often the runner polls SiPath | `0.5` |
+| `timeouts` | `start`, `call`, `cancel`, `probe`, `handover`, in seconds | 60, 120, 60, 900, 30 |
+
+An unknown setting is refused.
+
+## Tests
+
+The worker is tested without any EDA tool against `tests/support/fake_sipath.py`, a stand-in MCP server that speaks the same protocol with the answer shapes recorded from SiPath. It runs nothing, and it can misbehave on request: hang, ignore a cancellation, die mid-step, fail a step, refuse a tool, change its flow or its provenance, raise a density. That is what CI runs.
+
+The same behaviour is then shown against real SiPath by `tests/test_sipath_live.py`, which is skipped unless `PILOT_SIPATH_PYTHON` names an interpreter that imports SiPath, and by the runs recorded under [`benchmarks/evidence`](../benchmarks/evidence).
+
+## Decisions made in A3
+
+| Decision | Reason |
+| --- | --- |
+| A small MCP client of our own, over stdio, with no MCP library. | The protocol subset needed is four messages. A dependency would be one more thing to pin, and the harness must stay free of model tooling. |
+| One detached runner process per job. | SiPath's server keeps a job in its own memory. Whoever owns the session must outlive the controller, or every controller crash loses the job. |
+| A job is a fresh run of the whole flow. | Independence between candidates is worth more in Phase A than the time a shared prefix would save. |
+| The seed is set by the harness and cannot be a knob. | A policy must not choose the seed it is measured at. |
+| A run that did not use the asked parameters fails a check and reports no measurements. | Its numbers belong to another configuration. |
+| A failed step is charged to the candidate only if an attempt of it was recorded. | The best available signal for "the tool ran". See the upstream gap. |
+| The environment is what SiPath recorded, obtained by running the first step. | What was configured is a claim. What a run recorded is evidence. |
+| Every job's provenance is compared with the probe's. | Preflight alone would not notice an image that changed between two jobs. |
+| A task may not limit CPU time against a worker that reports none. | A limit that can never be reached is worse than no limit. |
+| With a real worker, a cited tolerance report must be shown and must fit. | Otherwise the tolerance is an unverified number. |
+| A state the worker wrote is final, enforced by a lock and an ownership check in the runner. | Telling that a process is gone can go wrong. Being wrong must not let a lost job come back or run beside its retry. |
+| Not knowing whether a runner lives is an error, not a loss. | Giving up a live job costs a run. Waiting costs a poll. |
+| The calibration report states ranges and tolerances, and the schema's rules recompute the tolerance from the ranges. | A report that states a tolerance its own ranges do not support is refused. |
+
+## Upstream gaps
+
+None of these blocks Phase A. Each is recorded as an issue labelled `upstream-gap`.
+
+| Gap | Effect here |
+| --- | --- |
+| No MCP tool reports a run's provenance before a step has run. | Preflight runs the first step of the flow to learn the environment. |
+| A step's job ends `failed` both when every attempt failed and when the step could not be run, with no classification. | The worker infers which from whether an attempt was recorded. |
+| SiPath adjusts a parameter it cannot honour without reporting it as such. | The worker compares asked, recorded and used values for the parameters it knows an echo metric for. Only `place.density` has one. |
+| No CPU time per attempt. | `cpu_seconds` is unreported, and a CPU-time budget is refused. |
+| The MCP server goes on running a step after its client disconnects. | The runner ends the server's process group and the run's containers itself. |
+| No process exit status of a tool over MCP. | `exit_code` is never reported. |
+
+## Known limitations
+
+- **One job at a time.** The worker would run jobs side by side, and the engine does not ask it to.
+- **One design, one platform family.** The manifest builder covers the two SKY130 GCD8 fixtures. IHP SG13G2 is PR A4.
+- **Docker only.** See above.
+- **POSIX only.** Process groups, `flock`, hard links and the proc filesystem or `ps` are used.
+- **A runner that was wrongly given up on stops at its next write**, which is at most one poll interval away while a step runs. Until then its step and the retry's can overlap. They run in separate run directories, so neither can change the other's result.
+- **The `applied` check knows one echo metric.** A parameter SiPath adjusts without recording the change, other than placement density, is not caught.
+- **A failed attempt is assumed to be the design's failure.** See the upstream gap.
+- **The probe costs a synthesis** at every `run` and `resume`.
+- **Job directories are kept.** About 26 MB per GCD8 job. Nothing is cleaned up, because a campaign's evidence must not depend on a cleanup having been correct.
+- **Readable reports are filtered by location only.** Paths of this machine are replaced. Nothing else in a tool report is redacted. Phase A runs public designs.
+- **No independent regrade.** The checks are SiPath's own verdict. Regrading them independently is PR A4.
+- **A restarted policy still loses its search position**, as described for the engine.

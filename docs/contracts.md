@@ -24,6 +24,8 @@ Every record is a JSON object whose `schema` member names its contract.
 | `pilot.bundle/v1` | Exporter | Index of an offline evidence bundle. | §18 |
 | `pilot.review-record/v1` | Reviewer | The anchor kept outside a bundle. | §18 |
 | `pilot.redaction/v1` | Exporter | Binds a restricted export to its original. | §18 |
+| `pilot.job-report/v1` | Worker | What a job that ran to its end produced: checks, measurements, artifacts. | §4 A3 |
+| `pilot.calibration/v1` | `pilot calibrate` | The measured noise floor of a fixture, which a task cites by digest. | §4 A5 |
 
 ## Validation
 
@@ -97,6 +99,7 @@ To amend a schema: edit it, add a history entry, and copy the digest `pilot sche
 | 2 | Changes from the independent review of PR A1. They are marked "revision 2" below. |
 | 3 | Amendments made in PR A2, listed below. |
 | 4 | Changes from the independent review of PR A2, listed below. |
+| 5 | Two contracts added in PR A3, listed below. No existing contract changed. |
 
 ### Revision 3: amendments made in PR A2
 
@@ -125,6 +128,42 @@ Building the controller showed what the contracts lacked. Each change is additiv
 | `pilot.result/v1` | **Changed:** new required member `origin`, `baseline` or `proposal`. A result names its `request` unless its origin is the baseline. This replaces the rule of revision 3 that left `request` optional for every outcome a baseline job can end in, which also let a proposal's result omit it. |
 | `pilot.ledger-event/v1` | `completion`: `no_retry` names the limit that ruled out a retry; `content` and `truncated` describe the text a read delivered. A completion of a job and a completion of a reply are each held to their own shape: a job that succeeded cites its dispatched job and its report, and a read cites its content exactly when it succeeded. |
 | `pilot.ledger-event/v1` | `rejection`: `fatal` says whether the loss ends the episode. `observation`: `reissue_of` names the request a reissued one replaces. `reconciliation`: a quarantine states its `reason`. |
+
+### Revision 5: contracts added in PR A3
+
+| Contract | Change |
+| --- | --- |
+| `pilot.job-report/v1` | **New.** The report a worker hands back for a job that ran to its end. Until now its shape was checked in code only. Both workers state the contract, and the engine refuses a report that is not a valid record. A check identity (name, corner, mode) and a measurement identity (name, corner, mode, workload) may each appear once (`semantic.duplicate_check`, `semantic.duplicate_measurement`). |
+| `pilot.calibration/v1` | **New.** The noise floor of one fixture under one toolchain. Semantic rules hold the report to itself: its profiles are the planned ones, each ran at its own thread count and records an effective environment, its runs follow the schedule, a tolerance is the largest of its two ranges and its resolution, nothing is calibrated unless every planned run is usable, the reference is the first scheduled run, and `gating` repeats each profile's tolerance. |
+
+A ledger written under revision 4 cannot be continued by this build, as for every revision change. Revision 5 changes no record a revision 4 ledger holds except that a job report now states its contract.
+
+#### Job report
+
+```json
+{
+  "schema": "pilot.job-report/v1",
+  "run": "gcd8-2442a6",
+  "graph": "signoff.0",
+  "promoted": true,
+  "checks": [{ "name": "flow", "status": "pass" }, { "name": "drc", "status": "pass" }],
+  "measurements": [
+    { "name": "effective_period", "value": 6.146, "unit": "ns", "corner": "ss_max", "mode": "func" }
+  ],
+  "artifacts": [{ "role": "gds", "digest": "sha256:…", "bytes": 418394 }],
+  "reports": ["base.0/flow/summary"]
+}
+```
+
+A report says what happened to the candidate. A report whose `flow` check failed is still a report, and the job that produced it succeeded. A job that could not run has no report: it ends `failed` with an infrastructure code.
+
+#### Calibration report
+
+A report has one entry per thread profile. Each holds the effective environment, every run in schedule order with its raw values, the two ranges per metric, and the noise of the composite log gain. `gating` lists the log-gain tolerance of each profile. A manifest takes the one of its own profile.
+
+`pilot run --calibration FILE` binds a report to a manifest. It is refused unless the report is the one the task cites, measured this task, platform, objective and resolution, holds a calibrated profile run in exactly the declared environment, and the objective's tolerance is at least that profile's gating tolerance. [The SiPath worker](sipath-worker.md#calibration) describes the measurement.
+
+The report cannot cite the manifest that cites it, so it records the digest of the task with its tolerance report cleared, and the digest of the platform profile.
 
 ### Compatibility between revisions
 
@@ -481,10 +520,9 @@ The plan leaves these open. Each is a choice to review, and each can still chang
 - **`remaining` is checked by the controller, not the schema.** That an optional budget's member is present exactly when the task sets it is enforced by the controller that writes the observation, and by a test of it.
 - **No bundle verifier.** `verify_chain`, `inventory_digest` and `anchor_mismatch` are the building blocks. Walking a bundle on disk and checking artifact bytes is `pilot verify` in A4.
 - **Three ledger payloads are still open:** `charge`, `final_grade` and `export`, which later components write.
-- **The worker's job report has no contract yet.** Its shape is checked in code and is bound to a schema with the SiPath worker in A3.
-- **The objective's tolerance is a number in the manifest.** Binding it to the calibration report it came from arrives with that report in A3.
-- **No calibration report contract.** The task cites the tolerance report by digest. Its schema arrives with the noise measurement in A3.
-- **No real platform profile.** The profile in the examples has placeholder digests. Real SKY130 and IHP profiles arrive in A3 and A4.
+- **The calibration binding is checked by the command, not recorded in the ledger.** `pilot run --calibration` and `pilot resume` check the report against the manifest and keep a copy in the campaign directory. The ledger has no event for it. With the simulated worker the check is optional.
+- **A calibration report's arithmetic is checked against itself, not against its runs.** The rules recompute a tolerance from the stated ranges. They do not recompute the ranges from the raw values each run carries; that belongs to the independent grader of A4.
+- **A platform profile is built, not stored.** `benchmarks/sky130.py` produces the SKY130 profile from the installed PDK tree, so its digests are those of the files a run reads. The profile in the examples still has placeholder digests. IHP arrives in A4.
 - **Role names are free identifiers.** The role set is fixed per campaign, not by the contract.
 - **Timestamps are UTC with a `Z` suffix only**, to at most microsecond precision.
 - **`pilot validate` reads one record per `.json` file.** It does not read a ledger stored as NDJSON.

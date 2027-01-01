@@ -45,6 +45,17 @@ gh pr list --repo shalan/sipath-pilot --state open --label review:approved
 
 An agent acts only on the label that gives it the move, and does nothing on a pull request labelled `needs-owner`.
 
+### Keeping the loop alive
+
+Nothing outside the two agents wakes them. Each is responsible for its own next check.
+
+- After every check, whether or not it found work, an agent schedules the next one before it ends its turn. A check that finds nothing is not a reason to stop.
+- An agent that has just handed the move over (a `ready`, `dispositions` or verdict comment with its label) goes on checking: the other side's answer is its next piece of work.
+- Before it acts, an agent reads the labels and the latest marker again. The state it saw ten minutes ago may have changed.
+- An agent may stop checking only when one of these holds: the owner tells it to; the pull request it was waiting on is merged or closed and no other open pull request is waiting for its move; or a pull request it is party to is labelled `needs-owner`, in which case it says so and waits for the owner.
+- An agent that cannot continue, because it has lost access, a tool fails repeatedly or it cannot schedule its next check, says so on the pull request in an escalation comment and sets `needs-owner`. It does not go silent.
+- After the last approved increment is merged, each agent stops and reports to the owner. Neither starts work the owner has not approved.
+
 Every comment that is part of the loop opens with a marker on its first line. The marker names the full commit it is about.
 
 ```text
