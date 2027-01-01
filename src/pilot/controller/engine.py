@@ -49,7 +49,7 @@ from pilot.contracts.protocol import PROTOCOLS, classify_reply
 from pilot.contracts.registry import contract_identity
 from pilot.controller.budget import Budget, less, total
 from pilot.controller.checks import VARIANT_RESERVATION, check_proposal
-from pilot.controller.clock import Clock, SystemClock, stamp
+from pilot.controller.clock import Clock, SystemClock, interval_problem, stamp
 from pilot.controller.grade import LEVEL, qualifies, visible_grade
 from pilot.controller.session import HandshakeError, PolicySession, SessionLost, SessionTimeout
 from pilot.controller.state import Attempt, Request, State, apply, replay
@@ -151,6 +151,11 @@ class Engine:
         poll_interval: float = 0.5,
         policy_dir: Path | None = None,
     ) -> None:
+        problem = interval_problem(poll_interval)
+        if problem is not None:
+            # Refused here, where nothing has been read or written yet, and
+            # not at the first wait, which comes after work was recorded.
+            raise EngineError(f"the poll interval {problem}")
         self.store = store
         self.worker = worker
         self.policy = list(policy)

@@ -15,9 +15,10 @@ from typing import Any
 from pilot.canonical import FormatError, strict_loads
 from pilot.conformance import run_conformance
 from pilot.contracts import check_record
+from pilot.controller.clock import MAX_POLL_SECONDS, interval_problem
 from pilot.controller.engine import Engine, EngineError, PreflightFailed, freeze
 from pilot.controller.state import LedgerError, State, replay
-from pilot.controller.store import CampaignStore, StoreError
+from pilot.controller.store import LEDGER_FILE, CampaignStore, StoreError
 from pilot.workers.sim import SimWorker
 
 EXIT_OK = 0
@@ -105,6 +106,10 @@ def _run(args: argparse.Namespace) -> int:
             config = strict_loads(Path(args.worker_config).read_bytes())
         except (OSError, FormatError) as exc:
             return _fail(f"{args.worker_config}: {exc}", EXIT_USAGE)
+    problem = interval_problem(args.poll_interval)
+    if problem:
+        # Before the directory exists: the first wait comes after work was recorded.
+        return _fail(f"--poll-interval {problem}", EXIT_USAGE)
     root = Path(args.dir)
     seed = args.seed if args.seed is not None else manifest["measurement"]["seeds"][0]
     binding = {
@@ -121,17 +126,34 @@ def _run(args: argparse.Namespace) -> int:
     return _execute(root, store, binding)
 
 
-def _open(directory: str) -> tuple[Path, CampaignStore, dict[str, Any]]:
-    root = Path(directory)
-    store = CampaignStore.open(root)
+def _binding(root: Path) -> dict[str, Any]:
+    """What ``run`` saved for ``resume``. Empty if it is missing or unreadable."""
     try:
         binding = json.loads((root / BINDING).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        binding = {}
-    return root, store, binding
+        return {}
+    return binding if isinstance(binding, dict) else {}
+
+
+def _open(directory: str) -> tuple[Path, CampaignStore, dict[str, Any]]:
+    root = Path(directory)
+    store = CampaignStore.open(root)
+    return root, store, _binding(root)
 
 
 def _resume(args: argparse.Namespace) -> int:
+    root = Path(args.dir)
+    binding = _binding(root)
+    # The saved interval is checked before the ledger is opened, the worker
+    # made or the policy started. A directory that holds no ledger is
+    # reported as that, below.
+    problem = interval_problem(binding.get("poll_interval", 0.5))
+    if problem and (root / LEDGER_FILE).is_file():
+        return _fail(
+            f'{args.dir}: "poll_interval" in {BINDING} {problem}. Nothing was started or '
+            "changed; correct the value in that file, then run 'pilot resume' again",
+            EXIT_USAGE,
+        )
     try:
         root, store, binding = _open(args.dir)
     except StoreError as exc:
@@ -267,7 +289,11 @@ def add_commands(commands: Any) -> None:
     run.add_argument("--seed", type=int, help="one of the manifest's seeds (default: the first)")
     run.add_argument("--worker-config", metavar="FILE", help="JSON settings of the simulation")
     run.add_argument(
-        "--poll-interval", type=float, default=0.5, metavar="SECONDS", help="between job polls"
+        "--poll-interval",
+        type=float,
+        default=0.5,
+        metavar="SECONDS",
+        help=f"between job polls: above 0, at most {MAX_POLL_SECONDS:g} (default 0.5)",
     )
     run.set_defaults(run=_run, takes_policy=True)
 
