@@ -1,0 +1,67 @@
+{
+  "schema": "pilot.job-report/v1",
+  "run": "run-0",
+  "graph": "signoff.0",
+  "promoted": true,
+  "checks": [
+    {
+      "name": "sta.setup",
+      "status": "pass"
+    },
+    {
+      "name": "sta.hold",
+      "status": "pass"
+    },
+    {
+      "name": "lec.rtl_netlist",
+      "status": "pass"
+    },
+    {
+      "name": "drc",
+      "status": "pass"
+    },
+    {
+      "name": "lvs",
+      "status": "pass"
+    },
+    {
+      "name": "antenna",
+      "status": "pass"
+    },
+    {
+      "name": "sta.setup",
+      "status": "pass"
+    }
+  ],
+  "measurements": [
+    {
+      "name": "effective_period",
+      "value": 6.146,
+      "unit": "ns",
+      "corner": "tt_025C_1v80",
+      "mode": "func"
+    },
+    {
+      "name": "setup_slack",
+      "value": 3.854,
+      "unit": "ns",
+      "corner": "tt_025C_1v80",
+      "mode": "func"
+    },
+    {
+      "name": "cell_area",
+      "value": 1690.37,
+      "unit": "um^2"
+    }
+  ],
+  "artifacts": [
+    {
+      "role": "netlist",
+      "digest": "sha256:05f33b72c51ce170d8164b25b1b649580c7a762632a5d496f5ffa344f566ae59",
+      "bytes": 37374
+    }
+  ],
+  "reports": [
+    "cal.0/flow/summary"
+  ]
+}

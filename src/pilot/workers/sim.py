@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from pilot.canonical import canonical_bytes, digest_bytes
-from pilot.workers.base import JobSpec, JobStatus, LeaseConflict, WorkerError
+from pilot.workers.base import REPORT, JobSpec, JobStatus, LeaseConflict, WorkerError
 
 FAULTS = (
     "fail",  # the job fails; "code" and "transient" describe how
@@ -252,6 +252,7 @@ class SimWorker:
                 if metric["name"] == fault["metric"]:
                     metric.update(value=fault["value"], unit=fault["unit"])
         report = {
+            "schema": REPORT,
             "run": f"run-{record['seed']}",
             "graph": f"g-{attempt}",
             "promoted": fault.get("kind") != "no_promotion",

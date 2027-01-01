@@ -1,0 +1,253 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sipath-pilot:v1:calibration",
+  "title": "pilot.calibration/v1",
+  "description": "The measured noise floor of one fixture under one toolchain (plan section 4, A5). In each thread profile the same frozen baseline is run several times at one seed and once at each of several other seeds, every run fresh. The report keeps every raw value, the two ranges per metric and per profile, and the gating tolerance of the composite log gain. A task cites the report by digest, and the objective's tolerance is the report's gating tolerance for the task's own thread profile. Profiles are never pooled.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "id", "created", "contracts", "fixture", "objective", "resolution", "plan", "profiles", "between_profiles", "gating"],
+  "properties": {
+    "schema": { "const": "pilot.calibration/v1" },
+    "id": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+    "created": { "$ref": "urn:sipath-pilot:v1:common#/$defs/timestamp" },
+    "contracts": { "$ref": "urn:sipath-pilot:v1:common#/$defs/contracts" },
+    "fixture": {
+      "description": "What was measured. Digests of the task and platform records the runs were made under, with their tolerance members cleared: the report cannot cite a manifest that cites the report.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "platform", "task", "worker", "config"],
+      "properties": {
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "digest", "top"],
+          "properties": {
+            "id": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+            "digest": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" },
+            "top": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" }
+          }
+        },
+        "platform": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "version", "digest"],
+          "properties": {
+            "id": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+            "version": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+            "digest": { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" }
+          }
+        },
+        "task": {
+          "description": "Digest of the task record with its tolerance report set to null.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        },
+        "worker": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+        "config": {
+          "description": "The knob settings of the baseline that was run. Empty means the defaults.",
+          "type": "object",
+          "propertyNames": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+          "additionalProperties": { "type": ["number", "boolean", "string"] }
+        }
+      }
+    },
+    "objective": {
+      "description": "The costs whose mean log ratio is the composite gain, as in the campaign manifest.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/condition" }
+    },
+    "resolution": {
+      "description": "Reporting resolution per metric name, in the metric's unit, as in the campaign manifest.",
+      "type": "object",
+      "propertyNames": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+      "additionalProperties": { "type": "number", "exclusiveMinimum": 0 }
+    },
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["threads", "repeats", "repeated_seed", "other_seeds"],
+      "properties": {
+        "threads": {
+          "description": "The thread profiles, the intended one first.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/positive" }
+        },
+        "repeats": { "type": "integer", "minimum": 2, "maximum": 1000 },
+        "repeated_seed": { "type": "integer" },
+        "other_seeds": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "integer" } }
+      }
+    },
+    "profiles": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threads", "execution", "reference", "runs", "metrics", "log_gain"],
+        "properties": {
+          "threads": { "$ref": "urn:sipath-pilot:v1:common#/$defs/positive" },
+          "execution": {
+            "description": "The effective execution environment of this profile, as the worker reported it.",
+            "$ref": "urn:sipath-pilot:v1:execution"
+          },
+          "reference": {
+            "description": "The first scheduled run of the repeated seed. Null if that run produced no usable costs, which leaves the composite uncalibrated.",
+            "oneOf": [
+              { "type": "null" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["index", "run", "costs"],
+                "properties": {
+                  "index": { "$ref": "urn:sipath-pilot:v1:common#/$defs/count" },
+                  "run": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+                  "costs": { "type": "array", "items": { "$ref": "#/$defs/value" } }
+                }
+              }
+            ]
+          },
+          "runs": {
+            "description": "Every execution, in the order it was scheduled, including the ones that failed.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["index", "seed", "repeat", "job", "state", "usable", "run", "threads", "wall_seconds", "report", "measurements", "log_gain"],
+              "properties": {
+                "index": { "$ref": "urn:sipath-pilot:v1:common#/$defs/count" },
+                "seed": { "type": "integer" },
+                "repeat": { "$ref": "urn:sipath-pilot:v1:common#/$defs/count" },
+                "job": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+                "state": { "enum": ["succeeded", "failed", "cancelled"] },
+                "code": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+                "usable": {
+                  "description": "Whether the run succeeded and every required check of the task passed.",
+                  "type": "boolean"
+                },
+                "run": { "oneOf": [{ "type": "null" }, { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" }] },
+                "threads": {
+                  "description": "The thread count the run itself recorded. Null if it recorded none.",
+                  "oneOf": [{ "type": "null" }, { "$ref": "urn:sipath-pilot:v1:common#/$defs/positive" }]
+                },
+                "wall_seconds": { "oneOf": [{ "type": "null" }, { "type": "number", "minimum": 0 }] },
+                "report": {
+                  "description": "Digest of the job report the values were read from.",
+                  "oneOf": [{ "type": "null" }, { "$ref": "urn:sipath-pilot:v1:common#/$defs/digest" }]
+                },
+                "measurements": { "type": "array", "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/metric" } },
+                "log_gain": {
+                  "description": "Composite log gain of this run against the profile's reference. Null if either lacks a cost.",
+                  "oneOf": [{ "type": "null" }, { "type": "number" }]
+                }
+              }
+            }
+          },
+          "metrics": {
+            "description": "The two ranges of each measured metric. The repeat range spans the same-seed runs. The seed range spans the first run of each seed.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["metric", "unit", "calibrated", "repeat_range", "seed_range", "resolution", "tolerance"],
+              "properties": {
+                "metric": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+                "unit": { "type": "string", "minLength": 1, "maxLength": 32 },
+                "corner": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+                "mode": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+                "workload": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+                "calibrated": {
+                  "description": "False if any scheduled run lacks the value. The ranges are then null.",
+                  "type": "boolean"
+                },
+                "repeat_range": { "oneOf": [{ "type": "null" }, { "type": "number", "minimum": 0 }] },
+                "seed_range": { "oneOf": [{ "type": "null" }, { "type": "number", "minimum": 0 }] },
+                "resolution": {
+                  "description": "The manifest's reporting resolution for the metric. Null if it states none.",
+                  "oneOf": [{ "type": "null" }, { "type": "number", "exclusiveMinimum": 0 }]
+                },
+                "tolerance": {
+                  "description": "The larger of the two ranges and the resolution. Null if not calibrated.",
+                  "oneOf": [{ "type": "null" }, { "type": "number", "minimum": 0 }]
+                }
+              }
+            }
+          },
+          "log_gain": { "$ref": "#/$defs/noise" }
+        }
+      }
+    },
+    "between_profiles": {
+      "description": "How the profiles differ, reported apart from the noise within a profile: the composite log gain of each other profile's reference against the first profile's.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threads", "against", "log_gain"],
+        "properties": {
+          "threads": { "$ref": "urn:sipath-pilot:v1:common#/$defs/positive" },
+          "against": { "$ref": "urn:sipath-pilot:v1:common#/$defs/positive" },
+          "log_gain": { "oneOf": [{ "type": "null" }, { "type": "number" }] }
+        }
+      }
+    },
+    "gating": {
+      "description": "What a manifest binds: the log-gain tolerance of each thread profile. A manifest takes the entry of its own thread count. Null marks a profile whose composite is not calibrated, under which nothing can be ranked.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["threads", "log_gain"],
+        "properties": {
+          "threads": { "$ref": "urn:sipath-pilot:v1:common#/$defs/positive" },
+          "log_gain": { "oneOf": [{ "type": "null" }, { "type": "number", "minimum": 0 }] }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "condition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["metric", "unit"],
+      "properties": {
+        "metric": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "corner": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+        "mode": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+        "workload": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" }
+      }
+    },
+    "value": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["metric", "unit", "value"],
+      "properties": {
+        "metric": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "corner": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+        "mode": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+        "workload": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+        "value": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "noise": {
+      "description": "The noise of the composite log gain in one profile.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["calibrated", "repeat_range", "seed_range", "resolution", "tolerance"],
+      "properties": {
+        "calibrated": { "type": "boolean" },
+        "repeat_range": { "oneOf": [{ "type": "null" }, { "type": "number", "minimum": 0 }] },
+        "seed_range": { "oneOf": [{ "type": "null" }, { "type": "number", "minimum": 0 }] },
+        "resolution": {
+          "description": "The log gain one resolution step of every cost amounts to at the reference.",
+          "oneOf": [{ "type": "null" }, { "type": "number", "minimum": 0 }]
+        },
+        "tolerance": { "oneOf": [{ "type": "null" }, { "type": "number", "minimum": 0 }] }
+      }
+    }
+  }
+}

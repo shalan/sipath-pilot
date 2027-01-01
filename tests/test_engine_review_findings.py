@@ -465,6 +465,7 @@ def test_06_a_report_that_contradicts_itself_is_refused_in_either_order(tmp_path
     checks = [*checks, denial] if order == "pass_first" else [denial, *checks]
     assert "more than once" in report_problem(
         {
+            "schema": "pilot.job-report/v1",
             "run": "r",
             "graph": "g",
             "promoted": True,
@@ -490,6 +491,7 @@ def test_06_a_check_stated_per_corner_passes_only_if_every_corner_passes():
     slow = {"name": "sta.setup", "corner": "ss", "status": "fail"}
     for checks in ([fast, slow], [slow, fast]):
         report = {
+            "schema": "pilot.job-report/v1",
             "run": "r",
             "graph": "g",
             "promoted": True,
@@ -510,6 +512,7 @@ def test_06_a_measurement_stated_twice_is_refused_too():
         {"name": "cell_area", "value": 2.0, "unit": "um^2"},
     ]
     report = {
+        "schema": "pilot.job-report/v1",
         "run": "r",
         "graph": "g",
         "promoted": True,

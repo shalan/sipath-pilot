@@ -477,7 +477,123 @@ def check_redaction(redaction: Mapping[str, Any]) -> list[Issue]:
     return []
 
 
+_CONDITIONS = ("corner", "mode", "workload")
+
+
+def check_job_report(report: Mapping[str, Any]) -> list[Issue]:
+    """A check or a measurement stated twice is ambiguous, whether or not the two agree."""
+    out: list[Issue] = []
+    seen: set[Any] = set()
+    for index, check in enumerate(report["checks"]):
+        identity = (check["name"], check.get("corner"), check.get("mode"))
+        if identity in seen:
+            out.append(_issue("duplicate_check", ("checks", index), "is stated more than once"))
+        seen.add(identity)
+    seen = set()
+    for index, metric in enumerate(report["measurements"]):
+        identity = (metric["name"], *(metric.get(member) for member in _CONDITIONS))
+        if identity in seen:
+            out.append(
+                _issue("duplicate_measurement", ("measurements", index), "is stated more than once")
+            )
+        seen.add(identity)
+    return out
+
+
+def _noise(noise: Mapping[str, Any], base: tuple[Any, ...]) -> list[Issue]:
+    """A tolerance is the larger of the two ranges and the resolution, or nothing at all."""
+    ranges = (noise["repeat_range"], noise["seed_range"])
+    measured = all(value is not None for value in ranges)
+    if noise["calibrated"] != measured:
+        return [_issue("calibrated_mismatch", (*base, "calibrated"), "disagrees with the ranges")]
+    expected = max(*ranges, noise["resolution"] or 0.0) if measured else None
+    if noise["tolerance"] != expected:
+        return [
+            _issue(
+                "tolerance_mismatch",
+                (*base, "tolerance"),
+                "is not the larger of the two ranges and the resolution",
+            )
+        ]
+    return []
+
+
+def check_calibration(report: Mapping[str, Any]) -> list[Issue]:
+    out = _timestamps(report, ("created",))
+    plan, profiles = report["plan"], report["profiles"]
+    if [profile["threads"] for profile in profiles] != plan["threads"]:
+        out.append(_issue("profile_mismatch", ("profiles",), "are not the planned thread profiles"))
+    if plan["repeated_seed"] in plan["other_seeds"]:
+        out.append(_issue("duplicate_seed", ("plan", "other_seeds"), "repeat the repeated seed"))
+    scheduled = [(plan["repeated_seed"], n) for n in range(int(plan["repeats"]))]
+    scheduled += [(seed, 0) for seed in plan["other_seeds"]]
+    for index, profile in enumerate(profiles):
+        base: tuple[Any, ...] = ("profiles", index)
+        if profile["execution"]["threads_per_trial"] != profile["threads"]:
+            out.append(
+                _issue("thread_mismatch", (*base, "execution"), "ran at another thread count")
+            )
+        if profile["execution"]["recorded"] != "effective":
+            out.append(
+                _issue("declared_environment", (*base, "execution"), "must be the effective one")
+            )
+        runs = profile["runs"]
+        if [(run["index"], run["seed"], run["repeat"]) for run in runs] != [
+            (number, seed, repeat) for number, (seed, repeat) in enumerate(scheduled[: len(runs)])
+        ]:
+            out.append(_issue("schedule_mismatch", (*base, "runs"), "are not the planned runs"))
+        for number, run in enumerate(runs):
+            if run["usable"] and (run["state"] != "succeeded" or run["report"] is None):
+                out.append(
+                    _issue("unusable_run", (*base, "runs", number, "usable"), "has no result")
+                )
+            if run["threads"] is not None and run["threads"] != profile["threads"]:
+                out.append(
+                    _issue(
+                        "thread_mismatch",
+                        (*base, "runs", number, "threads"),
+                        "is not the profile's thread count",
+                    )
+                )
+        reference = profile["reference"]
+        if reference is not None and (reference["index"] != 0 or not runs or not runs[0]["usable"]):
+            out.append(
+                _issue(
+                    "reference_mismatch",
+                    (*base, "reference"),
+                    "must be the first scheduled run, and usable",
+                )
+            )
+        complete = len(runs) == len(scheduled) and all(run["usable"] for run in runs)
+        noise = profile["log_gain"]
+        if noise["calibrated"] and (not complete or reference is None):
+            out.append(
+                _issue(
+                    "calibrated_without_runs",
+                    (*base, "log_gain", "calibrated"),
+                    "needs every planned run and a reference",
+                )
+            )
+        out.extend(_noise(noise, (*base, "log_gain")))
+        for number, metric in enumerate(profile["metrics"]):
+            if metric["calibrated"] and not complete:
+                out.append(
+                    _issue(
+                        "calibrated_without_runs",
+                        (*base, "metrics", number, "calibrated"),
+                        "needs every planned run",
+                    )
+                )
+            out.extend(_noise(metric, (*base, "metrics", number)))
+    gating = [(entry["threads"], entry["log_gain"]) for entry in report["gating"]]
+    if gating != [(p["threads"], p["log_gain"]["tolerance"]) for p in profiles]:
+        out.append(_issue("gating_mismatch", ("gating",), "is not the tolerance of each profile"))
+    return out
+
+
 CHECKS: Mapping[str, Callable[[Mapping[str, Any]], list[Issue]]] = {
+    "pilot.job-report/v1": check_job_report,
+    "pilot.calibration/v1": check_calibration,
     "pilot.task/v1": check_task,
     "pilot.platform/v1": check_platform,
     "pilot.execution/v1": check_execution,

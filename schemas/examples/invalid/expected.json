@@ -35,6 +35,72 @@
     "code": "required",
     "pointer": ""
   },
+  "calibration-calibrated-with-a-failed-run.json": {
+    "base": "calibration-uncalibrated-profile",
+    "stage": "semantic",
+    "code": "semantic.calibrated_without_runs",
+    "pointer": "/profiles/1/log_gain/calibrated"
+  },
+  "calibration-declared-environment.json": {
+    "base": "calibration",
+    "stage": "semantic",
+    "code": "semantic.declared_environment",
+    "pointer": "/profiles/0/execution"
+  },
+  "calibration-gating-not-the-profile.json": {
+    "base": "calibration",
+    "stage": "semantic",
+    "code": "semantic.gating_mismatch",
+    "pointer": "/gating"
+  },
+  "calibration-negative-range.json": {
+    "base": "calibration",
+    "stage": "schema",
+    "code": "minimum",
+    "pointer": "/profiles/0/log_gain/seed_range"
+  },
+  "calibration-profile-at-other-threads.json": {
+    "base": "calibration",
+    "stage": "semantic",
+    "code": "semantic.thread_mismatch",
+    "pointer": "/profiles/1/execution"
+  },
+  "calibration-profiles-not-the-plan.json": {
+    "base": "calibration",
+    "stage": "semantic",
+    "code": "semantic.profile_mismatch",
+    "pointer": "/profiles"
+  },
+  "calibration-reference-not-the-first-run.json": {
+    "base": "calibration",
+    "stage": "semantic",
+    "code": "semantic.reference_mismatch",
+    "pointer": "/profiles/0/reference"
+  },
+  "calibration-run-at-other-threads.json": {
+    "base": "calibration",
+    "stage": "semantic",
+    "code": "semantic.thread_mismatch",
+    "pointer": "/profiles/0/runs/3/threads"
+  },
+  "calibration-runs-out-of-schedule.json": {
+    "base": "calibration",
+    "stage": "semantic",
+    "code": "semantic.schedule_mismatch",
+    "pointer": "/profiles/0/runs"
+  },
+  "calibration-tolerance-below-the-ranges.json": {
+    "base": "calibration",
+    "stage": "semantic",
+    "code": "semantic.tolerance_mismatch",
+    "pointer": "/profiles/0/log_gain/tolerance"
+  },
+  "calibration-without-profiles.json": {
+    "base": "calibration",
+    "stage": "schema",
+    "code": "minItems",
+    "pointer": "/profiles"
+  },
   "campaign-broker-without-endpoints.json": {
     "base": "campaign-model-backed",
     "stage": "schema",
@@ -166,6 +232,48 @@
     "stage": "schema",
     "code": "minimum",
     "pointer": "/threads_per_trial"
+  },
+  "job-report-artifact-without-digest.json": {
+    "base": "job-report",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/artifacts/0"
+  },
+  "job-report-check-stated-twice.json": {
+    "base": "job-report",
+    "stage": "semantic",
+    "code": "semantic.duplicate_check",
+    "pointer": "/checks/6"
+  },
+  "job-report-extra-member.json": {
+    "base": "job-report",
+    "stage": "schema",
+    "code": "additionalProperties",
+    "pointer": ""
+  },
+  "job-report-measurement-stated-twice.json": {
+    "base": "job-report",
+    "stage": "semantic",
+    "code": "semantic.duplicate_measurement",
+    "pointer": "/measurements/3"
+  },
+  "job-report-measurement-without-unit.json": {
+    "base": "job-report",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/measurements/0"
+  },
+  "job-report-unknown-status.json": {
+    "base": "job-report",
+    "stage": "schema",
+    "code": "enum",
+    "pointer": "/checks/0/status"
+  },
+  "job-report-without-contract.json": {
+    "base": "job-report",
+    "stage": "schema",
+    "code": "format.unknown_schema",
+    "pointer": "/schema"
   },
   "ledger-event-altered-payload.json": {
     "base": "ledger-event-1",

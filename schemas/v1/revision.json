@@ -1,7 +1,7 @@
 {
   "contracts": "v1",
   "status": "provisional",
-  "revision": 4,
+  "revision": 5,
   "history": [
     {
       "revision": 1,
@@ -22,6 +22,11 @@
       "revision": 4,
       "digest": "sha256:343a9d8d894195ca1b1e681f9a1cb7cbaf9bfcd42beac81fdce4f7ca17472c73",
       "summary": "Review of PR A2. Campaign: each objective cost states its metric, unit and conditions. Common: workload on a metric. Result: mandatory origin, request required unless the origin is the baseline. Ledger event: no_retry, content and truncated in completion, fatal in rejection, reissue_of in observation, reason in a quarantine, job and reply completions held to their own shape."
+    },
+    {
+      "revision": 5,
+      "digest": "sha256:a0a297d8708e81e29438809f4574756a4bbcb9f3cb60d6a4c8510c0c392ecd77",
+      "summary": "SiPath worker (PR A3). New: pilot.job-report/v1, the report a worker hands back for a job, which both workers now state and the engine holds them to. New: pilot.calibration/v1, the measured noise floor a task cites by digest. No existing contract changed."
     }
   ]
 }

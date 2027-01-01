@@ -22,6 +22,8 @@ OPEN_BY_DESIGN = {
     ("campaign", "sampling"),
     ("result", "settings"),
     ("ledger-event", "config"),
+    ("calibration", "config"),
+    ("calibration", "resolution"),
     # Payloads of the kinds written by later components: charge, final_grade, export.
     ("ledger-event", "payload"),
 }
