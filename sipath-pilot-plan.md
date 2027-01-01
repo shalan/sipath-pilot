@@ -4,7 +4,7 @@
 
 ## 1. Decision brief
 
-**Proposed repository** `shalan/sipath-pilot`
+**Repository** `shalan/sipath-pilot`
 
 A separate, model-independent workbench for taking existing RTL to verified GDS and measuring which engineering decisions improve power, performance and area.
 
@@ -253,7 +253,7 @@ Use the 24 digital SKY130 tasks as a candidate pool. Pilot's question is how wel
 | gcd | 1.1 ns | Small control and datapath example. Compare work latency, including the number of cycles. |
 | uart | 10.0 ns | Check behavior around gated clocks. The selected solution maps an explicit clock-gate wrapper. |
 | EF_QSPI_XIP_CTRL | 2.8 ns | Stress clock gating, latches and library dependencies. Include a scan-ready derivative later. |
-| cv32e40p | 4.0 ns | Stress runtime, processor interfaces and large reports. Admit only after baseline qualification. |
+| cv32e40p | 12.0 ns | Stress runtime, processor interfaces and large reports. Admit only after baseline qualification. |
 
 ### Freeze the fixture before optimization
 
@@ -633,7 +633,7 @@ These upstream snapshots define the interfaces reviewed for this proposal. Pin e
 
 | Item | Recommended decision |
 | --- | --- |
-| Repository | Use shalan/sipath-pilot, with Apache-2.0 for original code. Prepare a local working tree after approval. Public release should contain only approved source, fixtures and documentation. |
+| Repository | Use shalan/sipath-pilot, with Apache-2.0 for original code. It currently holds only this plan. Add implementation code after approval. Public release should contain only approved source, fixtures and documentation. |
 | Architecture | TypeScript controller, Pi model adapter, SiPath MCP, isolated Python tools, SQLite and an independent evidence grader. |
 | Scope | Approve the eight phases as a roadmap. Authorize only the offline Phase A implementation initially. Keep the four model families unranked until measured. |
 | Data and spend | Authorize no paid usage by default. Keep Horizon32 local. Decide publication and provider budgets explicitly before those activities. |
@@ -665,4 +665,4 @@ Supported commands and implementation limits to verify per release. [UPF referen
 What the hierarchical and quiet-neighbor experiments can establish. [Timing](https://github.com/shalan/sipath/blob/5d7c2aa8ce5a036eebf5262ee31ac2356ca4a794/docs/hierarchical-timing.md) · [Coupling](https://github.com/shalan/sipath/blob/5d7c2aa8ce5a036eebf5262ee31ac2356ca4a794/docs/openframe-coupling.md)
 
 > **Status**  
-> This document is a planning artifact. No repository, ticket, branch, paid experiment or upstream change has been created as part of the proposal.
+> This document is a planning artifact. The repository exists and holds only this plan. No implementation code, ticket, paid experiment or upstream change has been created as part of the proposal.
