@@ -244,16 +244,16 @@ The same behaviour is then shown against real SiPath by `tests/test_sipath_live.
 
 ## Upstream gaps
 
-None of these blocks Phase A. Each is recorded as an issue labelled `upstream-gap`.
+None of these blocks Phase A. Each is recorded as an issue labelled `upstream-gap`, holding the text to file against SiPath.
 
-| Gap | Effect here |
-| --- | --- |
-| No MCP tool reports a run's provenance before a step has run. | Preflight runs the first step of the flow to learn the environment. |
-| A step's job ends `failed` both when every attempt failed and when the step could not be run, with no classification. | The worker infers which from whether an attempt was recorded. |
-| SiPath adjusts a parameter it cannot honour without reporting it as such. | The worker compares asked, recorded and used values for the parameters it knows an echo metric for. Only `place.density` has one. |
-| No CPU time per attempt. | `cpu_seconds` is unreported, and a CPU-time budget is refused. |
-| The MCP server goes on running a step after its client disconnects. | The runner ends the server's process group and the run's containers itself. |
-| No process exit status of a tool over MCP. | `exit_code` is never reported. |
+| Gap | Effect here | Issue |
+| --- | --- | --- |
+| No MCP tool reports a run's provenance before a step has run. | Preflight runs the first step of the flow to learn the environment. | #26 |
+| A step's job ends `failed` both when every attempt failed and when the step could not be run, with no classification. | The worker infers which from whether an attempt was recorded. | #27 |
+| No process exit status of a tool over MCP. | `exit_code` is never reported. | #27 |
+| SiPath adjusts a parameter it cannot honour without reporting it as such. | The worker compares asked, recorded and used values for the parameters it knows an echo metric for. Only `place.density` has one. | #28 |
+| No CPU time per attempt. | `cpu_seconds` is unreported, and a CPU-time budget is refused. | #29 |
+| The MCP server goes on running a step after its client disconnects. | The runner ends the server's process group and the run's containers itself. | #29 |
 
 ## Known limitations
 
