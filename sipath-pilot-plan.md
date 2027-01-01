@@ -148,9 +148,11 @@ Recover from the lease, job record, work directory, graph and tuning.json. Reatt
 
 Use a calibration manifest per fixture and toolchain. At the intended thread count and one alternative, run the same frozen baseline five times at one seed, then once at four other seeds. This gives 18 fresh executions in two distinct thread profiles. Disable cache reuse. Save run IDs, units, failures, actual thread settings and raw values.
 
-For each ranked metric, store the maximum absolute difference among the five same-seed repeats, bounded below by reporting resolution. Compute the same range for composite log gain. This range estimates repeatability. Report statistical uncertainty separately. Report seed sensitivity and differences between thread counts separately. Never pool the profiles. Require all calibration measurements or mark the metric uncalibrated.
+For each ranked metric and thread profile, store two ranges. The repeat range is the maximum absolute difference among the five same-seed repeats. The seed range is the maximum absolute difference among the five seeds, using the first repeat for the repeated seed. Compute both for composite log gain. The repeat range estimates repeatability and the seed range estimates seed sensitivity. Report them separately.
 
-Link the frozen calibration report to the scored manifest by digest. Keep hidden-trace calibration data with the grader. Repeat on every new fixture and whenever hardware class, thread profile, tool image, PDK, library, workload or scoring definition changes. Use matched seeds across arms. Require gains above the relevant log-gain tolerance to replace the incumbent. Apply signoff limits exactly even inside the measured noise band.
+The gating tolerance is the larger of the two ranges, bounded below by reporting resolution. A deterministic flow has a repeat range of zero, so the seed range then sets the gate. Every noise gate in §§6, 15 and 19 uses the gating tolerance. Report statistical uncertainty and differences between thread counts separately. Never pool the profiles. Require all calibration measurements or mark the metric uncalibrated.
+
+Link the frozen calibration report to the scored manifest by digest. Keep hidden-trace calibration data with the grader. Repeat on every new fixture and whenever hardware class, thread profile, tool image, PDK, library, workload or scoring definition changes. Use matched seeds across arms. Require gains above the gating log-gain tolerance to replace the incumbent. Apply signoff limits exactly even inside the measured noise band.
 
 ### A6. Prove portability and recovery
 
@@ -324,7 +326,19 @@ Pin IC-ATLAS revision 52a3e3c, task and source hashes. Select one complete RTL t
 
 Size the comparison in §15 before designing the split. Build a provenance register keyed by source IP, architecture, generator and structural similarity. Group all derived RTL, wrappers, width or depth changes, renamed signals and new workload variants with the parent. Merge uncertain relatives conservatively. Repeats and variants never increase the independent family count.
 
-Reserve the four examples for development. Use disjoint families for training, validation and the sealed comparison. Recruit additional independent designs beyond IC-ATLAS. The primary set contains unpublished tasks, privately generated variants of reserved designs, private workloads and unpublished reference solutions. Exclude any family used to develop a policy, select a model or seed retrieval.
+Reserve the four examples for development. Use disjoint families for training, validation and the sealed comparison. Recruit additional independent designs beyond IC-ATLAS. The primary set contains unpublished tasks, private workloads and unpublished reference solutions. Private variants of a design held for the sealed set stay within its family. Exclude any family used to develop a policy, select a model or seed retrieval, including every variant of the four development examples.
+
+### Source the families before scheduling G
+
+IC-ATLAS cannot supply the sealed set: its 24 tasks are public and four are reserved for development. The plan needs at least 36 sealed families (§15), the validation families for §14, at least four memory-source families (§16) and the four development examples, all mutually disjoint. Declare the validation family count when the register opens.
+
+| Register item | What to record before Phase G is scheduled |
+| --- | --- |
+| Candidate sources | Open-source IP with no published implementation flow on the target platform, internal blocks cleared for private use, and outputs of distinct generators. Assess each source for licence, provenance and public exposure. |
+| Qualification work | Per family: a reproduced baseline, visible and held-out workloads, a grader-owned reference, a frozen grading SDC and a tolerance report from §4. |
+| Cost | Measure the effort and compute to qualify one family on the four development examples during B. Multiply by the required count and report the total. |
+| Owner | The project owner names one person responsible for the register and its exclusions. |
+| Checkpoint | Count qualified families by split at decision B and again at decision C (§19). Schedule the sealed run only when the frozen target is met. |
 
 > **Entry rule**
 >
@@ -513,7 +527,7 @@ For the controlled comparison turn provider-specific constrained sampling off ev
 
 Select a generalist and role assignments on validation families only. Freeze the selection rule, prompts, evidence and fallbacks before testing. Compare a single generalist, that same model in multiple roles and a mixed team. Use one shared budget per team. Resolve competing suggestions with measured, isolated forks.
 
-For a controlled harness comparison, hold the model build, endpoint, system task, context allowance, sampling, tools, observations and budget fixed. Swap only the Pi process for a second independent harness over §5. Run both on matched seeds. Then hold the harness fixed and vary the model. Record any unavoidable prompt formatting differences. Publish these paired contrasts separately from the team result.
+For a controlled harness comparison, hold the model build, endpoint, system task, context allowance, sampling, tools, observations and budget fixed. Swap only the Pi process for a second independent harness over §5. Choose that harness before freezing the model and prompts. It must be implemented independently of Pi, speak the §5 protocol directly or through the optional MCP facade, pass the conformance suite and accept the same tools and sampling settings. Record its name and revision in the manifest. If no harness qualifies, report the harness comparison as unavailable. Run both on matched seeds. Then hold the harness fixed and vary the model. Record any unavoidable prompt formatting differences. Publish these paired contrasts separately from the team result.
 
 ### G4. Account for every attempted action
 
@@ -646,6 +660,8 @@ An episode pairs a policy, fixture, seed and budget. Start fresh at each tier. U
 | 32, optional | 96 | 384 | 72 + 112 | 5,888 |
 
 The first three tiers total 552 episodes and at most 4,784 promotions. These totals exclude qualification, independent grades, confirmation reruns, role cases and the sealed test. A default policy may stop early. Schedule the two- and eight-evaluation tiers first. Review §19 before expanding. Record unrun tiers as missing.
+
+Independent grades have their own ceiling. An incumbent update needs one L1 development regrade and each promotion can update the incumbent at most once. Each episode also has one final L1 grade. The first three tiers therefore need at most 4,784 + 552 = 5,336 L1 regrades. Measure the cost of one L1 regrade on each fixture when it is qualified and add it to the estimate before approving a tier.
 
 ### Make the tuner comparison meaningful
 
@@ -795,15 +811,19 @@ The earlier 20-36 engineer-week estimate predates these controls. Re-estimate af
 
 ### Decision after B, repeated after C
 
-The project owner records a go/no-go or rescope decision with results, cost, coverage, noise and unresolved defects. Freeze the gate and the choice of generalist on validation data first. Use the four development fixtures, two matched seeds and the eight-promotion equal-spend tier. The two-promotion runs are diagnostic only.
+The project owner records a go/no-go or rescope decision with results, cost, coverage, noise, the qualified family count from §8 and unresolved defects. Use the four development fixtures, two matched seeds and the eight-promotion equal-spend tier. The two-promotion runs are diagnostic only.
+
+No separate validation families exist at this stage, so select and score on different seeds. Freeze the gate, the selection rule and the seed roles before the post-B runs. On one seed, choose the generalist with the highest mean delivered log improvement across the four fixtures. Score that choice against its comparator on the other seed. Swap the seeds and repeat. Average the two scored differences for each fixture. A generalist is never scored on the runs that selected it. After the decision, carry forward the generalist chosen on both seeds together.
+
+Assemble the mixed team from the core role cases in §14 and freeze its assignments before any post-B full run. The role cases are separate from the full runs. If they have not run, declare the assignments in advance and label the team comparison provisional.
 
 | Decision question | Comparison | Evidence for expansion |
 | --- | --- | --- |
-| Does a learned policy help? | Validation-selected generalist versus a seeded Optuna control on shared physical knobs. | A repeatable gain above the declared tolerance under the rule below. |
+| Does a learned policy help? | Generalist selected on the other seed versus a seeded Optuna control on shared physical knobs. | A repeatable gain above the declared tolerance under the rule below. |
 | Do specialists help? | Mixed team versus that generalist, with the same harness and memory condition. | The same rule with no lower qualification rate or extra budget. |
 | Does memory help? | Post-C transfer versus cold on matched generalists. Repeat the first two comparisons with matched access to transfer evidence. | Gains on new families. Exact reuse alone cannot justify a transfer claim. |
 
-For each comparison require all four qualified fixtures and a matched, usable control. Require a higher mean delivered log improvement than the comparator by more than the calibrated tolerance on at least three of four fixtures, a positive equal-fixture mean difference and no lower overall qualification rate. Apply the more conservative matched tolerance. Check actual spend against the common cap. These are engineering decisions on development data, with no claim of statistical significance.
+For each comparison require all four qualified fixtures and a matched, usable control. Require a higher mean delivered log improvement than the comparator by more than the gating tolerance from §4 on at least three of four fixtures, a positive equal-fixture mean difference and no lower overall qualification rate. Apply the more conservative matched tolerance. Check actual spend against the common cap. These are engineering decisions on development data, with no claim of statistical significance.
 
 ### What changes after the decision?
 
