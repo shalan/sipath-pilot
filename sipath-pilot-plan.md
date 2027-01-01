@@ -148,9 +148,13 @@ Recover from the lease, job record, work directory, graph and tuning.json. Reatt
 
 Use a calibration manifest per fixture and toolchain. At the intended thread count and one alternative, run the same frozen baseline five times at one seed, then once at four other seeds. This gives 18 fresh executions in two distinct thread profiles. Disable cache reuse. Save run IDs, units, failures, actual thread settings and raw values.
 
-For each ranked metric and thread profile, store two ranges. The repeat range is the maximum absolute difference among the five same-seed repeats. The seed range is the maximum absolute difference among the five seeds, using the first repeat for the repeated seed. Compute both for composite log gain. The repeat range estimates repeatability and the seed range estimates seed sensitivity. Report them separately.
+For each metric and thread profile, report two ranges separately. The repeat range is the maximum minus the minimum across the five same-seed runs. The seed range is the maximum minus the minimum across the five seeds, taking the first scheduled run for each.
 
-The gating tolerance is the larger of the two ranges, bounded below by reporting resolution. A deterministic flow has a repeat range of zero, so the seed range then sets the gate. Every noise gate in §§6, 15 and 19 uses the gating tolerance. Report statistical uncertainty and differences between thread counts separately. Never pool the profiles. Require all calibration measurements or mark the metric uncalibrated.
+For composite log gain, use one fixed reference per fixture, toolchain, thread profile and workload. Preselect the first scheduled run of the repeated seed. Record its run ID and qualified energy, performance and area costs in the calibration report. This reference is one of the nine runs in each profile.
+
+Apply §15.2 to each of the nine runs with the same reference costs in the numerator and the measured run's costs in the denominator. Compute both ranges over those nine log gains using the subsets above. Only the reference run has zero gain by construction. Using each run as its own reference would hide all variation. Missing or invalid costs leave composite noise uncalibrated.
+
+The gating tolerance is the larger of the two ranges, bounded below by reporting resolution. For deterministic repeats, the seed range and reporting resolution still apply. Every noise gate in §§6, 15 and 19 uses the gating tolerance. Report statistical uncertainty and differences between thread counts separately. Never pool the profiles. Require all calibration measurements or mark the metric uncalibrated.
 
 Link the frozen calibration report to the scored manifest by digest. Keep hidden-trace calibration data with the grader. Repeat on every new fixture and whenever hardware class, thread profile, tool image, PDK, library, workload or scoring definition changes. Use matched seeds across arms. Require gains above the gating log-gain tolerance to replace the incumbent. Apply signoff limits exactly even inside the measured noise band.
 
@@ -502,7 +506,7 @@ Inject a wrong clamp polarity, a scan chain through a powered-down region, lost 
 
 **Phase G / Model evaluation**
 
-Compare Claude, GPT, Kimi and Qwen with the same observations, permitted actions, tools and aggregate limits. Separate model quality from adapter behavior and orchestration. Validate the core roles after B. Add DFT and power-intent roles only when their fixtures qualify.
+Compare Claude, GPT, Kimi and Qwen with the same observations, permitted actions, tools and aggregate limits. Separate model quality from adapter behavior and orchestration. Use §19 for preliminary decisions after B and C. Add DFT and power-intent roles only when their fixtures qualify.
 
 ### G1. Qualify and pin each endpoint
 
@@ -525,7 +529,9 @@ For the controlled comparison turn provider-specific constrained sampling off ev
 
 ### G3. Separate the model from the harness
 
-Select a generalist and role assignments on validation families only. Freeze the selection rule, prompts, evidence and fallbacks before testing. Compare a single generalist, that same model in multiple roles and a mixed team. Use one shared budget per team. Resolve competing suggestions with measured, isolated forks.
+For Phase G, select the generalist and all specialists afresh using only the validation families registered in §8. The preliminary choices from §19 confer no preference. If validation families are unavailable, defer the sealed comparison.
+
+Freeze selection and tie rules before validation. Lock the chosen models, assignments, prompts, evidence and fallbacks before opening the sealed set. Compare a single generalist, that same model in multiple roles and a mixed team. Resolve competing suggestions with measured, isolated forks. Charge all forks and roles to one team budget.
 
 For a controlled harness comparison, hold the model build, endpoint, system task, context allowance, sampling, tools, observations and budget fixed. Swap only the Pi process for a second independent harness over §5. Choose that harness before freezing the model and prompts. It must be implemented independently of Pi, speak the §5 protocol directly or through the optional MCP facade, pass the conformance suite and accept the same tools and sampling settings. Record its name and revision in the manifest. If no harness qualifies, report the harness comparison as unavailable. Run both on matched seeds. Then hold the harness fixed and vary the model. Record any unavoidable prompt formatting differences. Publish these paired contrasts separately from the team result.
 
@@ -579,6 +585,8 @@ log_gain         = (term[energy] + term[performance] + term[area]) / 3
 gain             = exp(log_gain)
 ```
 
+In a scored episode, all arms use the same qualified baseline for that fixture and seed. Calibration instead holds the §4 A5 reference fixed across seeds within each profile. For example, with energy costs of 100 for the reference and 99 for a repeat, and unchanged performance and area, the repeat's log gain is ln(100/99) / 3 = 0.00335. Against itself it would incorrectly score zero.
+
 Report raw values and each log ratio. At 10 ns with equal energy and area, slack of 0.50 ns versus 0 gives 9.50 versus 10 ns and a gain of 1.0172. A practical improvement must also clear measured noise. Do not assign a rank to missing, non-finite or nonpositive costs.
 
 ### 3. Handle timing exceptions explicitly
@@ -589,7 +597,7 @@ For IC-ATLAS compatibility preserve the judge's own effective clock period, oper
 
 ### 4. Preregister one primary comparison
 
-Compare the mixed specialist team to the best single generalist selected on validation data, on the physical track at eight promoted evaluations with equal all-in spend. Use the same Pi harness, transfer evidence, spending cap, hardware limits and workload. Freeze the selection and tie rule before opening the sealed set. All other contrasts, including Optuna, are exploratory.
+Use the Phase G assignments from §14 G3. Compare the mixed team with the best validation-selected generalist on the physical track at eight promoted evaluations. Match all-in spend, spending cap, Pi harness, transfer evidence, hardware limits and workload. All other contrasts, including Optuna, are exploratory.
 
 The endpoint is delivered log improvement over retaining the qualified baseline. Award the candidate's log gain only for an eligible nomination above the calibrated noise tolerance. Otherwise record zero delivered improvement and retain the failure or tie label. Never award eligibility or a new implementation to a fallback. Report reliability and the full distribution of signed gains separately.
 
@@ -813,9 +821,11 @@ The earlier 20-36 engineer-week estimate predates these controls. Re-estimate af
 
 The project owner records a go/no-go or rescope decision with results, cost, coverage, noise, the qualified family count from §8 and unresolved defects. Use the four development fixtures, two matched seeds and the eight-promotion equal-spend tier. The two-promotion runs are diagnostic only.
 
-No separate validation families exist at this stage, so select and score on different seeds. Freeze the gate, the selection rule and the seed roles before the post-B runs. On one seed, choose the generalist with the highest mean delivered log improvement across the four fixtures. Score that choice against its comparator on the other seed. Swap the seeds and repeat. Average the two scored differences for each fixture. A generalist is never scored on the runs that selected it. After the decision, carry forward the generalist chosen on both seeds together.
+For these preliminary decisions, freeze the gate, selection and tie rules, and seed roles before the post-B runs. Choose the generalist with the highest mean delivered log improvement across the four fixtures on one seed. Score that choice against its comparator on the other seed. Swap seeds, repeat and average the two scored differences for each fixture.
 
-Assemble the mixed team from the core role cases in §14 and freeze its assignments before any post-B full run. The role cases are separate from the full runs. If they have not run, declare the assignments in advance and label the team comparison provisional.
+The generalist chosen on both seeds together may guide subsequent development only. Neither that choice nor the preliminary team assignments carry into the sealed comparison. Phase G repeats selection on disjoint validation families under §14 G3.
+
+Freeze the preliminary mixed team before the first post-B full run using separate development cases for the core roles in §14. If those cases have not run, declare assignments in advance and label the comparison provisional.
 
 | Decision question | Comparison | Evidence for expansion |
 | --- | --- | --- |
