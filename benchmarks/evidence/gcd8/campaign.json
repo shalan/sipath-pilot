@@ -1,0 +1,318 @@
+{
+ "schema": "pilot.campaign/v1",
+ "campaign": "sky130-gcd8",
+ "created": "2027-01-01T00:00:00Z",
+ "task": {
+  "schema": "pilot.task/v1",
+  "campaign": "sky130-gcd8",
+  "task": "sky130-gcd8-place",
+  "source": {
+   "id": "gcd8",
+   "digest": "sha256:90f3152c1285920e4b4111226eb52f732bd1c9c09e415dbf4fa6affeb31c5c1f",
+   "top": "gcd8"
+  },
+  "platform": "sky130a-hd",
+  "execution_profile": "local",
+  "constraints": {
+   "clocks": [
+    {
+     "name": "clk",
+     "port": "clk",
+     "period_ns": 10.0
+    }
+   ],
+   "reset": {
+    "port": "rst_n",
+    "active": "low"
+   },
+   "modes": [
+    "func"
+   ],
+   "interface": "sha256:0601ac964c22d906020486ed74bfe5fd5ec23cb64613fdb628398b0d103e3f64",
+   "implementation_sdc": "sha256:9632479ac45b94ab552fffa6ffa666cd3fb9fdbbe0ba1234ad0c649f8d52ff4c",
+   "grading_reference": "gcd8-signoff"
+  },
+  "workloads": {
+   "visible": {
+    "id": "none",
+    "digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "held_out": {
+    "id": "none"
+   }
+  },
+  "checks": [
+   {
+    "name": "flow",
+    "required": true,
+    "min_level": "L1"
+   },
+   {
+    "name": "applied",
+    "required": true,
+    "min_level": "L1"
+   },
+   {
+    "name": "equivalence",
+    "required": true,
+    "min_level": "L1"
+   },
+   {
+    "name": "drc",
+    "required": true,
+    "min_level": "L1"
+   },
+   {
+    "name": "density",
+    "required": true,
+    "min_level": "L1"
+   },
+   {
+    "name": "lvs",
+    "required": true,
+    "min_level": "L1"
+   },
+   {
+    "name": "antenna",
+    "required": true,
+    "min_level": "L1"
+   },
+   {
+    "name": "setup",
+    "required": true,
+    "min_level": "L1"
+   },
+   {
+    "name": "hold",
+    "required": true,
+    "min_level": "L1"
+   },
+   {
+    "name": "drv",
+    "required": true,
+    "min_level": "L1"
+   },
+   {
+    "name": "annotation",
+    "required": false,
+    "min_level": "L0"
+   },
+   {
+    "name": "unconstrained",
+    "required": false,
+    "min_level": "L0"
+   }
+  ],
+  "tolerance_report": "sha256:d7df8c5a5c97f53d596b9ef831a30c785e1ff0926512adba0c274ba404cdcd32",
+  "split": "development",
+  "snapshot": null,
+  "allowed_edits": {
+   "knobs": [
+    "place.density"
+   ],
+   "rtl_paths": []
+  },
+  "budgets": {
+   "max_turns": 16,
+   "max_proposals": 5,
+   "max_promotions": 5,
+   "max_trials": 8,
+   "max_wall_seconds": 3600
+  },
+  "limits": {
+   "max_reply_bytes": 65536,
+   "reply_deadline_seconds": 30,
+   "max_corrections": 1
+  },
+  "privacy": "public"
+ },
+ "platform": {
+  "schema": "pilot.platform/v1",
+  "id": "sky130a-hd",
+  "version": "8afc8346a57f",
+  "pdk": {
+   "name": "sky130A",
+   "revision": "open_pdks 8afc8346a57fe1ab7934ba5a6056ea8b43078e71"
+  },
+  "libraries": [
+   {
+    "name": "sky130_fd_sc_hd",
+    "kind": "standard_cell",
+    "digest": "sha256:1350ab0514a975d015f091efe72e270e8c16cdf974266eabe7d93b88a176e29b"
+   }
+  ],
+  "corners": [
+   {
+    "name": "tt_nom",
+    "process": "tt",
+    "voltage_v": 1.8,
+    "temperature_c": 25,
+    "rc": "nom"
+   },
+   {
+    "name": "tt_min",
+    "process": "tt",
+    "voltage_v": 1.8,
+    "temperature_c": 25,
+    "rc": "min"
+   },
+   {
+    "name": "tt_max",
+    "process": "tt",
+    "voltage_v": 1.8,
+    "temperature_c": 25,
+    "rc": "max"
+   },
+   {
+    "name": "ss_nom",
+    "process": "ss",
+    "voltage_v": 1.6,
+    "temperature_c": 100,
+    "rc": "nom"
+   },
+   {
+    "name": "ss_min",
+    "process": "ss",
+    "voltage_v": 1.6,
+    "temperature_c": 100,
+    "rc": "min"
+   },
+   {
+    "name": "ss_max",
+    "process": "ss",
+    "voltage_v": 1.6,
+    "temperature_c": 100,
+    "rc": "max"
+   },
+   {
+    "name": "ff_nom",
+    "process": "ff",
+    "voltage_v": 1.95,
+    "temperature_c": -40,
+    "rc": "nom"
+   },
+   {
+    "name": "ff_min",
+    "process": "ff",
+    "voltage_v": 1.95,
+    "temperature_c": -40,
+    "rc": "min"
+   },
+   {
+    "name": "ff_max",
+    "process": "ff",
+    "voltage_v": 1.95,
+    "temperature_c": -40,
+    "rc": "max"
+   }
+  ],
+  "extraction": {
+   "rules": "sha256:cf6cc3f777e08033df3c8274d414a2aef15c6224e3e52111256189f817a7168c"
+  },
+  "decks": {
+   "drc": "sha256:caf4a6b08cb12f78d6bb2d120737424c786b3bae8d6489234b9b269e91107bfc",
+   "lvs": "sha256:52bf60ba97765fd039bb5744587ae38f0d3873518e380bd4c11b7352f7349b76"
+  },
+  "units": {
+   "time": "ns",
+   "area": "um^2",
+   "power": "W",
+   "energy": "pJ"
+  },
+  "knobs": [
+   {
+    "name": "place.density",
+    "type": "number",
+    "min": 0.45,
+    "max": 0.85
+   },
+   {
+    "name": "place.timing_driven",
+    "type": "boolean"
+   }
+  ]
+ },
+ "execution": {
+  "schema": "pilot.execution/v1",
+  "id": "local",
+  "recorded": "declared",
+  "hardware_class": "arm64-18c",
+  "host_arch": "arm64",
+  "container_arch": "arm64",
+  "emulated": false,
+  "workers": 1,
+  "cpus_per_worker": 18,
+  "threads_per_trial": 12,
+  "threads_per_tool": {
+   "openroad": 12
+  },
+  "images": [
+   {
+    "name": "sipath-tools",
+    "digest": "sha256:adf95721a20bbd0f2088ffc8c440780bf373f03687522f2f1e616398435b51bc"
+   }
+  ],
+  "runtimes": {
+   "python": "3.12.14",
+   "sipath": "0.1.0+b299c9be30e65acb",
+   "openroad": "docker 26Q4-2853-g93e80ffb10",
+   "pdk": "sky130A@8afc8346a57fe1ab7934ba5a6056ea8b43078e71",
+   "mcp": "2025-06-18"
+  }
+ },
+ "measurement": {
+  "seeds": [
+   1,
+   2,
+   3,
+   4,
+   5
+  ],
+  "scorer": {
+   "name": "pilot-visible-grade",
+   "revision": "0.1.0a3"
+  },
+  "resolution": {
+   "effective_period": 0.001,
+   "setup_slack": 0.001,
+   "cell_area": 0.01,
+   "energy_per_cycle": 0.001
+  },
+  "timeouts": {
+   "step_seconds": 1800,
+   "episode_seconds": 14400
+  },
+  "verification_scope": [
+   "development"
+  ],
+  "objective": {
+   "costs": [
+    {
+     "metric": "effective_period",
+     "unit": "ns",
+     "corner": "ss_max",
+     "mode": "func"
+    },
+    {
+     "metric": "cell_area",
+     "unit": "um^2"
+    }
+   ],
+   "tolerance": 0.04824712641205242
+  }
+ },
+ "policy": {
+  "name": "grid-density",
+  "kind": "grid",
+  "build": "0.1.0a1",
+  "protocols": [
+   "pilot.policy/v1"
+  ],
+  "roles": [
+   "placement"
+  ]
+ },
+ "permissions": {
+  "network": "none"
+ }
+}

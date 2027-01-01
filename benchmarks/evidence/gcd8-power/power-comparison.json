@@ -1,0 +1,321 @@
+{
+ "campaign": "sky130-gcd8-power",
+ "manifest": "sha256:abf6770e45a0bdba427449159db243e85fd06421cfef1fb5aa42950749ca68b1",
+ "tolerance_report": "sha256:ebed0601227268dd22e6cf6a61a031c3cb8d44779effbfe6b2b174c6bee3d697",
+ "tolerance": 0.035415959308920275,
+ "events": 28,
+ "head": "sha256:f8b8e9c4dd740a46859c4f42a15e0dba0fd951084c1074c3e8bc7720c48a140d",
+ "baseline": "base.0",
+ "incumbent": "var.3",
+ "nomination": {
+  "attempt": "var.3",
+  "improved": true,
+  "reason": "stopped"
+ },
+ "attempts": [
+  {
+   "attempt": "base.0",
+   "config": {},
+   "outcome": "baseline",
+   "leases": [
+    {
+     "lease": "lease-1f2024022b9e03eea7ae",
+     "state": "succeeded",
+     "code": null
+    }
+   ],
+   "wall_seconds": 66.086,
+   "cpu_seconds": null,
+   "run": "gcd8-26e54d",
+   "report": "sha256:fbfcacc67c1047b584591236bdf44399847f25870621f269ed7ebd6e5bb08dbc",
+   "required_not_passed": [],
+   "costs": [
+    {
+     "corner": "ss_max",
+     "metric": "effective_period",
+     "mode": "func",
+     "unit": "ns",
+     "value": 6.146383798115263
+    },
+    {
+     "metric": "cell_area",
+     "unit": "um^2",
+     "value": 1690.3712
+    },
+    {
+     "corner": "tt_nom",
+     "metric": "energy_per_cycle",
+     "mode": "func",
+     "unit": "pJ",
+     "workload": "gcd8-power-tb",
+     "value": 3.1813513488
+    }
+   ],
+   "log_gain": 0.0,
+   "artifacts": [
+    [
+     "gds",
+     "sha256:438dbdfe2ccd28929fbd8991afd9a0e4a236cd0ca4e65d20678a03f86b843f2b"
+    ],
+    [
+     "def",
+     "sha256:7892d16e061e5bdd22ee599005d7892a12b0362fe511030c7cd13a38fa9b1b73"
+    ],
+    [
+     "netlist",
+     "sha256:5cd6a64867af3422458172071270573dd051b6a0d744f447891892c5a33af807"
+    ],
+    [
+     "signoff",
+     "sha256:a51bd1426e83c995650db67b9aec95cacb9f7d78232b1f64e4a7627331af2f3e"
+    ],
+    [
+     "spef",
+     "sha256:5933762d113e5f7fb8ac47a93df2596c9bce32bf0577e47cc3b955b0e360c36f"
+    ],
+    [
+     "spef",
+     "sha256:2d0a91c1b4f2e0157c38cc369a66e8244a4e629d88de9d884fbabb56869b75ed"
+    ],
+    [
+     "spef",
+     "sha256:6c45f884648ce1ce9cc63b2e889421f2ee442a4003e63bd1f04c20dd927de461"
+    ],
+    [
+     "graph",
+     "sha256:f119cfbae3187b05a323370d72cf3e8e5afe6c9aee50d49993ce77a1cde52a38"
+    ]
+   ]
+  },
+  {
+   "attempt": "var.1",
+   "config": {
+    "place.density": 0.45
+   },
+   "outcome": "check_failed",
+   "leases": [
+    {
+     "lease": "lease-c2e6c704855f71904f86",
+     "state": "succeeded",
+     "code": null
+    }
+   ],
+   "wall_seconds": 62.119,
+   "cpu_seconds": null,
+   "run": "gcd8-5cf496",
+   "report": "sha256:5ad65cb289c044a5f0a1d871b1f183871f0b87616b86ae56b24ba085df493842",
+   "required_not_passed": [
+    "applied"
+   ],
+   "costs": [
+    {
+     "corner": "ss_max",
+     "metric": "effective_period",
+     "mode": "func",
+     "unit": "ns",
+     "value": null
+    },
+    {
+     "metric": "cell_area",
+     "unit": "um^2",
+     "value": null
+    },
+    {
+     "corner": "tt_nom",
+     "metric": "energy_per_cycle",
+     "mode": "func",
+     "unit": "pJ",
+     "workload": "gcd8-power-tb",
+     "value": null
+    }
+   ],
+   "log_gain": null,
+   "artifacts": [
+    [
+     "gds",
+     "sha256:23bb747163717b463dc0aaf93b127280ae92cfea84e26bee5e7c24e41e32099d"
+    ],
+    [
+     "def",
+     "sha256:08d34d70ba493f4d24747eb5eb27671f18cec67ee467a511b2e7400d01e53596"
+    ],
+    [
+     "netlist",
+     "sha256:32f221cf9386ddf93d4d17c4b583cb9b67892360d7b88726482d0ab3c97b0edf"
+    ],
+    [
+     "signoff",
+     "sha256:153d17f82a5f24490f81d3115d0e5982591a4b06def37e1619026079c2db0e37"
+    ],
+    [
+     "spef",
+     "sha256:f7d107de05cfbea8359dab56d889115f462836815064ee517422b66673943e96"
+    ],
+    [
+     "spef",
+     "sha256:706e160e5d6338ee3dab13be4ebcd4c85c94d8fccfca6da7ccfc4259ba8bbe7e"
+    ],
+    [
+     "spef",
+     "sha256:2786f7cbb4fe6e7e0d90db7069431a15890884c766bf4350d736d7c48c7c7e57"
+    ],
+    [
+     "graph",
+     "sha256:272bc823000d8a9f69313b50e1b2f6c0b120ccedbc35955353094c13f8f25b94"
+    ]
+   ]
+  },
+  {
+   "attempt": "var.2",
+   "config": {
+    "place.density": 0.65
+   },
+   "outcome": "neutral",
+   "leases": [
+    {
+     "lease": "lease-02f0133bd16486161d5f",
+     "state": "succeeded",
+     "code": null
+    }
+   ],
+   "wall_seconds": 66.935,
+   "cpu_seconds": null,
+   "run": "gcd8-cd56d1",
+   "report": "sha256:970af237fd6c0428d8bcfba0412aa13b9e20432fcc48eeb68ffb255950eb2d1c",
+   "required_not_passed": [],
+   "costs": [
+    {
+     "corner": "ss_max",
+     "metric": "effective_period",
+     "mode": "func",
+     "unit": "ns",
+     "value": 5.676665298501788
+    },
+    {
+     "metric": "cell_area",
+     "unit": "um^2",
+     "value": 1662.8448
+    },
+    {
+     "corner": "tt_nom",
+     "metric": "energy_per_cycle",
+     "mode": "func",
+     "unit": "pJ",
+     "workload": "gcd8-power-tb",
+     "value": 3.1527515966
+    }
+   ],
+   "log_gain": 0.03498289584582159,
+   "artifacts": [
+    [
+     "gds",
+     "sha256:0d97c33d79325686a4cf743dc0cf67ec2183a3c07b8447e08175e5864efc1789"
+    ],
+    [
+     "def",
+     "sha256:2264017c58757b1e3af5b5b0d04d70c1c3c637bd7bfca6ff74536de7c37dcaee"
+    ],
+    [
+     "netlist",
+     "sha256:23456b0ab997271137bf7dd104f684ed01c50889c1f779b7fcad6af4db32b010"
+    ],
+    [
+     "signoff",
+     "sha256:b4e3ffc945fe30888e8235c50fd46d1c9de1db95311a1a0d781ca25a00f5f19e"
+    ],
+    [
+     "spef",
+     "sha256:56b18e7f2a0de8edbb8196e55b82b53e89710e0dd25e2ff84875cedaaa715ae4"
+    ],
+    [
+     "spef",
+     "sha256:8964e925f33cf8ca95dc7ba1264d4b720aed0d7a5d8731fc45d24c460e5a33ff"
+    ],
+    [
+     "spef",
+     "sha256:cdf877e8a3ce5cdf76fcf2670e1ab59f66a33804820f55e25fa23842be2398af"
+    ],
+    [
+     "graph",
+     "sha256:a35988a4f2c9f79c7ef97e6470d2d8c8d59ef6ec85bff0e9cd2d600b75dbf05f"
+    ]
+   ]
+  },
+  {
+   "attempt": "var.3",
+   "config": {
+    "place.density": 0.85
+   },
+   "outcome": "improved",
+   "leases": [
+    {
+     "lease": "lease-fafd123d9a6dc201093f",
+     "state": "succeeded",
+     "code": null
+    }
+   ],
+   "wall_seconds": 68.549,
+   "cpu_seconds": null,
+   "run": "gcd8-3b972d",
+   "report": "sha256:4910af9d86dd17ef9e7aff06b52ae22017af0220c1d31a54f7ca848b8aea1d94",
+   "required_not_passed": [],
+   "costs": [
+    {
+     "corner": "ss_max",
+     "metric": "effective_period",
+     "mode": "func",
+     "unit": "ns",
+     "value": 5.668554452943695
+    },
+    {
+     "metric": "cell_area",
+     "unit": "um^2",
+     "value": 1661.5936
+    },
+    {
+     "corner": "tt_nom",
+     "metric": "energy_per_cycle",
+     "mode": "func",
+     "unit": "pJ",
+     "workload": "gcd8-power-tb",
+     "value": 3.1460903119
+    }
+   ],
+   "log_gain": 0.03641544189594045,
+   "artifacts": [
+    [
+     "gds",
+     "sha256:15fb15ecdb4fd6455268ececa95feb011e70c0289d7295548a34ee420f8b85ff"
+    ],
+    [
+     "def",
+     "sha256:4951178c78f3707ad1f06e7f682166dc8bf54769fe741658be6bbe876f18c9b1"
+    ],
+    [
+     "netlist",
+     "sha256:de0f882f439aa5ee07a3723935dacf0a66f80bab0667c43a28ab07d0b070d2ac"
+    ],
+    [
+     "signoff",
+     "sha256:05c66017ff06f89b0aee8438e508ab3da0f73a0746988ff47ccac5a62ce149c1"
+    ],
+    [
+     "spef",
+     "sha256:873d74722fcd8c53abb1aa66aaa7946f73c647dc8700b3d337b5b3dc89026cc9"
+    ],
+    [
+     "spef",
+     "sha256:5ed7bc0986333021dd7d1bb4e7bddb9234d73cf873251eb057f0765f1d84774a"
+    ],
+    [
+     "spef",
+     "sha256:8db8e4ba88dafae2088c28f9f9c058f72d6a9acec7aa457b0edc20e7c676beeb"
+    ],
+    [
+     "graph",
+     "sha256:9368166dce6c3e6bb201756aa1a0c993a0e5dba4d6f230c1f2b3d16f07d06603"
+    ]
+   ]
+  }
+ ]
+}

@@ -1,0 +1,42 @@
+campaign     sky130-gcd8-power
+manifest     sha256:abf6770e45a0bdba427449159db243e85fd06421cfef1fb5aa42950749ca68b1
+seed         1
+contracts    v1 revision 5
+events       28
+head         sha256:f8b8e9c4dd740a46859c4f42a15e0dba0fd951084c1074c3e8bc7720c48a140d
+phase        nominated
+baseline     base.0
+incumbent    var.3
+nomination   var.3 (stopped; improves on the baseline)
+attempts     baseline=1, check_failed=1, improved=1, neutral=1
+rejections   -
+charged      turns=4, proposals=3, promotions=3, trials=4, wall_seconds=263.68899999999996
+remaining    turns=12, proposals=2, promotions=2, trials=4, wall_seconds=3336.311
+    0  campaign_frozen 
+    1  preflight       
+    2  reservation     base.0
+    3  dispatch        base.0
+    4  completion      base.0
+    5  baseline        base.0
+    6  observation     req-0001
+    7  proposal        req-0001
+    8  reservation     var.1
+    9  dispatch        var.1
+   10  completion      var.1
+   11  visible_grade   var.1
+   12  observation     req-0002
+   13  proposal        req-0002
+   14  reservation     var.2
+   15  dispatch        var.2
+   16  completion      var.2
+   17  visible_grade   var.2
+   18  observation     req-0003
+   19  proposal        req-0003
+   20  reservation     var.3
+   21  dispatch        var.3
+   22  completion      var.3
+   23  visible_grade   var.3
+   24  observation     req-0004
+   25  proposal        req-0004
+   26  completion      req-0004.reply.0
+   27  nomination      var.3
