@@ -4,9 +4,9 @@
 Everything here works offline, with no EDA tool, no model and no network:
 validating records, qualifying a verdict against its campaign, listing
 contracts and their revision, computing digests, running a campaign against the
-simulated worker, resuming and inspecting it, qualifying a policy and exporting
-the evidence bundle of a graded campaign. ``grade`` and ``verify`` arrive with
-the components that implement them.
+simulated worker, resuming and inspecting it, qualifying a policy, exporting
+the evidence bundle of a graded campaign and verifying a bundle. ``grade``
+arrives with the component that implements it.
 """
 
 from __future__ import annotations

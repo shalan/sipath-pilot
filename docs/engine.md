@@ -310,6 +310,8 @@ pilot resume DIR
 pilot inspect DIR [--events] [--format json]
 pilot cancel DIR
 pilot conformance [--deadline SECONDS] -- POLICY ...
+pilot export --dir DIR --out OUT [--withhold ROLE ...] [--review FILE]
+pilot verify BUNDLE [--review RECORD] [--redaction RECORD] [--format json]
 ```
 
 | Command | Exit status |
@@ -318,6 +320,10 @@ pilot conformance [--deadline SECONDS] -- POLICY ...
 | `calibrate` | 0 every profile calibrated, 1 not calibrated or invalid manifest, 2 usage, 4 stopped and resumable |
 | `inspect` | 0 the chain verifies and replays, 1 it does not |
 | `conformance` | 0 every probe passed, 1 at least one failed |
+| `export` | 0 exported, 1 the ledger or the store cannot be used, 2 usage, which includes a campaign with no final grade |
+| `verify` | 0 nothing that was checked failed, 1 a check failed, 2 the bundle or a record cannot be read |
+
+`export` and `verify` are described in [`docs/bundle.md`](bundle.md).
 
 Interrupting `run` leaves the campaign resumable. `pilot cancel` is the permanent stop: the running job is cancelled and the incumbent is nominated with reason `cancelled`.
 
@@ -396,7 +402,7 @@ The plan leaves these open. Each is a choice to review.
 ## Known limitations
 
 - **Two workers.** The simulation, and the SiPath worker added in PR A3 with its own [limitations](sipath-worker.md#known-limitations).
-- **The visible grade is L0.** There is no independent regrade, no final grade, no export and no `pilot verify`. That is PR A4.
+- **The visible grade is L0.** There is no independent regrade and nothing writes a final grade yet; that is the grader of PR A4. `pilot export` needs one, and `pilot verify` checks the bundle it writes ([`docs/bundle.md`](bundle.md)).
 - **No sandbox.** A policy runs with the operator's privileges. The operating system does not stop it opening files or sockets. Phase A policies are local scripts that need neither. Confining a model-backed policy to a brokered endpoint is later work.
 - **POSIX only.** Process groups and signals are used to end a policy. Linux and macOS are tested; Windows is not supported.
 - **One attempt at a time.** Parallel forks (§4 A2) are not implemented. The manifest's worker count is recorded and not used.

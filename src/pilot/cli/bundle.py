@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Commands that write the offline evidence bundle of a campaign."""
+"""Commands that write the offline evidence bundle of a campaign and verify one."""
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 from typing import Any
 
 from pilot.bundle.export import ExportError, export
+from pilot.bundle.verify import FAILED, Result, counted, verify
 from pilot.cli import campaign
 from pilot.controller.store import CampaignStore, StoreError
 
@@ -63,6 +65,46 @@ def _export(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _line(name: str, result: Result) -> str:
+    status = "FAILED" if result.status == FAILED else result.status
+    detail = result.detail if result.where is None else f"{result.where}: {result.detail}"
+    return f"{name:<10} {status:<12} {detail}"
+
+
+def _verify(args: argparse.Namespace) -> int:
+    root = Path(args.bundle)
+    if not root.is_dir():
+        return _fail(f"{args.bundle}: not a directory", EXIT_USAGE)
+    if args.redaction is not None and args.review is None:
+        return _fail("--redaction is checked against a review record; give --review", EXIT_USAGE)
+    records: list[bytes | None] = []
+    for given in (args.review, args.redaction):
+        try:
+            records.append(None if given is None else Path(given).read_bytes())
+        except OSError as exc:
+            return _fail(f"{given}: cannot read: {exc.strerror}", EXIT_USAGE)
+    report = verify(root, *records)
+    if args.format == "json":
+        json.dump(report.as_dict(), sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        return EXIT_OK if report.verified else EXIT_INVALID
+    campaign = "" if report.campaign is None else f"  (campaign {report.campaign})"
+    print(f"{'bundle':<10} {report.bundle}{campaign}")
+    print(_line("integrity", report.integrity))
+    print(_line("anchor", report.anchor))
+    print(_line("evidence", report.evidence))
+    if not report.verified:
+        print("not verified")
+        return EXIT_INVALID
+    if not report.anchored:
+        print("consistent with itself; not anchored to a review record")
+    elif report.withheld:
+        print(f"verified; {counted(report.withheld)} withheld, so this is not a full offline audit")
+    else:
+        print("verified: a full offline audit")
+    return EXIT_OK
+
+
 def add_commands(commands: Any) -> None:
     out = commands.add_parser(
         "export",
@@ -93,3 +135,32 @@ def add_commands(commands: Any) -> None:
         help="where to write the review record (default: OUT.review.json)",
     )
     out.set_defaults(run=_export)
+
+    check = commands.add_parser(
+        "verify",
+        help="check an evidence bundle offline, against its review record",
+        description="Check the bundle directory BUNDLE with nothing but the bundle: no "
+        "campaign database, no worker, no network. Three results are reported separately. "
+        "Integrity: the index, the manifest, the chain of the ledger and every included file "
+        "are what the index states, and the events are a history a controller writes. "
+        "Anchor: the bundle is the one the review record retains; without --review this is "
+        "not checked and the bundle is only shown consistent with itself. Evidence: every "
+        "reference resolves; an object declared as withheld resolves, is unverified, and "
+        "keeps the bundle from being a full offline audit. A failure names the first "
+        "event, member or path that is wrong. "
+        "Exit status: 0 nothing that was checked failed, 1 a check failed, 2 the bundle is "
+        "not a directory or a record given cannot be read.",
+    )
+    check.add_argument("bundle", metavar="BUNDLE")
+    check.add_argument(
+        "--review",
+        metavar="RECORD",
+        help="the review record kept outside the bundle (pilot.review-record/v1)",
+    )
+    check.add_argument(
+        "--redaction",
+        metavar="RECORD",
+        help="the redaction record of a restricted export, which its review record cites",
+    )
+    check.add_argument("--format", choices=("text", "json"), default="text")
+    check.set_defaults(run=_verify)

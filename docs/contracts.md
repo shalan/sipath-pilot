@@ -63,7 +63,7 @@ So a value one of them accepts is accepted by all three, its canonical form pars
 | Does this bundle list everything its verdict cites? | The verdict | `bundle_gaps` |
 | Does this redaction record fit the two bundles it names? | Both bundle indexes | `redaction_mismatch` |
 | Does this bundle match what the reviewer recorded? | The review record | `anchor_mismatch` |
-| Do the cited objects exist and hash to their digests? | The objects | `pilot verify` (A4) |
+| Do the cited objects exist and hash to their digests? | The bundle | `pilot verify` |
 
 A record that passes standalone validation is well formed. It is not thereby evidence of anything.
 
@@ -529,7 +529,7 @@ The rules above make a verdict consistent with itself. They cannot make it suffi
 
 A development verdict below the minimum level and without a score still qualifies. That is the L0 screening use of §5: it may prune and diagnose, and it cannot rank.
 
-Qualification does not open the evidence a verdict cites, rerun a check or confirm that the calibration report exists. Those need the artifacts and belong to the grader and to `pilot verify` in A4.
+Qualification does not open the evidence a verdict cites, rerun a check or confirm that the calibration report exists. Those need the artifacts. `pilot verify` checks that the cited objects are in the bundle and have their digests; what they say is for the grader.
 
 ## Ledger
 
@@ -614,6 +614,11 @@ Replay reads events only, so it cannot tell whether the verdict a final grade ci
 - The artifact list covers everything a carried verdict depends on: the artifacts it graded and the evidence each of its checks cites. `bundle_gaps(bundle, verdict)` returns the pointers into the verdict that the bundle does not account for. The example bundle lists the six reports its ranked verdict cites, and a test holds the two together (revision 2).
 - `ledger.interval` is `full` or `segment`. A full interval starts at sequence 0 from the genesis value. Claims about total cost, discarded attempts or winner selection need a full interval.
 - `inventory` is the canonical digest of the index with the `inventory` member removed, so it binds every other member.
+- `candidate.lineage` lists the sequence numbers of the events of the nominated attempt and of every attempt it descends from, as the reservations state. The nomination and each final grade name the nominated attempt, so they are part of it.
+- `created` is the time of the last event the bundle carries, not the time the exporter ran. A bundle then depends on the campaign alone, and exporting twice gives the same index and inventory. When an export ran is the `at` of its `export` event.
+- A record an event cites is listed under `artifacts` like any other object, under a role that says what it is: `execution`, `job_report`, `result`, `observation`, `reply`, `proposal`, `read_content`, `redaction`, and `evidence` for what only a verdict cites.
+
+[`docs/bundle.md`](bundle.md) describes the directory `pilot export` writes around this index, and what `pilot verify` checks.
 
 `pilot.review-record/v1` holds the manifest digest, the ledger bounds and head, the event count and the inventory digest, and is kept outside the bundle under separate control. `anchor_mismatch(bundle, review)` lists the members that differ.
 
@@ -654,9 +659,9 @@ The plan leaves these open. Each is a choice to review, and each can still chang
 ## Known limitations
 
 - **Standalone validation is not qualification.** See "What standalone validation cannot show". `pilot validate` accepts a verdict that omits required checks; `pilot qualify` does not.
-- **Qualification does not open evidence.** It checks that a passing check cites evidence and that the verdict covers the task. Whether the cited objects exist and say what is claimed is for the grader and `pilot verify` (A4).
+- **Qualification does not open evidence.** It checks that a passing check cites evidence and that the verdict covers the task. Whether the cited objects exist is for `pilot verify`; whether they say what is claimed is for the grader (A4).
 - **`remaining` is checked by the controller, not the schema.** That an optional budget's member is present exactly when the task sets it is enforced by the controller that writes the observation, and by a test of it.
-- **No bundle verifier.** `verify_chain`, `inventory_digest` and `anchor_mismatch` are the building blocks. Walking a bundle on disk and checking artifact bytes is `pilot verify` in A4.
+- **The bundle verifier covers what the exporter writes.** `pilot verify` checks a bundle on disk ([`docs/bundle.md`](bundle.md)). It verifies full intervals of the contract revision it was built with, and it does not check a field a redaction record replaces: the contract allows a segment and a replaced field, and nothing writes either yet.
 - **One ledger payload is still open:** `charge`, which no component writes yet. `final_grade` and `export` are defined in revision 7.
 - **The calibration binding is checked by the command, not recorded in the ledger.** `pilot run --calibration` and `pilot resume` check the report against the manifest and keep a copy in the campaign directory. The ledger has no event for it. With the simulated worker the check is optional.
 - **A calibration report is checked against the samples it lists, not against the runs behind them.** Validation recomputes every gain, range, resolution and tolerance from the measurements each listed run carries, and refuses a report that states anything else. It does not open the job reports and artifacts those measurements were taken from. Verifying that evidence independently belongs to the grader of A4.

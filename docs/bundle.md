@@ -1,10 +1,13 @@
 # The evidence bundle
 
-A campaign directory holds a database, an object store and a worker's files, on the machine that ran it. A bundle is what leaves that machine: one directory that carries the campaign's ledger and everything it cites, so that someone else can check it (plan §18). `pilot export` writes it. This page covers what a bundle holds, how an export is recorded, and what the exporter does not do.
+A campaign directory holds a database, an object store and a worker's files, on the machine that ran it. A bundle is what leaves that machine: one directory that carries the campaign's ledger and everything it cites, so that someone else can check it (plan §18). `pilot export` writes it and `pilot verify` checks it. This page covers what a bundle holds, how an export is recorded, what verification reports, and what neither command does.
 
 ```bash
 pilot export --dir build/run --out build/run-bundle
+pilot verify build/run-bundle --review build/run-bundle.review.json
 ```
+
+A campaign directory is taken to be what this program wrote. A bundle is not: it is evidence, it travels, and `pilot verify` is where a change to it has to be found and named.
 
 ## What a bundle holds
 
@@ -81,6 +84,8 @@ The command writes the record beside the bundle because it has nowhere better to
 
 ```bash
 pilot export --dir build/run --out build/run-public --withhold gds --withhold spef
+pilot verify build/run-public --review build/run-public.review.json \
+    --redaction build/run-public.redaction.json
 ```
 
 `--withhold ROLE` keeps back every included object of that role. Each is declared `withheld` with the reason `private`, and a redaction record (`pilot.redaction/v1`) lists them. The record names two inventories: the restricted bundle's, and the one of the full bundle of the same interval, which is what the command writes without `--withhold`. Because a bundle is a function of the campaign, whoever holds the campaign can write that full bundle again and find the inventory the record names.
@@ -89,7 +94,96 @@ The redaction record is written to `OUT.redaction.json` and kept in the campaign
 
 Withholding a role nothing included has is refused. That includes the artifacts of a simulated campaign, which are withheld already.
 
+## Verifying a bundle
+
+```text
+pilot verify BUNDLE [--review RECORD] [--redaction RECORD] [--format text|json]
+```
+
+Verification reads the bundle directory and the records named on the command line, and nothing else: no campaign database, no worker, no network. It writes nothing. It reports three results separately, and each one that fails names the first thing that is wrong.
+
+```text
+bundle     build/run-bundle  (campaign demo-01)
+integrity  ok           23 events and 21 files are what the index states
+anchor     ok           the manifest, the interval, its head and the inventory are the ones retained
+evidence   ok           every reference resolves; 3 objects are declared as withheld and unverified: not a full offline audit
+verified; 3 objects are withheld, so this is not a full offline audit
+```
+
+### Integrity: the bundle agrees with itself
+
+Checked in this order, stopping at the first fault:
+
+| Check | A fault is named as |
+| --- | --- |
+| The index is a valid `pilot.bundle/v1` of the contract revision this build holds, and its `inventory` is the digest of the rest of it. | `bundle.json` and the member, such as `/inventory` or `/contracts` |
+| The manifest is a valid campaign manifest with the digest the index names. | `manifest.json` |
+| Every line of the ledger file is an event; the events chain from the genesis value, in sequence, each with the digest of its content. | `ledger.ndjson line N (event S)` |
+| The file holds exactly the number of events the index states, and ends in the head it states. | `ledger.ndjson`, or `bundle.json /ledger/head` |
+| Each event is a valid event of this campaign and this manifest. | the event and the member |
+| The events are a history a controller writes: they replay. | the event that cannot follow the ones before it |
+| The candidate is the attempt the ledger nominates, with its lineage. | `bundle.json /candidate/...` |
+| Each verdict has the digest the index names, qualifies against the manifest, grades the candidate and is cited by a final grade. The grade states the scope, level and eligibility the verdict states. | the verdict's path, `bundle.json /verdicts/N`, or the event's `/payload/level` |
+| Every included file is there, inside the bundle, with the length and the SHA-256 the index states. | the file's path |
+| The directory holds no file the index does not list. | the file's path |
+
+### Anchor: the bundle is the one that was exported
+
+With `--review`, the index is compared with the review record: campaign, manifest digest, the bounds, count, start and head of the interval, and the inventory. A mismatch is named by the member of the record, such as `review record /ledger/head`.
+
+This is the only check that finds a rewritten chain. Whoever holds a bundle can change an event, seal it and every later event again, and write an index with the new head and a new inventory. That bundle is consistent with itself and passes the integrity check. It fails against the head that was retained.
+
+Without `--review` the anchor is `not checked`. The command then ends with `consistent with itself; not anchored to a review record` and exit status 0. That is internal consistency only.
+
+A review record that cites a redaction record anchors a restricted export, and `--redaction` must give that record. It is checked to be the record the review record cites, to name this bundle's inventory, and to list only objects the index declares as withheld.
+
+### Evidence: every reference resolves
+
+Checked only when integrity holds.
+
+| Reference | Resolves when | A fault is named as |
+| --- | --- | --- |
+| An object an event cites (the members in the table above). | The index lists it, included or withheld. | `ledger.ndjson line N (event S) /payload/<member>` |
+| The verdict a `final_grade` cites. | The bundle carries it. | `... /payload/verdict` |
+| An artifact a carried job report or result names. | The index lists it with that length. | the record's path and `/artifacts/N` |
+| An artifact a verdict graded, and the evidence each of its checks cites. | The index lists it. | the verdict's path and the pointer into it |
+
+A withheld object resolves: it is declared, with its digest, its length and the reason. It is also unverified, and the result says how many there are. **A bundle with a withheld object verifies and is not a full offline audit** (§18). The command says `verified: a full offline audit` only when all three results are `ok` and nothing is withheld.
+
+### Exit status
+
+| Status | Meaning |
+| --- | --- |
+| 0 | Nothing that was checked failed. Read the last line: it says whether the bundle was anchored and whether anything is withheld. |
+| 1 | A check failed. |
+| 2 | `BUNDLE` is not a directory, a record given on the command line cannot be read, or `--redaction` was given without `--review`. |
+
+A directory with no `bundle.json` is an invalid bundle, status 1. A review record that is not valid is a failed anchor, status 1.
+
+### The exit test of §18
+
+`tests/test_verify.py` holds each case of the plan's exit test. Each does to a copy of an exported bundle what a holder could do.
+
+| Case | Result |
+| --- | --- |
+| One changed event | integrity fails at `ledger.ndjson line 8 (event 7)`: changed after it was sealed |
+| One changed artifact byte | integrity fails at the artifact's path: its bytes do not have the digest the index states |
+| Truncation | integrity fails at `ledger.ndjson`: holds 21 events where the index states 23. A file cut mid-event is named by its line, a cut artifact by its path and length. A ledger cut and indexed again fails against the retained bounds. |
+| Reordered events | integrity fails at the first event out of place: its sequence number is not the one that line has |
+| A rewritten chain against the retained head | integrity and evidence hold; the anchor fails at `review record /ledger/head` |
+| An unresolved reference | integrity holds; evidence fails at the event and member, the report and artifact, or the verdict and pointer that cites it |
+| A correctly declared private omission | verifies, anchored, with the object counted as withheld and the bundle reported as not a full audit |
+
+The round trip is there as well: a campaign is run, graded and exported through the command, the campaign directory is deleted, and a fresh process verifies the bundle from another directory.
+
 ## Limitations
+
+- **Verification cannot show that the tools ran honestly.** It shows that the bundle is the one exported and that it is complete. Whether a report says what the tool did is the grader's question, and beyond that the worker's.
+- **A withheld object is taken on its declaration.** Its digest and length are listed; its bytes are not there to hash.
+- **One contract revision.** A bundle is verified by a build that holds the revision it was written under. While v1 is provisional, a bundle of another revision is refused at `bundle.json /contracts`.
+- **Full intervals only.** The contract allows a `segment`; the exporter writes none and the verifier refuses one.
+- **A replaced field is not checked.** A redaction record with a `field` entry fails the anchor. Nothing writes one.
+- **Cited records are checked by digest, not all by schema.** Job reports and results are held to their contract before their artifact lists are read. An observation, a proposal or a reply is the bytes the chain cites and no more.
 
 - **There is no grader yet.** An export needs a `final_grade` event and the verdict it cites in the campaign's store. Until the grader of this PR writes them, only a test does.
 - **Only artifacts are withheld.** A restricted export replaces no field of a record. The redaction contract allows field entries; nothing writes one.

@@ -189,6 +189,7 @@ src/pilot/canonical.py   strict JSON, canonical form and digests
 src/pilot/contracts/     schema registry, semantic rules, protocol framing, evidence digests
 src/pilot/cli/           the pilot command
 src/pilot/controller/    ledger store, state, budgets, policy session and the engine
+src/pilot/bundle/        the offline evidence bundle: export and verification
 src/pilot/conformance.py probes for a policy's side of the protocol
 src/pilot/mcp.py         a minimal MCP client over stdio
 src/pilot/workers/       worker interface, the simulated worker and the SiPath worker
@@ -199,7 +200,7 @@ schemas/examples/        valid and invalid records, and their generator
 policies/                the scripted and grid policies, which import nothing from pilot
 benchmarks/              manifest builder for the SKY130 fixtures, the recovery demonstration, recorded runs
 tests/                   contract, protocol, engine, fault-injection, recovery and worker tests
-docs/                    contract reference, engine description and the SiPath worker
+docs/                    contract reference, engine description, the SiPath worker and the evidence bundle
 ```
 
 ## Licence
