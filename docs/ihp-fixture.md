@@ -81,7 +81,7 @@ Recorded under contract revision 7 at 12 threads ([records](../benchmarks/eviden
 | Repeat range | 0: the same seed gave the same two costs every time, in both profiles |
 | Between thread profiles | 0 |
 | Seed range of the log gain | 0.00751, which is the gating tolerance. The cell area did not move with the seed; the wirelength did |
-| Campaign | Baseline and three placement densities (0.45, 0.65, 0.85), four jobs, 239 s of job time |
+| Campaign | Baseline and three placement densities (0.45, 0.65, 0.85), four jobs, 229 s of job time of which 204 s in the tools, and 512 MB at the peak of the largest step (routing) |
 | Result | All three candidates neutral: log gains 0.0045, -0.0008 and -0.0036, inside the tolerance. The baseline was nominated |
 | Final grade | L0, eligible; every one of the eleven checks passed as stored; `--level L1` refused with SiPath's reason |
 | Bundle | 29 events, 50 files, 3.6 MB; integrity, anchor and evidence `ok`, a full audit with nothing withheld |

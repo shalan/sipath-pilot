@@ -3,15 +3,15 @@ manifest     sha256:b4ad72c3fbbe3724f594c06a24f63044119c95bc39342d04f33a63eb8000
 seed         1
 contracts    v1 revision 7
 events       29
-head         sha256:06383fd69682743f6069a62efbf8ac0ceee3408b7143f7a7867b809e0242bd9f
+head         sha256:5877c90f0d0bb6f0e4cfe92d5402a28aa1b4b2d909d1a798cf46231a2ec85d75
 phase        nominated
 baseline     base.0
 incumbent    base.0
 nomination   base.0 (stopped; does not improve on the baseline)
 attempts     baseline=1, neutral=3
 rejections   -
-charged      turns=4, proposals=3, promotions=3, trials=4, wall_seconds=239.005
-remaining    turns=12, proposals=2, promotions=2, trials=4, wall_seconds=3360.995
+charged      turns=4, proposals=3, promotions=3, trials=4, wall_seconds=229.388
+remaining    turns=12, proposals=2, promotions=2, trials=4, wall_seconds=3370.612
     0  campaign_frozen 
     1  preflight       
     2  reservation     base.0
