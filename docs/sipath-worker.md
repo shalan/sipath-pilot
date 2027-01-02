@@ -169,13 +169,32 @@ Every job is then checked again: the provenance of its own run must equal the pr
 
 ### The design is the task's
 
-The manifest freezes the digests of the design source and of the implementation constraints. The `design` setting only says where SiPath finds a design. So the probe also reads what SiPath recorded as the run's inputs, and refuses to go on unless a file with the source's digest and a file with the constraints' digest are among them. A worker pointed at another design, or at an edited file under the same name, is refused at preflight, before a campaign directory exists.
+The manifest freezes the digests of the design source and of the implementation constraints. The `design` setting only says where SiPath finds a design. So the probe also reads what SiPath recorded as the run's inputs, and refuses to go on unless a file with the source's digest and a file with the constraints' digest are among them. A worker pointed at another design, or at an edited file under the same name, is refused by the probe, before a campaign directory exists.
 
 Every job is held to the probe's inputs in the same way: the design name, SiPath's digest of the resolved design description and the digest of every input file must be the ones the probe saw. A description edited between two jobs fails the next job.
 
 Where a job has a workload-driven power profile, the power step's own record names the testbench it simulated and that file's digest. It must be the digest of the task's visible workload, and the `workload` setting must be that workload's identifier. Power measured with another stimulus is not reported under the task's workload.
 
 SiPath records a file by the first 16 hexadecimal digits of its SHA-256 digest. The comparison is therefore of 64 bits, not 256. The testbench is recorded in full.
+
+### The platform is the manifest's
+
+The design names its PDK, and nothing in a job says which platform the manifest froze. So the probe also holds the manifest's platform profile to the run SiPath just made (`pilot.workers.sipath.binding`). Nothing in the comparison names a platform: every member compared is data of the profile.
+
+| Member of the profile | Held to | A refusal says |
+| --- | --- | --- |
+| `pdk.name` | the PDK SiPath resolved the design for | `/platform/pdk/name is not the PDK SiPath resolves the design for` |
+| `pdk.revision` | the release SiPath states of the installed tree: it is the revision or one of its words | `/platform/pdk/revision does not name the PDK release SiPath states` |
+| `decks.drc`, `decks.lvs`, `decks.antenna` | each is the SHA-256 of one file; one of the files the run read must have that content | `/platform/decks/lvs is not the content of any file the run read` |
+| `extraction.rules`, `libraries[N].digest` | each is the digest of a set of files, which the `platform_files` setting names | `/platform/libraries/0/digest is not the digest of the installed files that 'platform_files' names for it` |
+
+A digest of a set does not say which files it is of. The `platform_files` setting names them by their paths below the PDK tree, and the digest is the canonical digest of the object that maps each name to the file's `sha256:` digest (`binding.files_digest`; `benchmarks/manifests.py` builds a profile with the same function and writes the names into `worker.json`). A named file the run read is hashed where SiPath read it and held to the 16 digits SiPath kept, so a file exchanged since is found. One the run did not read, such as the technology LEF of a corner the flow does not use, is hashed in the tree SiPath states it ran on. A set the settings name no files for, or none that the run read, cannot be held to anything and is refused as that.
+
+So a SKY130 manifest whose worker is pointed at an IHP design is refused, and the reverse, also where the design's sources were made to match: the first member compared is the PDK. A deck or a library file that changed since the manifest was built is refused by the member it belongs to. A refusal names the member of the manifest and repeats no path, no digest and no other supplied value.
+
+Every job is then held to the probe's inputs, as above, and those include every PDK file SiPath read. A PDK file that changes between two jobs fails the next job.
+
+**Before anything exists.** With this worker, `pilot run` asks a worker made in a scratch directory for its environment before it creates the campaign directory. That takes the probe, so a design source or a platform that is not the manifest's is refused with exit status 3 and nothing is left behind. Only that is refused early, and an environment that differs, as follows. A probe that could not be made at all says nothing about the manifest: a server that does not start, a design the server does not list, a step its flow does not have. Then the campaign is created, the fault is told by the run where it meets it, and the campaign can be resumed once the fault is put right. What the probe then states must be what the manifest declares: the tool image, SiPath's version and code, the PDK and its release, the threads and the architecture. A difference is refused the same way and names the members that differ, such as `/images/0/digest` or `/runtimes/pdk`, without either value. `pilot calibrate` asks the same of the worker of the declared thread count before its directory exists; it compares no environment, since its report states the one it measured in. `pilot resume` makes the campaign's worker, whose probe refuses before the engine writes an event; the command stops with exit status 4 and the ledger as it was. The engine's own preflight still compares the environment and records the comparison, as before.
 
 The server does not inherit the operator's environment. It gets `PATH`, `HOME`, what Docker needs, the `env` setting and the thread count. A `SIPATH_*` variable in the operator's shell cannot change a result unnoticed.
 
@@ -242,7 +261,7 @@ A task cites its calibration report by digest. `pilot run --calibration FILE` ch
 
 The kind of worker matters because the simulated worker reports whatever environment the manifest declares. A report measured with it would otherwise pass as evidence about a real tool.
 
-Everything `pilot run` can refuse without running anything is refused before the campaign directory is created: settings the worker cannot use, a limit on a time the worker does not report, and a calibration report that does not fit. A refusal leaves nothing behind to trip over on the next try. Settings the worker cannot use include what no process can be started with: a server command or an environment entry with a NUL character, an environment name that is empty or holds `=`, and a server program that is not a file that can be run. `pilot calibrate` refuses the same before its directory exists, and `pilot resume` refuses such saved settings with exit status 2 before any call or event. What only the server can tell, a design it does not list or a step its flow does not have, is found by the probe after the campaign exists. That refusal names the setting and never what it holds, and the campaign is resumed once the setting is corrected in `run.json`.
+Everything `pilot run` can refuse without running anything is refused before the campaign directory is created: settings the worker cannot use, a limit on a time the worker does not report, and a calibration report that does not fit. A refusal leaves nothing behind to trip over on the next try. Settings the worker cannot use include what no process can be started with: a server command or an environment entry with a NUL character, an environment name that is empty or holds `=`, and a server program that is not a file that can be run. `pilot calibrate` refuses the same before its directory exists, and `pilot resume` refuses such saved settings with exit status 2 before any call or event. What only the server can tell comes in two kinds. A design source or a platform that is not the manifest's is found by a probe that `pilot run` makes in a scratch directory before the campaign exists ([above](#the-platform-is-the-manifests)), and that refusal names the member of the manifest and never what it holds. A design the server does not list or a step its flow does not have is found by the probe of the campaign's own worker, after the campaign exists; that refusal names the setting and never what it holds, and the campaign is resumed once the setting is corrected in `run.json`. On `pilot resume` both are found by the campaign's own worker before any event.
 
 With the SiPath worker a task that cites a report must be given it. A task that cites none is uncalibrated: it runs, and its results cannot be ranked.
 
@@ -262,6 +281,7 @@ The report cannot cite the manifest that cites it. It records the digests of the
 | `mode` | Mode stated on timing measurements | none |
 | `workload`, `power_corner` | Workload and corner stated on a power profile's measurements | none |
 | `min_activity_coverage` | Least fraction of pins a workload must annotate | `1.0` |
+| `platform_files` | The files the platform profile's set digests are of: `{"libraries": {<library>: [paths]}, "rules": [paths]}`, each a plain relative path below the PDK tree. A library or the extraction rules with no files named is refused by the probe. | none |
 | `env` | Extra environment for the server. A name is not empty and holds no `=`; neither a name nor a value holds a NUL character. | none |
 | `poll_seconds` | How often the probe and the runner ask SiPath for a status: a positive number of at most 3600. This is the worker's own wait, not the controller's `--poll-interval`. | `0.5` |
 | `timeouts` | `start`, `call`, `cancel`, `probe`, `handover`, in seconds: each a positive number of at most 86400 | 60, 120, 60, 900, 30 |
@@ -336,7 +356,8 @@ None of these blocks Phase A. Each is recorded as an issue labelled `upstream-ga
 - **A runner that was wrongly given up on stops at its next write**, which is at most one poll interval away while a step runs. Until then its step and the retry's can overlap. They run in separate run directories, so neither can change the other's result.
 - **The `applied` check knows one echo metric.** A parameter SiPath adjusts without recording the change, other than placement density, is not caught.
 - **A failed attempt is assumed to be the design's failure.** See the upstream gap.
-- **The probe costs a synthesis** at every `run` and `resume`, and `run --calibration` pays it twice: once for the early refusal and once for the campaign's own worker.
+- **The probe costs the first step of the flow** at every `run` and `resume`, and `run` pays it twice, with or without `--calibration`: once for the early refusal, in a scratch directory, and once for the campaign's own worker. `calibrate` pays one more than it has thread profiles. A probe is a worker's own and is not handed from one worker to the next.
+- **The profile is held in what it states.** The binding shows that the PDK, the release, the decks and the named library and rule files are the ones the run was made from. It does not show that the profile lists every file a result depends on; every job is held to every input file of the probe all the same. The corners, units and knobs of the profile are not compared with anything SiPath states, except that a knob must be a parameter of a step that is run.
 - **The stored graph is compared in five members.** Step, status, parent, parameters and metrics of every selected attempt, and the step's selected attempt. Other members of the graph are SiPath's own and are not compared.
 - **A calibration run that was running when its command ended is made again.** Nobody timed the rest of it, so it is stopped and never used, also if it ended in time.
 - **The calibration journal lives in the worker's directory.** A worker with no directory of its own keeps it for one call only, so nothing it made before is used again. Both workers here have one. A directory whose journal was deleted loses its samples: every run is made again.
