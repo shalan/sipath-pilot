@@ -47,6 +47,8 @@ from pathlib import Path
 from typing import Any
 
 from pilot.canonical import digest
+from pilot.controller.clock import interval_problem
+from pilot.controller.engine import WAKE_GRACE
 from pilot.mcp import McpClient, McpError
 from pilot.workers.base import JobSpec, JobStatus, LeaseConflict, WorkerError, is_id
 from pilot.workers.sipath import flow as mapping
@@ -93,20 +95,31 @@ RESULT_SETTINGS = (
 )
 
 
+MAX_TIMEOUT_SECONDS = 86400.0
+"""The longest any of the worker's own time limits may be: a day. A limit is
+waited for, so it must be a number a wait can take."""
+
+
 class SettingsError(ValueError):
     """The worker's settings cannot be used."""
 
 
 def _settings(config: Mapping[str, Any]) -> dict[str, Any]:
-    unknown = sorted(set(config) - SETTINGS)
+    # A refusal names the setting and what is expected of it. It repeats
+    # nothing that was supplied: a settings file may hold what its owner
+    # would not want in a log.
+    unknown = len(set(config) - SETTINGS)
     if unknown:
-        raise SettingsError(f"unknown settings: {unknown}")
+        raise SettingsError(
+            f"unknown settings: the worker reads only {', '.join(sorted(SETTINGS))}; "
+            f"{unknown} other{'s were' if unknown > 1 else ' was'} given"
+        )
     server = config.get("server")
     if not isinstance(server, list) or not server or not all(isinstance(s, str) for s in server):
         raise SettingsError("'server' must be the command that starts SiPath's MCP server")
     program = shutil.which(server[0]) if os.sep not in server[0] else os.path.abspath(server[0])
     if program is None or not os.path.exists(program):
-        raise SettingsError(f"the server program '{server[0]}' was not found")
+        raise SettingsError("the program that 'server' names first was not found")
     design = config.get("design")
     if not isinstance(design, str) or not design:
         raise SettingsError("'design' must name a SiPath example or a design file")
@@ -120,11 +133,13 @@ def _settings(config: Mapping[str, Any]) -> dict[str, Any]:
     seeds = config.get("seed_parameters", ["place.seed"])
     if not isinstance(seeds, list) or not all(isinstance(s, str) for s in seeds):
         raise SettingsError("'seed_parameters' must be a list of <step>.<parameter> names")
-    for name in seeds:
+    for index, name in enumerate(seeds):
         try:
             mapping.split_knob(name)
-        except mapping.PlanError as exc:
-            raise SettingsError(str(exc)) from None
+        except mapping.PlanError:
+            raise SettingsError(
+                f"'seed_parameters' entry {index} must be a <step>.<parameter> name"
+            ) from None
     extra = config.get("env", {})
     if not isinstance(extra, Mapping) or not all(
         isinstance(k, str) and isinstance(v, str) for k, v in extra.items()
@@ -136,14 +151,25 @@ def _settings(config: Mapping[str, Any]) -> dict[str, Any]:
     timeouts = dict(TIMEOUTS)
     given = config.get("timeouts", {})
     if not isinstance(given, Mapping) or set(given) - set(TIMEOUTS):
-        raise SettingsError(f"'timeouts' may set {sorted(TIMEOUTS)}")
+        raise SettingsError(f"'timeouts' may set only {', '.join(sorted(TIMEOUTS))}")
     for key, value in given.items():
-        if not isinstance(value, int | float) or isinstance(value, bool) or value <= 0:
-            raise SettingsError(f"timeout '{key}' must be a positive number of seconds")
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int | float)
+            or not 0 < value <= MAX_TIMEOUT_SECONDS
+        ):
+            raise SettingsError(
+                f"timeout '{key}' must be a positive number of seconds, "
+                f"at most {MAX_TIMEOUT_SECONDS:g}"
+            )
         timeouts[key] = float(value)
+    # The worker's own wait between two status calls, in its probe and in
+    # every runner. It is not the controller's --poll-interval, and it is
+    # held to the same rule: a number that can be slept.
     poll = config.get("poll_seconds", 0.5)
-    if not isinstance(poll, int | float) or isinstance(poll, bool) or poll <= 0:
-        raise SettingsError("'poll_seconds' must be a positive number")
+    unusable = interval_problem(poll)
+    if unusable:
+        raise SettingsError(f"'poll_seconds' {unusable}")
     poll = float(poll)
     labels = {}
     for member in ("mode", "workload", "power_corner", "through"):
@@ -622,6 +648,11 @@ class SiPathWorker:
             )
         return found
 
+    def _stop_probe(self, client: McpClient, job: str) -> None:
+        """Ask SiPath to stop the probe's job. The caller ends the server and its tools."""
+        with contextlib.suppress(McpError):
+            client.call("cancel_job", {"job_id": job}, self.settings["timeouts"]["cancel"])
+
     def _probe_with(self, client: McpClient, run_dir: Path) -> dict[str, Any]:
         settings = self.settings
         client.start(settings["timeouts"]["start"])
@@ -662,17 +693,38 @@ class SiPathWorker:
         job = started.get("job_id") if isinstance(started, Mapping) else None
         if not isinstance(job, str):
             raise WorkerError("run_step started no job", transient=False)
-        deadline = time.monotonic() + settings["timeouts"]["probe"]
+        # The probe's limit is a moment on this clock. No wait is asked to
+        # run past it and the clock is read again on waking, as the engine
+        # times a job: the status asked for on reaching the limit is the last
+        # that can end the probe in time, and a worker that wakes later than
+        # the engine's allowance asks no more. Every answer must be about the
+        # job that was started, as the runner requires of a job's.
+        deadline, last = time.monotonic() + settings["timeouts"]["probe"], False
         while True:
             status = client.call("job_status", {"job_id": job}, call)
-            state = status.get("status") if isinstance(status, Mapping) else None
+            about = (
+                (status.get("id"), status.get("run_id"), status.get("kind"))
+                if isinstance(status, Mapping)
+                else None
+            )
+            if about != (job, run, f"run_step {flow[0]}"):
+                self._stop_probe(client, job)
+                raise WorkerError(
+                    "job_status did not answer about the probe's own job, run and step",
+                    transient=False,
+                )
+            state = status.get("status")
             if state != "running":
                 break
-            if time.monotonic() > deadline:
-                with contextlib.suppress(McpError):
-                    client.call("cancel_job", {"job_id": job}, call)
-                raise WorkerError("the probe step did not finish in time")
-            time.sleep(settings["poll_seconds"])
+            now = time.monotonic()
+            if not last and now < deadline:
+                time.sleep(min(settings["poll_seconds"], deadline - now))
+                now = time.monotonic()
+                last = now >= deadline
+                if now <= deadline + WAKE_GRACE:
+                    continue
+            self._stop_probe(client, job)
+            raise WorkerError("the probe step did not finish in time")
         if state != "done":
             raise WorkerError(f"the probe step ended '{state}'", transient=False)
         with contextlib.suppress(McpError):

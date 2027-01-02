@@ -231,30 +231,66 @@ def _stored_problem(chain: Sequence[Mapping[str, Any]], graph: Mapping[str, Any]
     """Why the graph in the run directory is not the chain the server answered with."""
     listed = graph.get("attempts")
     if isinstance(listed, Mapping):
+        # A graph that keeps its attempts by identifier must keep each under its own.
+        for key, entry in listed.items():
+            if not isinstance(entry, Mapping) or not same_json(entry.get("id"), key):
+                return "the stored graph keeps an attempt under another identifier than its own"
         listed = list(listed.values())
     if not isinstance(listed, list):
         return "the stored graph lists no attempts" if chain else None
-    stored: dict[Any, Any] = {}
+    stored: dict[str, Any] = {}
     for entry in listed:
-        if not isinstance(entry, Mapping) or entry.get("id") in stored:
+        if not isinstance(entry, Mapping) or not isinstance(entry.get("id"), str):
+            return "the stored graph holds an attempt without an identifier"
+        if entry["id"] in stored:
             return "the stored graph's attempts are not distinct records"
-        stored[entry.get("id")] = entry
+        stored[entry["id"]] = entry
     steps = graph.get("steps")
     for attempt in chain:
         name = attempt.get("step")
-        kept = stored.get(attempt.get("id"))
+        identifier = attempt.get("id")
+        kept = stored.get(identifier) if isinstance(identifier, str) else None
         if kept is None:
             return f"step '{name}': the stored graph does not hold the selected attempt"
         for member in STORED:
-            if kept.get(member) != attempt.get(member):
+            if not same_json(kept.get(member), attempt.get(member)):
                 return (
                     f"step '{name}': the stored graph records another {member} "
                     "for the selected attempt than the server reported"
                 )
         chosen = steps.get(name) if isinstance(steps, Mapping) else None
-        if not isinstance(chosen, Mapping) or chosen.get("selected") != attempt.get("id"):
+        if not isinstance(chosen, Mapping) or not same_json(chosen.get("selected"), identifier):
             return f"step '{name}': the stored graph does not name this attempt as selected"
     return None
+
+
+def same_json(one: Any, other: Any) -> bool:
+    """Whether two values read from JSON are the same JSON value.
+
+    Python's own equality is not that: it takes ``True`` for 1 and ``False``
+    for 0, so a graph that records a seed as ``true`` would equal a report
+    of seed 1. Here true, false and null equal only themselves, a string
+    only a string, and a number only a number of the same value, in
+    whichever spelling (1 and 1.0 are one number). Objects are the same when
+    they have the same keys with the same values, arrays when they have the
+    same values in the same order. Anything that is not JSON equals nothing.
+    """
+    if one is None or other is None or isinstance(one, bool) or isinstance(other, bool):
+        return one is other
+    if isinstance(one, str) or isinstance(other, str):
+        return isinstance(one, str) and isinstance(other, str) and one == other
+    if isinstance(one, int | float) or isinstance(other, int | float):
+        return isinstance(one, int | float) and isinstance(other, int | float) and one == other
+    if isinstance(one, Mapping) or isinstance(other, Mapping):
+        return (
+            isinstance(one, Mapping)
+            and isinstance(other, Mapping)
+            and len(one) == len(other)
+            and all(key in other and same_json(value, other[key]) for key, value in one.items())
+        )
+    if isinstance(one, list) and isinstance(other, list):
+        return len(one) == len(other) and all(map(same_json, one, other))
+    return False
 
 
 def promoted(chain: Sequence[Mapping[str, Any]], flow: Sequence[str]) -> bool:
