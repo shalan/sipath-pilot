@@ -540,7 +540,7 @@ The rules above make a verdict consistent with itself. They cannot make it suffi
 
 A development verdict below the minimum level and without a score still qualifies. That is the L0 screening use of §5: it may prune and diagnose, and it cannot rank.
 
-Qualification does not open the evidence a verdict cites, rerun a check or confirm that the calibration report exists. Those need the artifacts. `pilot verify` checks that the cited objects are in the bundle and have their digests; what they say is for the grader.
+Qualification does not open the evidence a verdict cites, rerun a check or confirm that the calibration report exists. Those need the artifacts. `pilot verify` checks that the cited objects are in the bundle and have their digests; what they say is for the grader ([`docs/grader.md`](grader.md)).
 
 ## Ledger
 
@@ -614,7 +614,7 @@ Replay holds the two to the order a controller can write them in:
 
 A grade in another scope, and a further export, may follow an export. No other kind of event follows the nomination. A controller that finds a graded or exported ledger on resume has nothing to do and appends nothing.
 
-Replay reads events only, so it cannot tell whether the verdict a final grade cites exists, covers the task or says what the payload says, nor whether a bundle with that inventory was written. The first is `pilot qualify` and the grader's own check, the second `pilot verify`.
+Replay reads events only, so it cannot tell whether the verdict a final grade cites exists, covers the task or says what the payload says, nor whether a bundle with that inventory was written. The first is `pilot qualify` and the grader's own check, the second `pilot verify`. The grader stores the verdict and qualifies it before it appends the event, and writes the payload's `scope`, `level` and `eligible` from the verdict; `pilot verify` compares them again. Nothing compares the payload's `costs` with anything yet.
 
 ## Bundle
 
@@ -670,12 +670,13 @@ The plan leaves these open. Each is a choice to review, and each can still chang
 ## Known limitations
 
 - **Standalone validation is not qualification.** See "What standalone validation cannot show". `pilot validate` accepts a verdict that omits required checks; `pilot qualify` does not.
-- **Qualification does not open evidence.** It checks that a passing check cites evidence and that the verdict covers the task. Whether the cited objects exist is for `pilot verify`; whether they say what is claimed is for the grader (A4).
+- **Qualification does not open evidence.** It checks that a passing check cites evidence and that the verdict covers the task. Whether the cited objects exist is for `pilot verify`; whether they say what is claimed is for the grader ([`docs/grader.md`](grader.md)).
 - **`remaining` is checked by the controller, not the schema.** That an optional budget's member is present exactly when the task sets it is enforced by the controller that writes the observation, and by a test of it.
 - **The bundle verifier covers what the exporter writes.** `pilot verify` checks a bundle on disk ([`docs/bundle.md`](bundle.md)). It verifies full intervals of the contract revision it was built with, and it does not check a field a redaction record replaces: the contract allows a segment and a replaced field, and nothing writes either yet.
 - **One ledger payload is still open:** `charge`, which no component writes yet. `final_grade` and `export` are defined in revision 7.
+- **The grader is L0.** `pilot grade` recomputes a verdict from the stored reports and holds the candidate's artifacts to their digests. It reruns nothing, so no verdict it writes carries a score, and the `score` of a verdict is so far written by the examples only.
 - **The calibration binding is checked by the command, not recorded in the ledger.** `pilot run --calibration` and `pilot resume` check the report against the manifest and keep a copy in the campaign directory. The ledger has no event for it. With the simulated worker the check is optional.
-- **A calibration report is checked against the samples it lists, not against the runs behind them.** Validation recomputes every gain, range, resolution and tolerance from the measurements each listed run carries, and refuses a report that states anything else. It does not open the job reports and artifacts those measurements were taken from. Verifying that evidence independently belongs to the grader of A4.
+- **A calibration report is checked against the samples it lists, not against the runs behind them.** Validation recomputes every gain, range, resolution and tolerance from the measurements each listed run carries, and refuses a report that states anything else. It does not open the job reports and artifacts those measurements were taken from. Verifying that evidence independently belongs to the grader of A4; the L0 grader does not open a calibration report.
 - **A platform profile is built, not stored.** `benchmarks/sky130.py` produces the SKY130 profile from the installed PDK tree, so its digests are those of the files a run reads. `benchmarks/ihp.py` does the same for IHP SG13G2 from PR A4. The profile in the examples still has placeholder digests.
 - **Role names are free identifiers.** The role set is fixed per campaign, not by the contract.
 - **Timestamps are UTC with a `Z` suffix only**, to at most microsecond precision.

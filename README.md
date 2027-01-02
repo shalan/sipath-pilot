@@ -200,7 +200,8 @@ schemas/examples/        valid and invalid records, and their generator
 policies/                the scripted and grid policies, which import nothing from pilot
 benchmarks/              manifest builder for the SKY130 fixtures, the recovery demonstration, recorded runs
 tests/                   contract, protocol, engine, fault-injection, recovery and worker tests
-docs/                    contract reference, engine description, the SiPath worker and the evidence bundle
+docs/                    contract reference, engine description, the SiPath worker, the final grade
+                         and the evidence bundle
 ```
 
 ## Licence

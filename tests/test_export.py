@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """``pilot export``: the offline evidence bundle of a graded campaign (plan section 18).
 
-The campaigns here are graded by the test support, which writes the verdict
-and the final grade a grader will write. Everything else is the exporter's.
+The campaigns here are graded through the test support: by the grader, or,
+where a verdict has to cite evidence of its own, by a stand-in that writes the
+verdict and the final grade. Everything else is the exporter's.
 """
 
 from __future__ import annotations
@@ -422,8 +423,8 @@ def test_the_sipath_worker_hands_out_the_artifacts_it_kept(tmp_path):
     assert run.run().nomination is not None
     store = run.store()
     try:
-        grade_campaign(store)
         worker = run.new_worker()
+        grade_campaign(store, artifact=worker.artifact)
         named = [a for result in run.results() for a in result.get("artifacts", [])]
         assert named
         for artifact in named:

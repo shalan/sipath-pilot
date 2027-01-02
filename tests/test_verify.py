@@ -118,8 +118,8 @@ def physical(tmp_path_factory):
     run.run()
     store = run.store()
     try:
-        grade_campaign(store)
         worker = run.new_worker()
+        grade_campaign(store, artifact=worker.artifact)
         full = export(store, tmp / "full", worker.artifact, at=AT)
         kept = export(store, tmp / "restricted", worker.artifact, withhold=["netlist"], at=AT)
     finally:
@@ -422,7 +422,7 @@ def test_a_changed_verdict_is_named(bundle):
     listed = bundle.index["verdicts"][0]
     path = bundle.bundle / listed["path"]
     record = strict_loads(path.read_bytes())
-    record["eligible"] = False
+    record["eligible"] = not record["eligible"]
     path.write_bytes(canonical_bytes(record))
     failed(bundle.check(), "integrity", listed["path"], "its digest differs")
 

@@ -14,7 +14,7 @@ preflight -> baseline -> observe -> propose -> validate -> reserve
 stop -> lock nomination
 ```
 
-One campaign directory holds one episode: one manifest, one seed, one ledger. The independent final grade and the export that follow a nomination in §4 arrive in PR A4.
+One campaign directory holds one episode: one manifest, one seed, one ledger. The independent final grade and the export that follow a nomination in §4 are commands of their own: `pilot grade` ([`docs/grader.md`](grader.md)) and `pilot export` ([`docs/bundle.md`](bundle.md)).
 
 | Step | What happens | Recorded as |
 | --- | --- | --- |
@@ -169,7 +169,7 @@ A candidate that fails step 1 or 2 is `check_failed`, whatever it measured.
 
 **Units.** A cost in the manifest states its metric, its unit and the conditions it is taken under. A measurement is that cost only if its name and conditions match exactly; an absent condition matches only an absent condition. Its value is converted to the declared unit before any comparison, using the closed tables in [`pilot/units.py`](../src/pilot/units.py) (time, energy, power, area). A unit outside those tables equals only itself. A value that cannot be converted is not a cost, and the candidate is `check_failed` with `objective.<metric>` named. So 0.5 nJ against 1 pJ is a regression by a factor of 500, not an improvement.
 
-**This is a level L0 grade.** It recomputes a verdict from stored reports and reruns nothing. The plan requires an independent L1 regrade before an incumbent update (§5, §15.1); that is the grader of PR A4. Until then an incumbent here is a screening result and must not be ranked or published.
+**This is a level L0 grade.** It recomputes a verdict from stored reports and reruns nothing. The plan requires an independent L1 regrade before an incumbent update (§5, §15.1), and nothing reruns a check yet: the grader of PR A4 grades the nomination independently, at L0 so far ([`docs/grader.md`](grader.md)). Until an L1 grader exists an incumbent here is a screening result and must not be ranked or published.
 
 A baseline that fails a required check, or lacks a rankable cost, ends the episode with reason `unqualified_baseline` and no candidate, before any policy turn is spent.
 
@@ -310,6 +310,7 @@ pilot resume DIR
 pilot inspect DIR [--events] [--format json]
 pilot cancel DIR
 pilot conformance [--deadline SECONDS] -- POLICY ...
+pilot grade DIR [--scope development|final]
 pilot export --dir DIR --out OUT [--withhold ROLE ...] [--review FILE]
 pilot verify BUNDLE [--review RECORD] [--redaction RECORD] [--format json]
 ```
@@ -320,10 +321,11 @@ pilot verify BUNDLE [--review RECORD] [--redaction RECORD] [--format json]
 | `calibrate` | 0 every profile calibrated, 1 not calibrated or invalid manifest, 2 usage, 4 stopped and resumable |
 | `inspect` | 0 the chain verifies and replays, 1 it does not |
 | `conformance` | 0 every probe passed, 1 at least one failed |
+| `grade` | 0 graded, whatever the verdict says; 1 the ledger or the store cannot be used, which includes a stored report that is gone or changed; 2 usage, which includes a campaign with no nomination or one that nominated nothing |
 | `export` | 0 exported, 1 the ledger or the store cannot be used, 2 usage, which includes a campaign with no final grade |
 | `verify` | 0 nothing that was checked failed, 1 a check failed, 2 the bundle or a record cannot be read |
 
-`export` and `verify` are described in [`docs/bundle.md`](bundle.md).
+`grade` is described in [`docs/grader.md`](grader.md), `export` and `verify` in [`docs/bundle.md`](bundle.md).
 
 Interrupting `run` leaves the campaign resumable. `pilot cancel` is the permanent stop: the running job is cancelled and the incumbent is nominated with reason `cancelled`.
 
@@ -457,7 +459,7 @@ The plan leaves these open. Each is a choice to review.
 ## Known limitations
 
 - **Two workers.** The simulation, and the SiPath worker added in PR A3 with its own [limitations](sipath-worker.md#known-limitations).
-- **The visible grade is L0.** There is no independent regrade and nothing writes a final grade yet; that is the grader of PR A4. `pilot export` needs one, and `pilot verify` checks the bundle it writes ([`docs/bundle.md`](bundle.md)).
+- **The visible grade is L0, and so is the final grade.** `pilot grade` grades the nomination independently of the search, from the stored reports ([`docs/grader.md`](grader.md)); nothing reruns a check, so there is no L1 regrade yet. `pilot export` needs a final grade, and `pilot verify` checks the bundle it writes ([`docs/bundle.md`](bundle.md)).
 - **No sandbox.** A policy runs with the operator's privileges. The operating system does not stop it opening files or sockets. Phase A policies are local scripts that need neither. Confining a model-backed policy to a brokered endpoint is later work.
 - **POSIX only.** Process groups and signals are used to end a policy. Linux and macOS are tested; Windows is not supported.
 - **One attempt at a time.** Parallel forks (§4 A2) are not implemented. The manifest's worker count is recorded and not used.

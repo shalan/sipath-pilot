@@ -3,6 +3,7 @@
 A campaign directory holds a database, an object store and a worker's files, on the machine that ran it. A bundle is what leaves that machine: one directory that carries the campaign's ledger and everything it cites, so that someone else can check it (plan §18). `pilot export` writes it and `pilot verify` checks it. This page covers what a bundle holds, how an export is recorded, what verification reports, and what neither command does.
 
 ```bash
+pilot grade build/run
 pilot export --dir build/run --out build/run-bundle
 pilot verify build/run-bundle --review build/run-bundle.review.json
 ```
@@ -185,7 +186,7 @@ The round trip is there as well: a campaign is run, graded and exported through 
 - **A replaced field is not checked.** A redaction record with a `field` entry fails the anchor. Nothing writes one.
 - **Cited records are checked by digest, not all by schema.** Job reports and results are held to their contract before their artifact lists are read. An observation, a proposal or a reply is the bytes the chain cites and no more.
 
-- **There is no grader yet.** An export needs a `final_grade` event and the verdict it cites in the campaign's store. Until the grader of this PR writes them, only a test does.
+- **The grade a bundle carries is an L0 grade.** An export needs a `final_grade` event and the verdict it cites, which `pilot grade` writes ([`docs/grader.md`](grader.md)). Verification does not decide the checks again: that a verdict's statuses follow from its evidence is the grader's statement.
 - **Only artifacts are withheld.** A restricted export replaces no field of a record. The redaction contract allows field entries; nothing writes one.
 - **One scope.** Every bundle has the scope `candidate`. `phase` and `release` bundles belong to later phases.
 - **Artifacts are read whole into memory.** That is adequate for the Phase A fixtures and not for a large layout.
