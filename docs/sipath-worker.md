@@ -321,7 +321,7 @@ None of these blocks Phase A. Each is recorded as an issue labelled `upstream-ga
 ## Known limitations
 
 - **One job at a time.** The worker would run jobs side by side, and the engine does not ask it to.
-- **One design, one platform family.** The manifest builder covers the two SKY130 GCD8 fixtures. IHP SG13G2 is PR A4.
+- **Two designs.** The manifest builders cover the two SKY130 GCD8 fixtures and, from PR A4, [one IHP SG13G2 fixture](ihp-fixture.md).
 - **Docker only.** See above.
 - **POSIX only.** Process groups, `flock`, hard links and the proc filesystem or `ps` are used.
 - **A runner that was wrongly given up on stops at its next write**, which is at most one poll interval away while a step runs. Until then its step and the retry's can overlap. They run in separate run directories, so neither can change the other's result.

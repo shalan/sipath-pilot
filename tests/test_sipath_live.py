@@ -7,6 +7,10 @@ It needs what SiPath needs: Docker, the pinned tool image and the locked
 SKY130 PDK. It runs about seven real jobs on GCD8, most of them only as far as
 placement, and takes a few minutes. ``PILOT_SIPATH_THREADS`` sets the thread
 count (default 4).
+
+The last test is the IHP SG13G2 fixture: one job through signoff, under a
+minute, which needs the locked IHP-Open-PDK tree as well. ``-rP`` shows the
+line it prints: the wall time and what was measured.
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ import pytest
 from conftest import ROOT
 from pilot.canonical import digest
 from pilot.contracts import check_record
+from pilot.controller.grade import cost
 from pilot.workers.base import JobSpec, report_problem
 from pilot.workers.sipath import SiPathWorker, jobs
 
@@ -193,3 +198,50 @@ def test_a_killed_runner_leaves_nothing_running(tmp_path, built):
         assert time.monotonic() < deadline, "a tool container outlived the lost job"
         time.sleep(1)
     assert not jobs.same_process(state["server"]["pid"], state["server"]["started"])
+
+
+# -- IHP SG13G2 ----------------------------------------------------------------
+
+
+def test_the_ihp_fixture_is_built_and_its_baseline_passes_signoff(tmp_path):
+    out = tmp_path / "add8"
+    command = [sys.executable, str(ROOT / "benchmarks" / "ihp.py"), "add8"]
+    command += ["--sipath-python", PYTHON, "--threads", str(THREADS), "--out", str(out)]
+    subprocess.run(command, check=True, timeout=1800)
+    manifest = json.loads((out / "campaign.json").read_text())
+    ihp = manifest, json.loads((out / "worker.json").read_text())
+    assert check_record(manifest, "pilot.campaign/v1") == []
+    assert manifest["platform"]["pdk"]["name"] == "ihp-sg13g2"
+    assert manifest["execution"]["runtimes"]["pdk"].startswith("ihp-sg13g2@")
+
+    w = worker(tmp_path, ihp)
+    assert {**w.environment(), "recorded": "declared"} == manifest["execution"]
+    started = time.monotonic()
+    done = finish(w, w.submit("lease-ihp", spec(ihp)).job)
+    wall = time.monotonic() - started
+    assert done.state == "succeeded", state_of(tmp_path, "lease-ihp")
+    report = done.report
+    assert report_problem(report) is None and report["promoted"] is True
+
+    stated = {check["name"]: check["status"] for check in report["checks"]}
+    for check in manifest["task"]["checks"]:
+        if check["required"]:
+            assert stated[check["name"]] == "pass", check["name"]
+    assert "equivalence" not in stated, "nothing is synthesized from a netlist"
+    names = {measurement["name"] for measurement in report["measurements"]}
+    assert not names & {"effective_period", "clock_period"}, "SiPath reports no period here"
+    objective = manifest["measurement"]["objective"]["costs"]
+    costs = {wanted["metric"]: cost(report, wanted) for wanted in objective}
+    assert all(value is not None and value > 0 for value in costs.values()), costs
+    slack = {
+        m["corner"]: round(m["value"], 3)
+        for m in report["measurements"]
+        if m["name"] == "setup_slack"
+    }
+    assert set(slack) == {"tt_nom", "ss_nom", "ff_nom"} and min(slack.values()) > 0
+    assert {a["role"] for a in report["artifacts"]} >= {"gds", "def", "netlist", "spef", "graph"}
+    tool = next(m["value"] for m in report["measurements"] if m["name"] == "tool_seconds")
+    print(
+        f"ihp add8 baseline: wall {wall:.1f} s, tool {tool:.1f} s, threads {THREADS}, "
+        f"costs {costs}, setup slack {slack}, checks {stated}"
+    )

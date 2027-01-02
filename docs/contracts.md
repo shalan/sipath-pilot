@@ -660,7 +660,7 @@ The plan leaves these open. Each is a choice to review, and each can still chang
 - **One ledger payload is still open:** `charge`, which no component writes yet. `final_grade` and `export` are defined in revision 7.
 - **The calibration binding is checked by the command, not recorded in the ledger.** `pilot run --calibration` and `pilot resume` check the report against the manifest and keep a copy in the campaign directory. The ledger has no event for it. With the simulated worker the check is optional.
 - **A calibration report is checked against the samples it lists, not against the runs behind them.** Validation recomputes every gain, range, resolution and tolerance from the measurements each listed run carries, and refuses a report that states anything else. It does not open the job reports and artifacts those measurements were taken from. Verifying that evidence independently belongs to the grader of A4.
-- **A platform profile is built, not stored.** `benchmarks/sky130.py` produces the SKY130 profile from the installed PDK tree, so its digests are those of the files a run reads. The profile in the examples still has placeholder digests. IHP arrives in A4.
+- **A platform profile is built, not stored.** `benchmarks/sky130.py` produces the SKY130 profile from the installed PDK tree, so its digests are those of the files a run reads. `benchmarks/ihp.py` does the same for IHP SG13G2 from PR A4. The profile in the examples still has placeholder digests.
 - **Role names are free identifiers.** The role set is fixed per campaign, not by the contract.
 - **Timestamps are UTC with a `Z` suffix only**, to at most microsecond precision.
 - **`pilot validate` reads one record per `.json` file.** It does not read a ledger stored as NDJSON.

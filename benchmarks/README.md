@@ -1,10 +1,12 @@
 # Benchmarks
 
-What is needed to run the SKY130 fixtures on SiPath, and the runs recorded for PR A3.
+What is needed to run the fixtures on SiPath, and the runs recorded for PR A3.
 
 | File | Purpose |
 | --- | --- |
-| [`sky130.py`](sky130.py) | Builds the campaign manifest and the worker settings of a fixture from what is installed |
+| [`sky130.py`](sky130.py) | Builds the campaign manifest and the worker settings of a SKY130 fixture from what is installed |
+| [`ihp.py`](ihp.py) | The same for the IHP SG13G2 fixture |
+| [`manifests.py`](manifests.py) | The builder the two share. Each of them is a platform table and a fixture table |
 | [`recovery.py`](recovery.py) | Kills a real campaign's controller, then a job's runner, and checks that both are recovered from |
 | [`summarize.py`](summarize.py) | Prints what a campaign compared, from its directory |
 | [`evidence/`](evidence) | The records of the runs made for PR A3 |
@@ -71,6 +73,16 @@ python benchmarks/sky130.py gcd8_power --sipath-python $SIPATH --threads 12 --de
 
 Calibrate, bind and run as above, with `build/gcd8-power` in place of `build/gcd8`.
 
+## IHP add8
+
+SiPath's `ihp_add8` example on IHP SG13G2: a gate-level netlist on a fixed floorplan, through signoff with the PDK's own decks. It needs the IHP-Open-PDK release SiPath locks. One job takes under a minute.
+
+```bash
+python benchmarks/ihp.py add8 --sipath-python $SIPATH --threads 12 --out build/ihp-add8
+```
+
+The objective is the cell area and the wirelength. There is no synthesis, so no clock period is reported and none is ranked, and the task requires no `equivalence` check. [The fixture's page](../docs/ihp-fixture.md) gives the reasons, what one run measured and the limitations.
+
 ## Interruption and recovery
 
 ```bash
@@ -84,3 +96,7 @@ The script starts a campaign, kills the controller with `SIGKILL` while the base
 ```bash
 PILOT_SIPATH_PYTHON=$SIPATH pytest tests/test_sipath_live.py
 ```
+
+The last of them builds the IHP fixture and runs its baseline, so it needs the IHP tree as well. `-k "not ihp"` leaves it out.
+
+The builders themselves are tested without SiPath in `tests/test_benchmarks.py`, against a pretend installation and the stand-in server. Those tests also hold `sky130.py` to the manifests it made for the runs recorded here: byte for byte from the pretend installation, and member for member against the recorded manifests.

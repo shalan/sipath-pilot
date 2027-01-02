@@ -23,7 +23,11 @@ and read again at every ``open_run``, so a test can change it between calls::
     omit_tools     [tools the server does not offer]
     flow           the design's flow, as a list of step names
     provenance     members merged over the run's provenance
-    checks         {check: verdict} merged over the signoff verdict
+    checks         {check: verdict} merged over the signoff verdict; null for a check
+                   the design's signoff does not state
+    designs        {name: description} listed beside the stand-in's own
+    pdk            the name of the design's PDK (sky130A)
+    corners        the corners its timing is reported at (tt_nom, ss_max, ff_min)
     power          {"coverage": fraction, "total_w": watts} adds a power profile
     leak           text put into a readable report, to test what a policy may see
     log            path of a file that gets one line per tool call
@@ -117,7 +121,8 @@ class Server:
     # -- tools ---------------------------------------------------------------
 
     def list_designs(self) -> dict[str, Any]:
-        return {"designs": {"gcd8": "gcd8: a stand-in design", "other": "another"}}
+        names = {"gcd8": "gcd8: a stand-in design", "other": "another"}
+        return {"designs": {**names, **scenario().get("designs", {})}}
 
     def describe_step(self, step: str | None = None) -> dict[str, Any]:
         names = scenario().get("flow", FLOW)
@@ -137,7 +142,7 @@ class Server:
             "run_id": run,
             "workdir": workdir,
             "openroad": "docker fake-1",
-            "pdk": "sky130A",
+            "pdk": settings.get("pdk", "sky130A"),
             "steps": flow,
             "flow": [{"step": step} for step in flow],
             "recorded_steps": {},
@@ -315,6 +320,7 @@ class Server:
             checks = {name: "passed" for name in names}
             checks["harness"] = "skipped"
             checks.update(settings.get("checks", {}))
+            checks = {name: stated for name, stated in checks.items() if stated is not None}
             verdict = {"execution": "completed", "verification": "passed", "checks": checks}
         job["status"] = "done"
         job["result"] = {
@@ -341,11 +347,12 @@ class Server:
         if step == "synth":
             metrics["synth_period_ns"] = 10.0
         prefix = "sta_" if step == "signoff" else ""
-        for offset, corner in enumerate(CORNERS):
+        corners = settings.get("corners", CORNERS)
+        for offset, corner in enumerate(corners):
             metrics[f"{prefix}wns_{corner}"] = slack + 2.0 * (offset != 1)
             metrics[f"{prefix}whs_{corner}"] = 0.2
         if step == "extract":
-            metrics.update({f"power_total_w_{corner}": 4.0e-4 for corner in CORNERS})
+            metrics.update({f"power_total_w_{corner}": 4.0e-4 for corner in corners})
         power = settings.get("power")
         if power and step == "signoff":
             metrics["power_activity_total_w"] = power.get("total_w", 3.0e-4)
@@ -366,9 +373,10 @@ class Server:
         provenance.update(settings.get("provenance", {}))
         design = Path(run["design"]).stem
         edit = settings.get("edit", {})
+        pdk = settings.get("pdk", "sky130A")
         graph = {
             "design": design,
-            "pdk": "sky130A",
+            "pdk": pdk,
             "provenance": provenance,
             "head": run.get("head"),
             "attempts": self._stored(self._shown(run, settings, summaries=False), settings),
@@ -391,7 +399,7 @@ class Server:
                     f"/designs/{design}/{design}.sdc": content("sdc", design, edit.get("sdc", ""))[
                         :16
                     ],
-                    "/pdk/sky130A/libs.tech/tech.lef": content("tech", "sky130A")[:16],
+                    f"/pdk/{pdk}/libs.tech/tech.lef": content("tech", pdk)[:16],
                 },
             }
         Path(run["workdir"], "graph.json").write_text(json.dumps(graph))
