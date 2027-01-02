@@ -4,9 +4,9 @@
 Everything here works offline, with no EDA tool, no model and no network:
 validating records, qualifying a verdict against its campaign, listing
 contracts and their revision, computing digests, running a campaign against the
-simulated worker, resuming and inspecting it, and qualifying a policy.
-``grade``, ``export`` and ``verify`` arrive with the components that implement
-them.
+simulated worker, resuming and inspecting it, qualifying a policy, grading the
+nomination of a finished campaign from its stored reports, exporting the
+evidence bundle of a graded campaign and verifying a bundle.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from pathlib import Path
 
 from pilot import __version__
 from pilot.canonical import FormatError, digest, strict_loads
-from pilot.cli import campaign
+from pilot.cli import bundle, campaign, grading
 from pilot.contracts import Issue, check_text, qualify_verdict, record_ids
 from pilot.contracts.registry import (
     contract_digest,
@@ -223,6 +223,8 @@ def build_parser() -> argparse.ArgumentParser:
     one.add_argument("path", metavar="PATH")
     one.set_defaults(run=_digest)
     campaign.add_commands(commands)
+    grading.add_commands(commands)
+    bundle.add_commands(commands)
     return parser
 
 

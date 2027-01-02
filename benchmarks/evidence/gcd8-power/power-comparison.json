@@ -1,10 +1,10 @@
 {
  "campaign": "sky130-gcd8-power",
- "manifest": "sha256:fa04dd51a146c5acceffd5ef95f50b64132131fc895f730290619015c5f9ce94",
- "tolerance_report": "sha256:f50be2cb774466935215902c4593386771bfba1acd7fe54a5e60f419c4b0c874",
+ "manifest": "sha256:be05ea32d4182b380280a70196f988db9627c7bfa5225c90530650ebdccfcfbc",
+ "tolerance_report": "sha256:c0c9d4c4e845da73ce47252b1152103fdfc3985e49fc9d91fa053e3e6d491e5d",
  "tolerance": 0.035415959308920275,
  "events": 28,
- "head": "sha256:3e584b220dbfcd9f2ccf1f03cfc7584fe4d92b9babf817553cb3fcbdec4fb064",
+ "head": "sha256:6579303132d74255c319c5293828ac3e805d551c4e2f56d3eecd4eaa7edb3c85",
  "baseline": "base.0",
  "incumbent": "var.3",
  "nomination": {
@@ -19,15 +19,15 @@
    "outcome": "baseline",
    "leases": [
     {
-     "lease": "lease-a14d70f5fb7257c6a38a",
+     "lease": "lease-a9e16e99064f733838d8",
      "state": "succeeded",
      "code": null
     }
    ],
-   "wall_seconds": 88.24,
+   "wall_seconds": 85.664,
    "cpu_seconds": null,
-   "run": "gcd8-85402a",
-   "report": "sha256:d0e12cfd317466194fdc43391717e7137fcd79aec75de6d741671c32856795ba",
+   "run": "gcd8-aa8c1a",
+   "report": "sha256:c9fbda8b747d4d064c9ec14cf5efb2ef6bd95c3edc2a1b801762566470cfa1eb",
    "required_not_passed": [],
    "costs": [
     {
@@ -55,7 +55,7 @@
    "artifacts": [
     [
      "gds",
-     "sha256:e4163d7d62f19441da9751fa0be63a9729e370c5d907549b1346bd6539418f70"
+     "sha256:94e8771931d9ceb0315b4309df33f9bfde3b3f36cbdcd02fe36b9ca9b7333108"
     ],
     [
      "def",
@@ -67,23 +67,23 @@
     ],
     [
      "signoff",
-     "sha256:f0c2bd1a3292b1a5352c92a6a5b990086535cc8b994c40a8a22796f1e4e583e9"
+     "sha256:1cca1ff7c71a247bf342b28f9b74dbcffc459f7ab897900846fe983d73d6cc37"
     ],
     [
      "spef",
-     "sha256:0f9059d93d3162d7d04b13cd659603ea62d01f8970914bd26e38e3bd4b295a7d"
+     "sha256:d1a9d20f4d8bc505f6d207b9cd7da8d709baf433e0c2de85fe7fd8087616af2b"
     ],
     [
      "spef",
-     "sha256:1fc186505d84300e66a5b01c58c2d1f85a3fc0b6cb5d71375151c78b2beec896"
+     "sha256:ef769241349f2fd455d2d1f8c053189a1d4af69bda8131121a5f192d99ba8a00"
     ],
     [
      "spef",
-     "sha256:cbafeb3a60de038ab262874bf49da102f9c45e302b3124ee27bcdddc5fc59759"
+     "sha256:e03247a09a2e2e740e8bb65efd7624c89128ea131f251751878108f2453e62ee"
     ],
     [
      "graph",
-     "sha256:b528e33c88f54a3c2d6ea9b4afa1dbbe8d690849645d017e2195e2e57ae70ed7"
+     "sha256:ce250db19d0d6e619a2f642b0422c99dec0d692cf70bae16ba3076ff372e6ec1"
     ]
    ]
   },
@@ -95,15 +95,15 @@
    "outcome": "check_failed",
    "leases": [
     {
-     "lease": "lease-5df6ec74a8bd58b59384",
+     "lease": "lease-90675d62fc40592894f9",
      "state": "succeeded",
      "code": null
     }
    ],
-   "wall_seconds": 88.045,
+   "wall_seconds": 85.459,
    "cpu_seconds": null,
-   "run": "gcd8-4a34f1",
-   "report": "sha256:6b29407d3efbd6f3b4fba288f48955c6f8290c76eb84581ca8f279f235708388",
+   "run": "gcd8-354051",
+   "report": "sha256:b60834f762333974a1bb02f95730a40a92f937751f04ff61e33d653add493a16",
    "required_not_passed": [
     "applied"
    ],
@@ -133,7 +133,7 @@
    "artifacts": [
     [
      "gds",
-     "sha256:25783162a9e04a2b4b368737f5c0aa665b071d90940645575ecc0faa1c84f9e2"
+     "sha256:4a09abcbefe220126b08516c481c76d98da51a8244465aa88966a19e4d9fdc0e"
     ],
     [
      "def",
@@ -145,23 +145,23 @@
     ],
     [
      "signoff",
-     "sha256:06441d37f68bffafd853a150672e700223d92bb339ba2717bcf8f91785aee132"
+     "sha256:c2d9869c941db30b362e51118e7c41624585bf5634b81bd834dfa69882b6e0bd"
     ],
     [
      "spef",
-     "sha256:7c82d9a2837fd794c52ade0be6a74799585eca9f223bf2536421bd4a17172be0"
+     "sha256:7301cb2fc8eb4f91bcf300f0945998cd2dfdad4a7717f040b4dd8c52944b9f04"
     ],
     [
      "spef",
-     "sha256:8074f956a80135ad737f81ebf6ab8cba2a953b1d6f53f9caffe44e7f6883a673"
+     "sha256:f32f456d7ccc36635ab49367e3a21461365138007f4fd2d684d3fc7f1a4e2d68"
     ],
     [
      "spef",
-     "sha256:75e22363c34f9033051f6df99e7f83c0d320fa1c52b78aac7efbafcf4adc3b5d"
+     "sha256:eeec32738a04241aae7a0550bc3217b56368f9bf55c30880dc8200e203105fb4"
     ],
     [
      "graph",
-     "sha256:bfb19ed098cbee4e27061f306a88d85727ad029a045898f6bd70ff8ccd2bbff7"
+     "sha256:12079cd07aa9529c90442d9a9b577f12aa9e8fd11b99dfa09b95456a84188beb"
     ]
    ]
   },
@@ -173,15 +173,15 @@
    "outcome": "neutral",
    "leases": [
     {
-     "lease": "lease-2fcc8c12b406817fe3c1",
+     "lease": "lease-ebc8f712890bcebb3e10",
      "state": "succeeded",
      "code": null
     }
    ],
-   "wall_seconds": 95.46,
+   "wall_seconds": 90.957,
    "cpu_seconds": null,
-   "run": "gcd8-ead947",
-   "report": "sha256:db31f2f541efda1432e5a2dd004ef15a481be56262e6da095845dc9ba25898b3",
+   "run": "gcd8-7e9f3d",
+   "report": "sha256:35c9b381d5db07e273a26c2153ac2029d65ae8bde3afbb2021975990d5f7d0bb",
    "required_not_passed": [],
    "costs": [
     {
@@ -209,7 +209,7 @@
    "artifacts": [
     [
      "gds",
-     "sha256:ca6a046bd8c461de1b5b51d385cc673563bdfbef55caa217b903443a5ecdb03a"
+     "sha256:cacb295cce4a70fbd84c8158019c269aad2539b464b274260d09cfea2685aba9"
     ],
     [
      "def",
@@ -221,23 +221,23 @@
     ],
     [
      "signoff",
-     "sha256:5e97198b4e2fcb295edb1946d6cff9043dca9b88af2a9900226be6c0fc75cd60"
+     "sha256:f65034914b66648de347c4e41cadfeb17bcb991946ffcafec12ec35d0c72705c"
     ],
     [
      "spef",
-     "sha256:ba61ceb42a10ca67f4b15dc2cc55e8100f7637372a28f6a48ed67b1fac115746"
+     "sha256:967c1b82cdbf7c78131f6dc87824c0d5eef33dc0d688852d4eb3eea28ebbea1b"
     ],
     [
      "spef",
-     "sha256:f3522c0742cbb45042c8fb1cccb1ba8d38cb6c7eb03c006357f2893d3906af64"
+     "sha256:4c81a6db251c887b675e6c7f8065da5232ce7fa07f55e89f4f62961514916064"
     ],
     [
      "spef",
-     "sha256:f882fa5930b5082ccba46878bbd168f31f0fee067282d5edac95f3ebd69a5cf7"
+     "sha256:ddc4bd5a81efb7eb10543a8b0fc18a1bf3395f2753c5fd2cd310205b97e7b43f"
     ],
     [
      "graph",
-     "sha256:c27ef5c28f42fc898c648125e66df4cb3ef540b03aa1cecf9edbaa3b2a772c97"
+     "sha256:56427caba92558e070b73f13d717b571519aba07e06ee32501519fad70496220"
     ]
    ]
   },
@@ -249,15 +249,15 @@
    "outcome": "improved",
    "leases": [
     {
-     "lease": "lease-42342748df42709bd65c",
+     "lease": "lease-451e7ee27c4c5359ce7f",
      "state": "succeeded",
      "code": null
     }
    ],
-   "wall_seconds": 102.624,
+   "wall_seconds": 85.251,
    "cpu_seconds": null,
-   "run": "gcd8-78bfa2",
-   "report": "sha256:23013e673a965dddb3e17c47443fbb74f3940d99bc11eebd3659bd2e0bcf625e",
+   "run": "gcd8-1d50ff",
+   "report": "sha256:9298e46ff7ead9ccdc13a837a398d93fcd870541c1bbe723f4efc4ae475caf58",
    "required_not_passed": [],
    "costs": [
     {
@@ -285,7 +285,7 @@
    "artifacts": [
     [
      "gds",
-     "sha256:2b44e564113b038c20a131559226b66c5e9b19df53c86d17f58dfcfb4b942784"
+     "sha256:d6b7a9d52ec094d1d994918816ca8941a275a7fd9a4fe83d0dcb1118f5d14c2e"
     ],
     [
      "def",
@@ -297,23 +297,23 @@
     ],
     [
      "signoff",
-     "sha256:ab3c16e5b2e0a4d67b25d371f26c2fca8649052e30076e08ccdecb94e544572f"
+     "sha256:bcd9cc4240518320fc430fb73128f602fca79be0ddc469e13181b6b3f16ca413"
     ],
     [
      "spef",
-     "sha256:ce83c3d0466d8c9827c65d5e33332a20c62241084fb8a7095795deef0bd9f5cd"
+     "sha256:83449c5aa884b95f4b16b9d84db323eeedbc725b3d839b41b04474cef31869ca"
     ],
     [
      "spef",
-     "sha256:8c7de253e4353a8c4a065f3dd93a39a4676b69fc6b43a0ddd2eddc47f286d781"
+     "sha256:eb2d56b1181820be87e443366fc6ed940f2224aa1b95492a00ca11b49edfb130"
     ],
     [
      "spef",
-     "sha256:7b618f2bcfc0aecdcedc3b2ea0964a1b2f42839e8d3b51be376298a787bc7b47"
+     "sha256:ab2bd6e0753f6fbc5de8c5c911013418a7ac9426914f055515aa186ad195525c"
     ],
     [
      "graph",
-     "sha256:e23ac1bf1418a59f8a79dd6dee759fea88a54fe8988e080d36550985be690286"
+     "sha256:7d8c53eb98db4ae5f8a5a230a1d08c15543f4e7c4ffe4bf2b7a2a44b55b1d592"
     ]
    ]
   }

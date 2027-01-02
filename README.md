@@ -6,14 +6,14 @@ The design is in the [architecture and implementation plan](sipath-pilot-plan.md
 
 ## Status
 
-Phase A (the harness) is in progress. It is delivered in four pull requests:
+Phase A (the harness) is complete with the fourth of its four pull requests. [The acceptance report](docs/phase-a-acceptance.md) says what each delivered, what was measured and what is not done. Phase B is approved with no paid call and no model for now, so its offline part comes first; the record contracts stay provisional through it.
 
 | PR | Scope | State |
 | --- | --- | --- |
 | A1 | Repository structure, schemas and contracts | Merged |
 | A2 | Execution engine and policy framework | Merged |
-| A3 | SiPath MCP integration and SKY130 demonstration | This increment |
-| A4 | Portability, independent grading and qualification | Not started |
+| A3 | SiPath MCP integration and SKY130 demonstration | Merged |
+| A4 | IHP SG13G2, independent grading, offline bundles and acceptance | This increment |
 
 Nothing in Phase A needs a model or a paid API. There are two workers: a simulation that runs no tool, and one that runs SiPath. A campaign on the simulation exercises the harness and says nothing about any design.
 
@@ -130,6 +130,17 @@ Check that a policy command speaks the protocol, before integrating it.
 .venv/bin/pilot conformance -- .venv/bin/python policies/grid/policy.py
 ```
 
+## What A4 adds
+
+- `pilot grade`, the independent final grade of a campaign's locked nomination. At level L0 it opens the stored reports and holds every artifact to its digest. At level L1 it has the worker run the nominated attempt's checks again, in new processes, on the layout the attempt left.
+- `pilot export`, which writes a campaign's evidence as a bundle with an index and a review record that anchors it, and `pilot verify`, which checks a bundle with nothing but the bundle: its integrity, its anchor and that every reference resolves.
+- A check that the platform, the design source and the environment SiPath resolved are the manifest's, made before a campaign directory exists.
+- A second platform: a manifest builder for SiPath's `ihp_add8` example on IHP SG13G2, calibrated, run and graded like the SKY130 fixtures.
+- Contract revision 7, with the ledger events of a final grade and of an export.
+- The recorded runs of all three fixtures under [`benchmarks/evidence`](benchmarks/evidence), made again under revision 7, and [the acceptance report](docs/phase-a-acceptance.md).
+
+[`docs/grader.md`](docs/grader.md) describes the grade and its levels, [`docs/bundle.md`](docs/bundle.md) the bundle and its verification, and [`docs/ihp-fixture.md`](docs/ihp-fixture.md) the IHP fixture.
+
 ## Run a campaign on SiPath
 
 This needs SiPath installed in a Python environment of its own, Docker, SiPath's pinned tool image and the SKY130 PDK release SiPath locks. `sipath toolchain --check` reports whether they are in place. A GCD8 job takes about a minute.
@@ -158,7 +169,23 @@ Run it. The grid policy compares five placement densities with the baseline.
 .venv/bin/pilot run build/gcd8-scored/campaign.json --dir build/run --worker sipath --worker-config build/gcd8-scored/worker.json --calibration build/gcd8-noise/calibration.json -- .venv/bin/python policies/grid/policy.py --name grid-density --build 0.1.0a1 --points 5
 ```
 
-[`benchmarks/README.md`](benchmarks/README.md) has the power fixture and the interruption demonstration.
+Grade its nomination. On SKY130 the checks are run again on the stored layout.
+
+```bash
+.venv/bin/pilot grade build/run
+```
+
+Export the evidence, and verify it from the bundle and its review record alone.
+
+```bash
+.venv/bin/pilot export --dir build/run --out build/bundle
+```
+
+```bash
+.venv/bin/pilot verify build/bundle --review build/bundle.review.json
+```
+
+[`benchmarks/README.md`](benchmarks/README.md) has the power fixture, the IHP fixture and the interruption demonstration.
 
 ## Test
 
@@ -170,7 +197,7 @@ Run it. The grid policy compares five placement densities with the baseline.
 .venv/bin/ruff check . && .venv/bin/ruff format --check .
 ```
 
-The suite needs no EDA tool: the SiPath worker is tested against a stand-in MCP server. The same behaviour is tested against real SiPath when an interpreter that imports it is named. Seven tests, a few minutes.
+The suite needs no EDA tool: the SiPath worker is tested against a stand-in MCP server. The same behaviour is tested against real SiPath when an interpreter that imports it is named. Nine tests, about ten minutes; the last needs the IHP tree.
 
 ```bash
 PILOT_SIPATH_PYTHON=/path/to/sipath-venv/bin/python .venv/bin/pytest tests/test_sipath_live.py
@@ -189,6 +216,7 @@ src/pilot/canonical.py   strict JSON, canonical form and digests
 src/pilot/contracts/     schema registry, semantic rules, protocol framing, evidence digests
 src/pilot/cli/           the pilot command
 src/pilot/controller/    ledger store, state, budgets, policy session and the engine
+src/pilot/bundle/        the offline evidence bundle: export and verification
 src/pilot/conformance.py probes for a policy's side of the protocol
 src/pilot/mcp.py         a minimal MCP client over stdio
 src/pilot/workers/       worker interface, the simulated worker and the SiPath worker
@@ -197,9 +225,10 @@ src/pilot/knowledge/     retrieval                                  (Phase C, no
 schemas/v1/              versioned JSON contracts
 schemas/examples/        valid and invalid records, and their generator
 policies/                the scripted and grid policies, which import nothing from pilot
-benchmarks/              manifest builder for the SKY130 fixtures, the recovery demonstration, recorded runs
-tests/                   contract, protocol, engine, fault-injection, recovery and worker tests
-docs/                    contract reference, engine description and the SiPath worker
+benchmarks/              manifest builders for the SKY130 and IHP fixtures, the recovery demonstration, recorded runs
+tests/                   contract, protocol, engine, fault-injection, recovery, worker, grading and bundle tests
+docs/                    contract reference, engine description, the SiPath worker, the final grade,
+                         the evidence bundle, the IHP fixture and the Phase A acceptance report
 ```
 
 ## Licence

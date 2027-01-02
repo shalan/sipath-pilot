@@ -1,0 +1,109 @@
+{
+ "steps": [
+  {
+   "step": "manifest",
+   "exit": 0,
+   "wall_s": 24.5,
+   "peak_rss_mb": 288.6,
+   "cpu_s": 12.7
+  },
+  {
+   "step": "calibrate",
+   "exit": 0,
+   "wall_s": 1736.0,
+   "peak_rss_mb": 288.1,
+   "cpu_s": 56.8
+  },
+  {
+   "step": "bind",
+   "exit": 0,
+   "wall_s": 26.8,
+   "peak_rss_mb": 285.9,
+   "cpu_s": 14.3
+  },
+  {
+   "step": "run",
+   "exit": 0,
+   "wall_s": 472.2,
+   "peak_rss_mb": 281.4,
+   "cpu_s": 33.9
+  },
+  {
+   "step": "summarize",
+   "exit": 0,
+   "wall_s": 0.2,
+   "peak_rss_mb": 28.4,
+   "cpu_s": 0.2
+  },
+  {
+   "step": "grade",
+   "exit": 0,
+   "wall_s": 38.2,
+   "peak_rss_mb": 290.7,
+   "cpu_s": 15.2
+  },
+  {
+   "step": "inspect",
+   "exit": 0,
+   "wall_s": 0.5,
+   "peak_rss_mb": 34.6,
+   "cpu_s": 0.4
+  },
+  {
+   "step": "export",
+   "exit": 0,
+   "wall_s": 0.5,
+   "peak_rss_mb": 41.8,
+   "cpu_s": 0.5
+  },
+  {
+   "step": "qualify-0",
+   "exit": 0,
+   "wall_s": 0.5,
+   "peak_rss_mb": 33.4,
+   "cpu_s": 0.4
+  },
+  {
+   "step": "verify",
+   "exit": 0,
+   "wall_s": 0.6,
+   "peak_rss_mb": 35.2,
+   "cpu_s": 0.6
+  },
+  {
+   "step": "recovery",
+   "exit": 0,
+   "wall_s": 353.3,
+   "peak_rss_mb": 298.4,
+   "cpu_s": 46.9
+  },
+  {
+   "step": "recovery-summarize",
+   "exit": 0,
+   "wall_s": 0.2,
+   "peak_rss_mb": 28.5,
+   "cpu_s": 0.2
+  },
+  {
+   "step": "recovery-inspect",
+   "exit": 0,
+   "wall_s": 0.5,
+   "peak_rss_mb": 34.5,
+   "cpu_s": 0.4
+  }
+ ],
+ "storage": {
+  "campaign": {
+   "files": 1883,
+   "bytes": 166089889
+  },
+  "bundle": {
+   "files": 82,
+   "bytes": 7756079
+  },
+  "calibration": {
+   "files": 5531,
+   "bytes": 495966992
+  }
+ }
+}

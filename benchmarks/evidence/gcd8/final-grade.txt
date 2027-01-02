@@ -1,0 +1,7 @@
+graded sky130-gcd8 in the development scope: attempt var.5, asked at L1, reached L1, eligible
+verdict    sha256:5ed5d091f71a03968d5d39313619c2da0a8237e25bf7e379a3ac9e400e4fcf58
+recorded   event 37
+checks     pass at L1: flow, applied, equivalence, drc, density, lvs, antenna, setup, hold, drv, annotation, unconstrained
+cost       effective_period (ss_max, func): baseline 6.146383798115263, candidate 5.668554452943695 ns
+cost       cell_area: baseline 1690.3712, candidate 1661.5936 um^2
+rerun      37.593 s in all: synth 26.03 s, signoff 7.93 s and 259.2 MB at its peak

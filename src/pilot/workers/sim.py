@@ -939,6 +939,10 @@ class SimWorker:
                 return f"simulated report {target} for {attempt}\n"
         raise WorkerError(f"no report {target} for {attempt}", transient=False)
 
+    def artifact(self, digest: str) -> bytes | None:
+        """The simulation keeps no file: its reports name artifacts it never wrote."""
+        return None
+
     # -- simulation --------------------------------------------------------
 
     @staticmethod

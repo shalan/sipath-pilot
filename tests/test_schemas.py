@@ -27,7 +27,7 @@ OPEN_BY_DESIGN = {
     # What a worker states its results depend on: each kind of worker names its own.
     ("calibration", "settings"),
     ("calibration", "inputs"),
-    # Payloads of the kinds written by later components: charge, final_grade, export.
+    # The payload of the one kind a later component writes: charge.
     ("ledger-event", "payload"),
 }
 

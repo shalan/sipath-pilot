@@ -103,7 +103,7 @@
     "min_level": "L0"
    }
   ],
-  "tolerance_report": "sha256:411382f9766b8f4b6079c0d93deba962e820e1c4ca4efa2b17ef242fc7199914",
+  "tolerance_report": "sha256:6f9d57b7a039d0cdddcb9dbe1062b6c8b5431a3a51278d327030dd6b1eb5e07d",
   "split": "development",
   "snapshot": null,
   "allowed_edits": {

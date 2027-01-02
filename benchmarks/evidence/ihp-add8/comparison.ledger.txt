@@ -1,0 +1,43 @@
+campaign     ihp-add8
+manifest     sha256:b4ad72c3fbbe3724f594c06a24f63044119c95bc39342d04f33a63eb80001459
+seed         1
+contracts    v1 revision 7
+events       29
+head         sha256:5877c90f0d0bb6f0e4cfe92d5402a28aa1b4b2d909d1a798cf46231a2ec85d75
+phase        nominated
+baseline     base.0
+incumbent    base.0
+nomination   base.0 (stopped; does not improve on the baseline)
+attempts     baseline=1, neutral=3
+rejections   -
+charged      turns=4, proposals=3, promotions=3, trials=4, wall_seconds=229.388
+remaining    turns=12, proposals=2, promotions=2, trials=4, wall_seconds=3370.612
+    0  campaign_frozen 
+    1  preflight       
+    2  reservation     base.0
+    3  dispatch        base.0
+    4  completion      base.0
+    5  baseline        base.0
+    6  observation     req-0001
+    7  proposal        req-0001
+    8  reservation     var.1
+    9  dispatch        var.1
+   10  completion      var.1
+   11  visible_grade   var.1
+   12  observation     req-0002
+   13  proposal        req-0002
+   14  reservation     var.2
+   15  dispatch        var.2
+   16  completion      var.2
+   17  visible_grade   var.2
+   18  observation     req-0003
+   19  proposal        req-0003
+   20  reservation     var.3
+   21  dispatch        var.3
+   22  completion      var.3
+   23  visible_grade   var.3
+   24  observation     req-0004
+   25  proposal        req-0004
+   26  completion      req-0004.reply.0
+   27  nomination      base.0
+   28  final_grade     base.0

@@ -4,8 +4,8 @@
   "created": "2027-01-05T10:00:00Z",
   "scope": "candidate",
   "contracts": {
-    "revision": 6,
-    "digest": "sha256:04e94a4f4f9763c64e7201b74e955a72b4adfed2bf120b5b8c4219f86611f59b"
+    "revision": 7,
+    "digest": "sha256:4577e95d66e11ac18ec21cd99fa9a8cfc1655d08f701d435eefc26dfc9d463f7"
   },
   "manifest": {
     "path": "manifest.json",
@@ -18,7 +18,7 @@
     "last_sequence": 2,
     "count": 3,
     "start_prev": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-    "head": "sha256:5de6afe6bc9b3d61f3fccabc2545618729f602fe6807ef596b3ab00196d90d3f"
+    "head": "sha256:d71e1e0720840ec8abf0871c493981fbaaf3f948153a3c5cc893759ba990d47f"
   },
   "candidate": {
     "attempt": "place.1",
@@ -99,5 +99,5 @@
       }
     }
   ],
-  "inventory": "sha256:b1a87f28f527d72f02565525acf2d90d03e297890524c9365932151de90cf6aa"
+  "inventory": "sha256:0bab0fa342ad8958764e7f9be37e90b451d3761cf07e58c2cf4cc558cb1fce96"
 }

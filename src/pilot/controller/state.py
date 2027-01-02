@@ -19,6 +19,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from pilot.canonical import integral
+from pilot.contracts.evidence import GENESIS
 from pilot.controller.budget import Budget, Resources, less, total
 
 IN_FLIGHT = ("reserved", "dispatched")
@@ -136,6 +138,12 @@ class State:
     reissue: str | None = None
     retried: set[str] = field(default_factory=set)
     nomination: dict[str, Any] | None = None
+    # The independent grade of the nomination in each grading scope, then the
+    # bundles exported, in the order they were recorded.
+    final_grades: dict[str, dict[str, Any]] = field(default_factory=dict)
+    exports: list[dict[str, Any]] = field(default_factory=list)
+    # The digest of every event, by sequence: an export names an interval of them.
+    digests: list[str] = field(default_factory=list)
 
     @property
     def closed(self) -> bool:
@@ -195,6 +203,7 @@ def apply(state: State, event: Mapping[str, Any]) -> None:
         state.charged = total(state.charged, event["charge"])
     state.count = sequence + 1
     state.head = event["digest"]
+    state.digests.append(event["digest"])
 
 
 def _attempt(state: State, event: Mapping[str, Any], refuse: Any) -> Attempt:
@@ -570,6 +579,35 @@ def _nomination(state: State, event: Mapping[str, Any], refuse: Any) -> None:
     state.nomination = {"attempt": nominated, **event["payload"]}
 
 
+def _final_grade(state: State, event: Mapping[str, Any], refuse: Any) -> None:
+    """The independent grade of the locked nomination: one in each grading scope."""
+    if state.nomination is None:
+        raise refuse("grades before the nomination is locked")
+    nominated = state.nomination["attempt"]
+    if nominated is None:
+        raise refuse("grades a campaign that nominated no candidate")
+    if event.get("attempt") != nominated:
+        raise refuse("grades an attempt other than the nominated one")
+    scope = event["payload"]["scope"]
+    if scope in state.final_grades:
+        raise refuse(f"grades the {scope} scope a second time")
+    state.final_grades[scope] = dict(event["payload"])
+
+
+def _export(state: State, event: Mapping[str, Any], refuse: Any) -> None:
+    """A bundle written from this ledger: it carries a graded nomination and earlier events."""
+    if not state.final_grades:
+        raise refuse("exports before the nomination has a final grade")
+    ledger = event["payload"]["ledger"]
+    first, last = integral(ledger["first_sequence"]), integral(ledger["last_sequence"])
+    if first is None or last is None or not 0 <= first <= last < state.count:
+        raise refuse("exports an interval that does not end before it")
+    start = GENESIS if first == 0 else state.digests[first - 1]
+    if ledger["start_prev"] != start or ledger["head"] != state.digests[last]:
+        raise refuse("exports an interval that is not part of this ledger")
+    state.exports.append({"sequence": event["sequence"], **event["payload"]})
+
+
 _HANDLERS = {
     "campaign_frozen": _frozen,
     "preflight": _preflight,
@@ -584,5 +622,7 @@ _HANDLERS = {
     "rejection": _rejection,
     "visible_grade": _visible_grade,
     "nomination": _nomination,
+    "final_grade": _final_grade,
+    "export": _export,
 }
 _AFTER_NOMINATION = ("preflight", "final_grade", "export", "charge")

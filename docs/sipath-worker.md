@@ -1,6 +1,6 @@
 # The SiPath worker
 
-`pilot.workers.sipath` runs a job with SiPath, through the MCP server SiPath ships (`sipath mcp`). It implements the same six calls as the simulated worker, so the controller does not know which one it is talking to. This page covers what a job is, how it maps onto SiPath, what happens when something stops, and what the worker cannot do.
+`pilot.workers.sipath` runs a job with SiPath, through the MCP server SiPath ships (`sipath mcp`). It implements the same six calls as the simulated worker, so the controller does not know which one it is talking to. A seventh call, `artifact`, is the exporter's: it hands out the files a job kept, by digest ([the evidence bundle](bundle.md)). This page covers what a job is, how it maps onto SiPath, what happens when something stops, and what the worker cannot do.
 
 It was written against SiPath at commit `5d7c2aa8ce5a036eebf5262ee31ac2356ca4a794`, the commit the plan cites. Nothing in SiPath was changed. What SiPath lacks is listed under [Upstream gaps](#upstream-gaps).
 
@@ -169,13 +169,32 @@ Every job is then checked again: the provenance of its own run must equal the pr
 
 ### The design is the task's
 
-The manifest freezes the digests of the design source and of the implementation constraints. The `design` setting only says where SiPath finds a design. So the probe also reads what SiPath recorded as the run's inputs, and refuses to go on unless a file with the source's digest and a file with the constraints' digest are among them. A worker pointed at another design, or at an edited file under the same name, is refused at preflight, before a campaign directory exists.
+The manifest freezes the digests of the design source and of the implementation constraints. The `design` setting only says where SiPath finds a design. So the probe also reads what SiPath recorded as the run's inputs, and refuses to go on unless a file with the source's digest and a file with the constraints' digest are among them. A worker pointed at another design, or at an edited file under the same name, is refused by the probe, before a campaign directory exists.
 
 Every job is held to the probe's inputs in the same way: the design name, SiPath's digest of the resolved design description and the digest of every input file must be the ones the probe saw. A description edited between two jobs fails the next job.
 
 Where a job has a workload-driven power profile, the power step's own record names the testbench it simulated and that file's digest. It must be the digest of the task's visible workload, and the `workload` setting must be that workload's identifier. Power measured with another stimulus is not reported under the task's workload.
 
 SiPath records a file by the first 16 hexadecimal digits of its SHA-256 digest. The comparison is therefore of 64 bits, not 256. The testbench is recorded in full.
+
+### The platform is the manifest's
+
+The design names its PDK, and nothing in a job says which platform the manifest froze. So the probe also holds the manifest's platform profile to the run SiPath just made (`pilot.workers.sipath.binding`). Nothing in the comparison names a platform: every member compared is data of the profile.
+
+| Member of the profile | Held to | A refusal says |
+| --- | --- | --- |
+| `pdk.name` | the PDK SiPath resolved the design for | `/platform/pdk/name is not the PDK SiPath resolves the design for` |
+| `pdk.revision` | the release SiPath states of the installed tree: it is the revision or one of its words | `/platform/pdk/revision does not name the PDK release SiPath states` |
+| `decks.drc`, `decks.lvs`, `decks.antenna` | each is the SHA-256 of one file, the deck of that check, which the `platform_files` setting names; the file of that name that the run read must have that content. Two checks may name one file | `/platform/decks/lvs is not the content of the file the run read as that deck` |
+| `extraction.rules`, `libraries[N].digest` | each is the digest of a set of files, which the `platform_files` setting names | `/platform/libraries/0/digest is not the digest of the installed files that 'platform_files' names for it` |
+
+A digest of a set does not say which files it is of. The `platform_files` setting names them by their paths below the PDK tree, and the digest is the canonical digest of the object that maps each name to the file's `sha256:` digest (`binding.files_digest`; `benchmarks/manifests.py` builds a profile with the same function and writes the names into `worker.json`). A named file the run read is hashed where SiPath read it and held to the 16 digits SiPath kept, so a file exchanged since is found. One the run did not read, such as the technology LEF of a corner the flow does not use, is hashed in the tree SiPath states it ran on. A set the settings name no files for, or none that the run read, cannot be held to anything and is refused as that.
+
+So a SKY130 manifest whose worker is pointed at an IHP design is refused, and the reverse, also where the design's sources were made to match: the first member compared is the PDK. A deck or a library file that changed since the manifest was built is refused by the member it belongs to. A refusal names the member of the manifest and repeats no path, no digest and no other supplied value.
+
+Every job is then held to the probe's inputs, as above, and those include every PDK file SiPath read. A PDK file that changes between two jobs fails the next job.
+
+**Before anything exists.** With this worker, `pilot run` asks a worker made in a scratch directory for its environment before it creates the campaign directory. That takes the probe, so a design source or a platform that is not the manifest's is refused with exit status 3 and nothing is left behind. Only that is refused early, and an environment that differs, as follows. A probe that could not be made at all says nothing about the manifest: a server that does not start, a design the server does not list, a step its flow does not have. Then the campaign is created, the fault is told by the run where it meets it, and the campaign can be resumed once the fault is put right. What the probe then states must be what the manifest declares: the tool image, SiPath's version and code, the PDK and its release, the threads and the architecture. A difference is refused the same way and names the members that differ, such as `/images/0/digest` or `/runtimes/pdk`, without either value. `pilot calibrate` asks the same of the worker of the declared thread count before its directory exists; it compares no environment, since its report states the one it measured in. `pilot resume` makes the campaign's worker, whose probe refuses before the engine writes an event; the command stops with exit status 4 and the ledger as it was. The engine's own preflight still compares the environment and records the comparison, as before.
 
 The server does not inherit the operator's environment. It gets `PATH`, `HOME`, what Docker needs, the `env` setting and the thread count. A `SIPATH_*` variable in the operator's shell cannot change a result unnoticed.
 
@@ -242,7 +261,7 @@ A task cites its calibration report by digest. `pilot run --calibration FILE` ch
 
 The kind of worker matters because the simulated worker reports whatever environment the manifest declares. A report measured with it would otherwise pass as evidence about a real tool.
 
-Everything `pilot run` can refuse without running anything is refused before the campaign directory is created: settings the worker cannot use, a limit on a time the worker does not report, and a calibration report that does not fit. A refusal leaves nothing behind to trip over on the next try. Settings the worker cannot use include what no process can be started with: a server command or an environment entry with a NUL character, an environment name that is empty or holds `=`, and a server program that is not a file that can be run. `pilot calibrate` refuses the same before its directory exists, and `pilot resume` refuses such saved settings with exit status 2 before any call or event. What only the server can tell, a design it does not list or a step its flow does not have, is found by the probe after the campaign exists. That refusal names the setting and never what it holds, and the campaign is resumed once the setting is corrected in `run.json`.
+Everything `pilot run` can refuse without running anything is refused before the campaign directory is created: settings the worker cannot use, a limit on a time the worker does not report, and a calibration report that does not fit. A refusal leaves nothing behind to trip over on the next try. Settings the worker cannot use include what no process can be started with: a server command or an environment entry with a NUL character, an environment name that is empty or holds `=`, and a server program that is not a file that can be run. `pilot calibrate` refuses the same before its directory exists, and `pilot resume` refuses such saved settings with exit status 2 before any call or event. What only the server can tell comes in two kinds. A design source or a platform that is not the manifest's is found by a probe that `pilot run` makes in a scratch directory before the campaign exists ([above](#the-platform-is-the-manifests)), and that refusal names the member of the manifest and never what it holds. A design the server does not list or a step its flow does not have is found by the probe of the campaign's own worker, after the campaign exists; that refusal names the setting and never what it holds, and the campaign is resumed once the setting is corrected in `run.json`. On `pilot resume` both are found by the campaign's own worker before any event.
 
 With the SiPath worker a task that cites a report must be given it. A task that cites none is uncalibrated: it runs, and its results cannot be ranked.
 
@@ -262,15 +281,29 @@ The report cannot cite the manifest that cites it. It records the digests of the
 | `mode` | Mode stated on timing measurements | none |
 | `workload`, `power_corner` | Workload and corner stated on a power profile's measurements | none |
 | `min_activity_coverage` | Least fraction of pins a workload must annotate | `1.0` |
+| `platform_files` | The files the platform profile's set digests are of: `{"libraries": {<library>: [paths]}, "rules": [paths], "decks": {<check>: path}}`, each a plain relative path below the PDK tree (a deck of SiPath's own by its path below the package). A library, the extraction rules or a deck with no file named is refused by the probe: a digest that is merely found among the files a run read does not say what it is the digest of, so a profile with the digests of two decks exchanged is refused. | none |
 | `env` | Extra environment for the server. A name is not empty and holds no `=`; neither a name nor a value holds a NUL character. | none |
 | `poll_seconds` | How often the probe and the runner ask SiPath for a status: a positive number of at most 3600. This is the worker's own wait, not the controller's `--poll-interval`. | `0.5` |
 | `timeouts` | `start`, `call`, `cancel`, `probe`, `handover`, in seconds: each a positive number of at most 86400 | 60, 120, 60, 900, 30 |
 
 An unknown setting is refused.
 
+## Running an attempt's checks again
+
+The final grade at level L1 asks the worker to run the nominated attempt's checks again ([`docs/grader.md`](grader.md#what-level-l1-means-here)). The worker interface has an optional capability for that, `Regrader` in `src/pilot/workers/base.py`: `regrade_refusal` says whether an attempt can be regraded and runs nothing, `regrade` does it and hands back a job report of the rerun, the level each check reached, the engine, and the files that are its evidence. A worker without the two methods is graded at L0. The SiPath worker's implementation is `src/pilot/workers/sipath/regrade.py`, a module of its own beside the worker: it starts its own server process and touches no job.
+
+| | |
+| --- | --- |
+| Where it runs | `<worker>/regrades/<job directory>-<random>/`, with `tail` for the fork of the attempt's run and `head` for the new run of the first step. The directory is removed when the regrade ends, however it ends. |
+| What it reads | The job directory of the attempt: `report.json`, `job.json` and the run. Nothing in it is written. |
+| What it needs of the server | The tools of a job and `fork_run`. |
+| Time | Each step that is run again is bounded by `timeouts.probe`, as the probe's step is. A step that does not end in time is asked to stop, the server and the containers of both runs are ended, and nothing is recorded. |
+| Containers | A regrade ends the tool containers of its two run directories and confirms that none is left. If that cannot be confirmed the regrade fails, and nothing is recorded. |
+| Paths | The files kept as evidence have the regrade's directory, the attempt's run, the worker's directory and the home directory replaced by `<regrade>`, `<run>`, `<worker>` and `<home>`. Paths of the SiPath installation and of the PDK stay as SiPath wrote them. |
+
 ## Tests
 
-The worker is tested without any EDA tool against `tests/support/fake_sipath.py`, a stand-in MCP server that speaks the same protocol with the answer shapes recorded from SiPath. It runs nothing, and it can misbehave on request: hang, ignore a cancellation, die mid-step, fail a step, refuse a tool, change its flow or its provenance, raise a density. That is what CI runs.
+The worker is tested without any EDA tool against `tests/support/fake_sipath.py`, a stand-in MCP server that speaks the same protocol with the answer shapes recorded from SiPath. It runs nothing, and it can misbehave on request: hang, ignore a cancellation, die mid-step, fail a step, refuse a tool, change its flow or its provenance, raise a density, write another layout the second time, record an input as not verified. It reopens and forks a recorded run as SiPath does, and refuses to fork one whose files changed. That is what CI runs.
 
 The worker lists and stops tool containers through the Docker CLI. Every test except the live ones runs with a stand-in `docker` first on `PATH` (`tests/conftest.py`), which lists nothing unless a test says otherwise. The tests need no Docker daemon, cannot stop a real container, and can script a listing or a stop that fails.
 
@@ -326,17 +359,22 @@ None of these blocks Phase A. Each is recorded as an issue labelled `upstream-ga
 | SiPath adjusts a parameter it cannot honour without reporting it as such. | The worker compares asked, recorded and used values for the parameters it knows an echo metric for. Only `place.density` has one. | #28 |
 | No CPU time per attempt. | `cpu_seconds` is unreported, and a CPU-time budget is refused. | #29 |
 | The MCP server goes on running a step after its client disconnects. | The runner ends the server's process group and the run's containers itself. | #29 |
+| `fork_run` refuses a run that records an input SiPath could not verify, and every run on IHP SG13G2 records four rule deck files so. | No L1 grade on IHP: the checks cannot be run again on the stored layout. | not filed yet |
+| No tool runs the equivalence check again on a stored netlist; it is part of the synthesis step. | A regrade runs synthesis again from the frozen inputs and holds its netlist to the digest the run recorded. | not filed yet |
+| The GDS writer stamps the time into the stream. | Two streams of one layout differ, so a regrade compares the DEF and the netlist and not the GDS. | not filed yet |
+| An attempt graph records absolute paths, and a run that was copied cannot be forked. | An L1 grade needs the run where it was made; it cannot be made from a bundle. | not filed yet |
 
 ## Known limitations
 
 - **One job at a time.** The worker would run jobs side by side, and the engine does not ask it to.
-- **One design, one platform family.** The manifest builder covers the two SKY130 GCD8 fixtures. IHP SG13G2 is PR A4.
+- **Two designs.** The manifest builders cover the two SKY130 GCD8 fixtures and, from PR A4, [one IHP SG13G2 fixture](ihp-fixture.md).
 - **Docker only.** See above.
 - **POSIX only.** Process groups, `flock`, hard links and the proc filesystem or `ps` are used.
 - **A runner that was wrongly given up on stops at its next write**, which is at most one poll interval away while a step runs. Until then its step and the retry's can overlap. They run in separate run directories, so neither can change the other's result.
 - **The `applied` check knows one echo metric.** A parameter SiPath adjusts without recording the change, other than placement density, is not caught.
 - **A failed attempt is assumed to be the design's failure.** See the upstream gap.
-- **The probe costs a synthesis** at every `run` and `resume`, and `run --calibration` pays it twice: once for the early refusal and once for the campaign's own worker.
+- **The probe costs the first step of the flow** at every `run` and `resume`, and `run` pays it twice, with or without `--calibration`: once for the early refusal, in a scratch directory, and once for the campaign's own worker. `calibrate` pays one more than it has thread profiles. A probe is a worker's own and is not handed from one worker to the next.
+- **The profile is held in what it states.** The binding shows that the PDK, the release, the decks and the named library and rule files are the ones the run was made from. It does not show that the profile lists every file a result depends on; every job is held to every input file of the probe all the same. The corners, units and knobs of the profile are not compared with anything SiPath states, except that a knob must be a parameter of a step that is run.
 - **The stored graph is compared in five members.** Step, status, parent, parameters and metrics of every selected attempt, and the step's selected attempt. Other members of the graph are SiPath's own and are not compared.
 - **A calibration run that was running when its command ended is made again.** Nobody timed the rest of it, so it is stopped and never used, also if it ended in time.
 - **The calibration journal lives in the worker's directory.** A worker with no directory of its own keeps it for one call only, so nothing it made before is used again. Both workers here have one. A directory whose journal was deleted loses its samples: every run is made again.
@@ -349,5 +387,6 @@ None of these blocks Phase A. Each is recorded as an issue labelled `upstream-ga
 - **The other corroboration is by name and content, not by role.** The worker shows that files with the task's digests were among the run's inputs. SiPath does not say which input was the RTL and which the constraints.
 - **Job directories are kept.** About 26 MB per GCD8 job. Nothing is cleaned up, because a campaign's evidence must not depend on a cleanup having been correct.
 - **Readable reports are filtered by location only.** Paths of this machine are replaced. Nothing else in a tool report is redacted. Phase A runs public designs.
-- **No independent regrade.** The checks are SiPath's own verdict. Regrading them independently is PR A4.
+- **The regrade uses SiPath's own engines.** `pilot grade` runs the nominated attempt's checks again in a new server process on the stored layout (L1), on SKY130. It is the same tools deciding again, not a second engine, and it is not available on IHP SG13G2 (the upstream gap above).
+- **A regrade's evidence still names where SiPath and the PDK are installed.** Only the paths of the campaign, the worker and the home directory are replaced.
 - **A restarted policy still loses its search position**, as described for the engine.

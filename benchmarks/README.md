@@ -1,13 +1,15 @@
 # Benchmarks
 
-What is needed to run the SKY130 fixtures on SiPath, and the runs recorded for PR A3.
+What is needed to run the fixtures on SiPath, and the runs recorded for Phase A.
 
 | File | Purpose |
 | --- | --- |
-| [`sky130.py`](sky130.py) | Builds the campaign manifest and the worker settings of a fixture from what is installed |
+| [`sky130.py`](sky130.py) | Builds the campaign manifest and the worker settings of a SKY130 fixture from what is installed |
+| [`ihp.py`](ihp.py) | The same for the IHP SG13G2 fixture |
+| [`manifests.py`](manifests.py) | The builder the two share. Each of them is a platform table and a fixture table |
 | [`recovery.py`](recovery.py) | Kills a real campaign's controller, then a job's runner, and checks that both are recovered from |
 | [`summarize.py`](summarize.py) | Prints what a campaign compared, from its directory |
-| [`evidence/`](evidence) | The records of the runs made for PR A3 |
+| [`evidence/`](evidence) | The records of the runs made for Phase A, under contract revision 7 |
 
 A manifest is built and not stored, because it freezes the identities of this installation: the digests of the design sources, of the PDK files the flow reads and of the tool image, the architecture and the thread count. A manifest built elsewhere differs wherever the installation differs, and that is the point. The ones under `evidence/` are kept as records of what was run, not as inputs.
 
@@ -71,6 +73,38 @@ python benchmarks/sky130.py gcd8_power --sipath-python $SIPATH --threads 12 --de
 
 Calibrate, bind and run as above, with `build/gcd8-power` in place of `build/gcd8`.
 
+## IHP add8
+
+SiPath's `ihp_add8` example on IHP SG13G2: a gate-level netlist on a fixed floorplan, through signoff with the PDK's own decks. It needs the IHP-Open-PDK release SiPath locks. One job takes under a minute.
+
+```bash
+python benchmarks/ihp.py add8 --sipath-python $SIPATH --threads 12 --out build/ihp-add8
+```
+
+The objective is the cell area and the wirelength. There is no synthesis, so no clock period is reported and none is ranked, and the task requires no `equivalence` check. [The fixture's page](../docs/ihp-fixture.md) gives the reasons, what was measured and the limitations.
+
+It is calibrated and run with the commands of [GCD8](#gcd8), with `benchmarks/ihp.py add8` in the place of `benchmarks/sky130.py gcd8`.
+
+## Grade, export and verify
+
+A campaign that has ended with a nomination is graded by a command of its own. On SKY130 the nominated attempt's checks are run again on the layout it left, which takes under a minute for GCD8. On IHP SiPath does not allow that, and the grade is made from the stored reports.
+
+```bash
+pilot grade build/gcd8-run
+```
+
+```bash
+pilot export --dir build/gcd8-run --out build/gcd8-bundle
+```
+
+The bundle and its review record are all that verification needs. Copy the two elsewhere and run it there:
+
+```bash
+pilot verify build/gcd8-bundle --review build/gcd8-bundle.review.json
+```
+
+[`docs/grader.md`](../docs/grader.md) and [`docs/bundle.md`](../docs/bundle.md) describe what each establishes.
+
 ## Interruption and recovery
 
 ```bash
@@ -84,3 +118,7 @@ The script starts a campaign, kills the controller with `SIGKILL` while the base
 ```bash
 PILOT_SIPATH_PYTHON=$SIPATH pytest tests/test_sipath_live.py
 ```
+
+Nine tests. One runs a campaign, grades it at L1, exports it and verifies the bundle. The last builds the IHP fixture, runs its baseline and checks that a regrade of it is refused, so it needs the IHP tree as well. `-k "not ihp"` leaves it out.
+
+The builders themselves are tested without SiPath in `tests/test_benchmarks.py`, against a pretend installation and the stand-in server. Those tests also hold `sky130.py` to the manifests it made for the runs recorded here: byte for byte from the pretend installation, and member for member against the recorded manifests.

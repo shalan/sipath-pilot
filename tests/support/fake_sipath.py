@@ -23,7 +23,11 @@ and read again at every ``open_run``, so a test can change it between calls::
     omit_tools     [tools the server does not offer]
     flow           the design's flow, as a list of step names
     provenance     members merged over the run's provenance
-    checks         {check: verdict} merged over the signoff verdict
+    checks         {check: verdict} merged over the signoff verdict; null for a check
+                   the design's signoff does not state
+    designs        {name: description} listed beside the stand-in's own
+    pdk            the name of the design's PDK (sky130A)
+    corners        the corners its timing is reported at (tt_nom, ss_max, ff_min)
     power          {"coverage": fraction, "total_w": watts} adds a power profile
     leak           text put into a readable report, to test what a policy may see
     log            path of a file that gets one line per tool call
@@ -40,10 +44,30 @@ and read again at every ``open_run``, so a test can change it between calls::
                    of that step's attempt, {"unselected": [steps]} for steps the
                    graph names no selected attempt of
 
+    unverified     {"decks" | "rtl" | "sdc": [paths]}: inputs the graph records as not
+                   verified; fork_run refuses such a run, as SiPath does
+    rewrite        {file name: text}: appended to that file of every attempt written
+                   from now on, so a step run again writes another file
+    scope          false: the signoff record has no verification scope
+
+A run that was recorded can be opened again with ``resume`` and forked with
+``fork_run``: the new run has the chain up to the attempt it was forked at,
+in a directory of its own. As SiPath does, the fork is refused when a file an
+attempt of that chain recorded no longer has the digest recorded for it. The
+graph states which attempt each check is attributed to.
+
 A design's inputs are pretend files. ``content(kind, design)`` is the sha256
 of one, and the run's graph records its leading sixteen digits under a path,
 as SiPath does. A test that freezes a task for the stand-in uses the same
 function.
+
+The PDK is read as SiPath reads one: from ``$PDK_ROOT/<pdk>``, if that is a
+directory. Every file under it is an input of the run, recorded under its
+path with the leading digits of its real sha256, and the run's provenance
+names the directory as the PDK's tree. So are the files under ``pdks`` of the
+directory the scenario gives as ``package``, which stands for the decks
+SiPath keeps itself. ``releases`` maps a PDK's name to the release the
+provenance states for it.
 """
 
 from __future__ import annotations
@@ -81,7 +105,14 @@ TOOLS = (
     "list_attempts",
     "get_outputs",
     "close_run",
+    "fork_run",
 )
+SIGNOFF_CHECKS = ("drc", "lvs", "antenna", "setup", "hold")
+SCOPE = {
+    "drc": {"engine": "KLayout", "outcome": "clean"},
+    "lvs": {"engine": "KLayout", "outcome": "match"},
+    "timing": {"engine": "OpenSTA"},
+}
 
 
 def scenario() -> dict[str, Any]:
@@ -117,7 +148,8 @@ class Server:
     # -- tools ---------------------------------------------------------------
 
     def list_designs(self) -> dict[str, Any]:
-        return {"designs": {"gcd8": "gcd8: a stand-in design", "other": "another"}}
+        names = {"gcd8": "gcd8: a stand-in design", "other": "another"}
+        return {"designs": {**names, **scenario().get("designs", {})}}
 
     def describe_step(self, step: str | None = None) -> dict[str, Any]:
         names = scenario().get("flow", FLOW)
@@ -127,20 +159,71 @@ class Server:
             raise ToolFailure(f"unknown step {step}")
         return {step: schemas[step]} if step else schemas
 
-    def open_run(self, design: str, workdir: str, **_: Any) -> dict[str, Any]:
+    def open_run(self, design: str, workdir: str, resume: bool = False, **_: Any) -> dict[str, Any]:
         settings = scenario()
         run = f"{Path(design).stem}-{uuid.uuid4().hex[:6]}"
         os.makedirs(workdir, exist_ok=True)
         flow = settings.get("flow", FLOW)
-        self.runs[run] = {"workdir": workdir, "flow": flow, "attempts": [], "design": design}
+        held: dict[str, Any] = {"workdir": workdir, "flow": flow, "attempts": [], "design": design}
+        recorded = Path(workdir, "graph.json")
+        if recorded.exists():
+            if not resume:
+                raise ToolFailure(f"{workdir} holds a run: resume: true continues it")
+            graph = json.loads(recorded.read_text())
+            held["attempts"], held["head"] = graph["attempts"], graph.get("head")
+            held["recorded"] = graph
+        self.runs[run] = held
         return {
             "run_id": run,
             "workdir": workdir,
             "openroad": "docker fake-1",
-            "pdk": "sky130A",
+            "pdk": settings.get("pdk", "sky130A"),
             "steps": flow,
             "flow": [{"step": step} for step in flow],
-            "recorded_steps": {},
+            "recorded_steps": {
+                a["step"]: a["id"] for a in held["attempts"] if a["status"] == "selected"
+            },
+        }
+
+    def fork_run(self, run_id: str, attempt: str, workdir: str) -> dict[str, Any]:
+        """A new run that has the chain up to ``attempt`` and reads its files where they are."""
+        source = self.runs[run_id]
+        by_id = {a["id"]: a for a in source["attempts"]}
+        if attempt not in by_id:
+            raise ToolFailure(f"unknown attempt {attempt}")
+        chain, at = [], by_id[attempt]
+        while at is not None:
+            chain.insert(0, at)
+            at = by_id.get(at.get("parent"))
+        for link in chain:
+            for path, kept in link.get("artifacts", {}).items():
+                if not os.path.exists(path) or _digits(path) != kept:
+                    raise ToolFailure(
+                        f"fork: {link['id']}: {path} changed after the run wrote it: fork "
+                        "from an attempt before it, or resume this run"
+                    )
+        inputs = source.get("recorded", {}).get("inputs", {})
+        if any(inputs.get(f"unverified_{kind}") for kind in ("decks", "rtl", "sdc")):
+            raise ToolFailure(
+                f"fork: {attempt}: input identity is different or unverified; rerun the "
+                "producing steps before forking"
+            )
+        run = f"{Path(source['design']).stem}-{uuid.uuid4().hex[:6]}"
+        os.makedirs(workdir, exist_ok=True)
+        self.runs[run] = {
+            "workdir": workdir,
+            "flow": source["flow"],
+            "attempts": [dict(link, resumed=True) for link in chain],
+            "design": source["design"],
+            "head": attempt,
+        }
+        self._graph(self.runs[run], scenario())
+        return {
+            "run_id": run,
+            "workdir": workdir,
+            "forked_from": {"run_id": run_id, "attempt": attempt},
+            "head": attempt,
+            "recorded_steps": {link["step"]: link["id"] for link in chain},
         }
 
     def run_step(
@@ -244,7 +327,12 @@ class Server:
         where = Path(found["dir"])
         files = {
             key: {"path": str(where / name), "bytes": (where / name).stat().st_size}
-            for key, name in (("gds", "d.gds"), ("def_", "d.def"), ("verilog", "d.v"))
+            for key, name in (
+                ("gds", "d.gds"),
+                ("def_", "d.def"),
+                ("verilog", "d.v"),
+                ("signoff", "signoff.json"),
+            )
             if (where / name).exists()
         }
         reports = {"signoff_sta_setup": str(where / "sta_setup.rpt"), "outside": "/etc/hosts"}
@@ -287,11 +375,21 @@ class Server:
             "outputs": {},
         }
         if not failed:
+            rewrite = settings.get("rewrite", {})
             for name in ("d.gds", "d.def", "d.v"):
-                (where / name).write_text(f"{name} of {identifier} {job['parameters']}\n")
+                text = f"{name} of {identifier} {job['parameters']}\n{rewrite.get(name, '')}"
+                (where / name).write_text(text)
+            # What the step leaves for the next one, with the digest of it, as SiPath records it.
+            attempt["outputs"] = {"checkpoint": str(where / "d.v")}
+            attempt["artifacts"] = {str(where / "d.v"): _digits(str(where / "d.v"))}
             if step == "extract":
                 (where / "d.spef").write_text("spef\n")
-                attempt["artifacts"] = {str(where / "d.spef"): "00"}
+                attempt["artifacts"][str(where / "d.spef")] = _digits(str(where / "d.spef"))
+            if step == "signoff":
+                record: dict[str, Any] = {"pass": True}
+                if settings.get("scope", True):
+                    record["verification_scope"] = SCOPE
+                (where / "signoff.json").write_text(json.dumps(record))
             leak = settings.get("leak", "")
             (where / "sta_setup.rpt").write_text(f"report in {where}\n{leak}\n")
             if step == "signoff" and settings.get("power"):
@@ -300,7 +398,7 @@ class Server:
                 testbench = content("testbench", Path(run["design"]).stem, edit)
                 record = {"simulation": {"testbench": ["/designs/tb.sv", testbench]}}
                 (where / "power_activity.json").write_text(json.dumps(record))
-                attempt["outputs"] = {"power_activity": str(where / "power_activity.json")}
+                attempt["outputs"]["power_activity"] = str(where / "power_activity.json")
         run["attempts"].append(attempt)
         if not failed:
             run["head"] = identifier
@@ -311,10 +409,7 @@ class Server:
             return
         verdict = None
         if step == "signoff" and not failed:
-            names = ("equivalence", "drc", "lvs", "antenna", "setup", "hold")
-            checks = {name: "passed" for name in names}
-            checks["harness"] = "skipped"
-            checks.update(settings.get("checks", {}))
+            checks = {name: found["status"] for name, found in self._checks(run, settings).items()}
             verdict = {"execution": "completed", "verification": "passed", "checks": checks}
         job["status"] = "done"
         job["result"] = {
@@ -323,6 +418,26 @@ class Server:
             "attempts": [attempt],
             "verification": verdict,
         }
+
+    @staticmethod
+    def _checks(run: dict[str, Any], settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        """What the run's selected chain established, each check with the attempt that ran it."""
+        by_step = {a["step"]: a["id"] for a in run["attempts"] if a["status"] == "selected"}
+        found: dict[str, dict[str, Any]] = {}
+        first = by_step.get("synth", by_step.get("signoff"))
+        if first is not None:
+            found["equivalence"] = {"status": "passed", "attempt": first}
+        if "signoff" in by_step:
+            for name in SIGNOFF_CHECKS:
+                found[name] = {"status": "passed", "attempt": by_step["signoff"]}
+            found["harness"] = {"status": "skipped", "attempt": by_step["signoff"]}
+            for name, stated in settings.get("checks", {}).items():
+                if stated is None:
+                    found.pop(name, None)
+                else:
+                    attempt = found.get(name, {}).get("attempt", by_step["signoff"])
+                    found[name] = {"status": stated, "attempt": attempt}
+        return {name: {**check, "required": True, "detail": ""} for name, check in found.items()}
 
     def _metrics(
         self, run: dict[str, Any], step: str, settings: dict[str, Any], own: dict[str, Any]
@@ -341,11 +456,12 @@ class Server:
         if step == "synth":
             metrics["synth_period_ns"] = 10.0
         prefix = "sta_" if step == "signoff" else ""
-        for offset, corner in enumerate(CORNERS):
+        corners = settings.get("corners", CORNERS)
+        for offset, corner in enumerate(corners):
             metrics[f"{prefix}wns_{corner}"] = slack + 2.0 * (offset != 1)
             metrics[f"{prefix}whs_{corner}"] = 0.2
         if step == "extract":
-            metrics.update({f"power_total_w_{corner}": 4.0e-4 for corner in CORNERS})
+            metrics.update({f"power_total_w_{corner}": 4.0e-4 for corner in corners})
         power = settings.get("power")
         if power and step == "signoff":
             metrics["power_activity_total_w"] = power.get("total_w", 3.0e-4)
@@ -354,6 +470,15 @@ class Server:
         return metrics
 
     def _graph(self, run: dict[str, Any], settings: dict[str, Any]) -> None:
+        pdk = settings.get("pdk", "sky130A")
+        release = {"version": settings.get("releases", {}).get(pdk, "release-1"), "match": True}
+        tree = os.path.join(os.environ.get("PDK_ROOT") or os.sep + "nowhere", pdk)
+        installed = {}
+        if os.path.isdir(tree):
+            release["tree"] = tree
+            installed = _files(tree)
+        if settings.get("package"):
+            installed.update(_files(os.path.join(settings["package"], "pdks")))
         provenance = {
             "kind": "docker",
             "id": IMAGE,
@@ -361,16 +486,17 @@ class Server:
             "threads": int(os.environ.get("SIPATH_THREADS", "0")),
             "cpus": None,
             "sipath": {"version": "0.0.0", "code_digest": "fake"},
-            "pdk_release": {"version": "release-1", "match": True},
+            "pdk_release": release,
         }
         provenance.update(settings.get("provenance", {}))
         design = Path(run["design"]).stem
         edit = settings.get("edit", {})
         graph = {
             "design": design,
-            "pdk": "sky130A",
+            "pdk": pdk,
             "provenance": provenance,
             "head": run.get("head"),
+            "verification": {"checks": self._checks(run, settings)},
             "attempts": self._stored(self._shown(run, settings, summaries=False), settings),
             "steps": {
                 attempt["step"]: {"selected": attempt["id"]}
@@ -391,10 +517,30 @@ class Server:
                     f"/designs/{design}/{design}.sdc": content("sdc", design, edit.get("sdc", ""))[
                         :16
                     ],
-                    "/pdk/sky130A/libs.tech/tech.lef": content("tech", "sky130A")[:16],
+                    f"/pdk/{pdk}/libs.tech/tech.lef": content("tech", pdk)[:16],
+                    **installed,
                 },
             }
+            for kind, paths in settings.get("unverified", {}).items():
+                graph["inputs"][f"unverified_{kind}"] = paths
         Path(run["workdir"], "graph.json").write_text(json.dumps(graph))
+
+
+def _digits(path: str) -> str:
+    """The leading digits of a file's sha256, as SiPath keeps a digest."""
+    with open(path, "rb") as source:
+        return hashlib.sha256(source.read()).hexdigest()[:16]
+
+
+def _files(root: str) -> dict[str, str]:
+    """Every file under a directory, by its path, with the leading digits of its sha256."""
+    found = {}
+    for folder, _, names in os.walk(root, followlinks=True):
+        for name in names:
+            path = os.path.join(folder, name)
+            with open(path, "rb") as source:
+                found[path] = hashlib.sha256(source.read()).hexdigest()[:16]
+    return found
 
 
 def respond(server: Server, message: dict[str, Any]) -> dict[str, Any] | None:

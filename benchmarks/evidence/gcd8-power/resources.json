@@ -1,0 +1,88 @@
+{
+ "steps": [
+  {
+   "step": "manifest",
+   "exit": 0,
+   "wall_s": 25.6,
+   "peak_rss_mb": 286.1,
+   "cpu_s": 13.0
+  },
+  {
+   "step": "calibrate",
+   "exit": 0,
+   "wall_s": 1672.9,
+   "peak_rss_mb": 287.9,
+   "cpu_s": 55.0
+  },
+  {
+   "step": "bind",
+   "exit": 0,
+   "wall_s": 24.7,
+   "peak_rss_mb": 291.7,
+   "cpu_s": 14.3
+  },
+  {
+   "step": "run",
+   "exit": 0,
+   "wall_s": 398.0,
+   "peak_rss_mb": 292.0,
+   "cpu_s": 33.7
+  },
+  {
+   "step": "summarize",
+   "exit": 0,
+   "wall_s": 0.2,
+   "peak_rss_mb": 28.3,
+   "cpu_s": 0.1
+  },
+  {
+   "step": "grade",
+   "exit": 0,
+   "wall_s": 45.9,
+   "peak_rss_mb": 279.8,
+   "cpu_s": 15.9
+  },
+  {
+   "step": "inspect",
+   "exit": 0,
+   "wall_s": 0.4,
+   "peak_rss_mb": 31.5,
+   "cpu_s": 0.4
+  },
+  {
+   "step": "export",
+   "exit": 0,
+   "wall_s": 0.3,
+   "peak_rss_mb": 36.3,
+   "cpu_s": 0.3
+  },
+  {
+   "step": "qualify-0",
+   "exit": 0,
+   "wall_s": 0.3,
+   "peak_rss_mb": 30.4,
+   "cpu_s": 0.3
+  },
+  {
+   "step": "verify",
+   "exit": 0,
+   "wall_s": 0.5,
+   "peak_rss_mb": 32.1,
+   "cpu_s": 0.5
+  }
+ ],
+ "storage": {
+  "campaign": {
+   "files": 1383,
+   "bytes": 121794639
+  },
+  "bundle": {
+   "files": 62,
+   "bytes": 5475935
+  },
+  "calibration": {
+   "files": 6071,
+   "bytes": 544079820
+  }
+ }
+}

@@ -1,0 +1,8 @@
+graded sky130-gcd8-power in the development scope: attempt var.3, asked at L1, reached L1, eligible
+verdict    sha256:37ded181146f93d439bf8eb22d495815dc4fa2019d65468c9b6045595f38ff46
+recorded   event 28
+checks     pass at L1: flow, applied, equivalence, drc, density, lvs, antenna, setup, hold, drv, annotation, unconstrained, activity_coverage
+cost       effective_period (ss_max, func): baseline 6.146383798115263, candidate 5.668554452943695 ns
+cost       cell_area: baseline 1690.3712, candidate 1661.5936 um^2
+cost       energy_per_cycle (tt_nom, func, gcd8-power-tb): baseline 3.1813513488, candidate 3.1460903119 pJ
+rerun      45.399 s in all: synth 22.39 s, power_activity 9.86 s, power_profile 3.46 s and 138.5 MB at its peak, signoff 6.32 s and 259.1 MB at its peak

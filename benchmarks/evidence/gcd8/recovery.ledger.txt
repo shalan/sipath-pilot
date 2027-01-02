@@ -1,17 +1,17 @@
 campaign     sky130-gcd8
-manifest     sha256:3b369d156cd0940d3a9050e3fc01ba58f1ea8634b4f85b5b738d11a4e9e59f24
+manifest     sha256:b3baa370a758c4557ef79ccc3d2d98b9e719094127c5ab1a335ee6c4bbf763e5
 seed         1
-contracts    v1 revision 6
+contracts    v1 revision 7
 events       27
-head         sha256:f310dc3eab71b8326bb2fbfd2906f32e4dcaa414e8be7d9e3be5c9fe68558ef4
+head         sha256:77b7d2aa26fec31b7d06c1856e55460b915273f782bb080036bd4d2d510b0a43
 phase        nominated
 baseline     base.0
 incumbent    var.2
 nomination   var.2 (stopped; improves on the baseline)
 attempts     baseline=1, check_failed=1, failed=1, improved=1
 rejections   -
-charged      turns=3, proposals=2, promotions=2, trials=4, wall_seconds=333.005
-remaining    turns=13, proposals=3, promotions=3, trials=4, wall_seconds=3266.995
+charged      turns=3, proposals=2, promotions=2, trials=4, wall_seconds=295.468
+remaining    turns=13, proposals=3, promotions=3, trials=4, wall_seconds=3304.532
     0  campaign_frozen 
     1  preflight       
     2  reservation     base.0

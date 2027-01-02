@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -13,6 +14,7 @@ from typing import Any
 from conftest import ROOT
 from pilot.workers.base import JobSpec, JobStatus
 from pilot.workers.sipath import SiPathWorker
+from pilot.workers.sipath.binding import files_digest
 from support.fake_sipath import content
 from support.harness import manifest as example_manifest
 
@@ -30,6 +32,40 @@ KNOBS = [
 CHECKS = ("flow", "equivalence", "drc", "lvs", "antenna", "setup", "hold")
 THREADS = 2
 WORKLOAD = "wl-1"
+PDK = "sky130A"
+LIBRARY = "cells"
+# The stand-in's PDK tree: the files of its library, its extraction rules and its decks.
+LIBRARY_FILES = [f"libs.ref/{LIBRARY}/{LIBRARY}.lib", f"libs.ref/{LIBRARY}/{LIBRARY}.lef"]
+RULES_FILES = ["libs.tech/rcx/patterns.rules"]
+DECKS = {"drc": "libs.tech/drc/rules.drc", "lvs": "libs.tech/lvs/rules.lvs"}
+PLATFORM_FILES = {"libraries": {LIBRARY: LIBRARY_FILES}, "rules": RULES_FILES, "decks": DECKS}
+
+
+def pdk_text(pdk: str, name: str) -> bytes:
+    """What the stand-in's tree of a PDK holds in one file."""
+    return f"{name} of {pdk}\n".encode()
+
+
+def pdk_digest(pdk: str, name: str) -> str:
+    return "sha256:" + hashlib.sha256(pdk_text(pdk, name)).hexdigest()
+
+
+def platform_of(pdk: str = PDK, release: str = "release-1") -> dict[str, Any]:
+    """The members of a platform profile that state the stand-in's tree of a PDK."""
+    return {
+        "platform/pdk": {"name": pdk, "revision": f"stand-in {release}"},
+        "platform/libraries": [
+            {
+                "name": LIBRARY,
+                "kind": "standard_cell",
+                "digest": files_digest({name: pdk_digest(pdk, name) for name in LIBRARY_FILES}),
+            }
+        ],
+        "platform/extraction": {
+            "rules": files_digest({name: pdk_digest(pdk, name) for name in RULES_FILES})
+        },
+        "platform/decks": {deck: pdk_digest(pdk, name) for deck, name in DECKS.items()},
+    }
 
 
 class Fake:
@@ -39,18 +75,31 @@ class Fake:
         folder.mkdir(parents=True, exist_ok=True)
         self.path = folder / "scenario.json"
         self.log = folder / "calls.ndjson"
+        self.pdk_root = folder / "pdk"
         self.scenario: dict[str, Any] = {}
+        #: Members every scenario has unless it sets them itself.
+        self.defaults: dict[str, Any] = {}
+        self.tree(PDK)
         self.set()
 
+    def tree(self, pdk: str) -> Path:
+        """Install the stand-in's tree of a PDK, as it is when nothing was changed."""
+        for name in (*LIBRARY_FILES, *RULES_FILES, *DECKS.values()):
+            path = self.pdk_root / pdk / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(pdk_text(pdk, name))
+        return self.pdk_root / pdk
+
     def set(self, **scenario: Any) -> None:
-        self.scenario = {"log": str(self.log), **scenario}
+        self.scenario = {"log": str(self.log), **self.defaults, **scenario}
         # The server reads this file on every call, possibly right now: replace it whole.
         fresh = self.path.with_name(self.path.name + ".new")
         fresh.write_text(json.dumps(self.scenario), encoding="utf-8")
         os.replace(fresh, self.path)
 
     def update(self, **scenario: Any) -> None:
-        self.set(**{k: v for k, v in {**self.scenario, **scenario}.items() if k != "log"})
+        kept = {k: v for k, v in self.scenario.items() if k != "log" and k not in self.defaults}
+        self.set(**{**kept, **scenario})
 
     def job_runs(self) -> list[str]:
         """The run directories opened for jobs (and not for a preflight probe)."""
@@ -69,7 +118,8 @@ class Fake:
             "design": "gcd8",
             "threads": THREADS,
             "mode": "func",
-            "env": {"FAKE_SIPATH": str(self.path)},
+            "platform_files": PLATFORM_FILES,
+            "env": {"FAKE_SIPATH": str(self.path), "PDK_ROOT": str(self.pdk_root)},
             "poll_seconds": 0.02,
             "timeouts": {"start": 20, "call": 20, "cancel": 0.5, "probe": 20, "handover": 20},
         }
@@ -87,6 +137,7 @@ def manifest(**changes: Any) -> dict[str, Any]:
         "tolerance": 0.002,
     }
     base = {
+        **platform_of(),
         "platform/corners": CORNERS,
         "platform/knobs": KNOBS,
         "task/checks": [{"name": c, "required": True, "min_level": "L1"} for c in CHECKS],

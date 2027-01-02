@@ -40,6 +40,20 @@ class WorkerError(Exception):
         self.transient = transient
 
 
+class NotThisCampaign(WorkerError):
+    """What the worker resolves is not what the manifest states.
+
+    The worker reached its tool, and the tool's own record shows another
+    design source, another platform, or another content of one, than the
+    campaign declares. Asking again gives the same answer, and no run of the
+    campaign could be attributed to its manifest. A campaign that does not
+    exist yet is not created for it.
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, transient=False)
+
+
 class SettingsError(ValueError):
     """The worker's settings cannot be used.
 
@@ -106,6 +120,64 @@ class JobStatus:
     @property
     def finished(self) -> bool:
         return self.state != "running"
+
+
+LEVELS = ("L0", "L1", "L2")
+"""The verification levels of the plan's section 5, lowest first."""
+
+
+@dataclass(frozen=True)
+class Regrade:
+    """What a worker found when it ran the checks of a finished attempt again.
+
+    ``report`` is a ``pilot.job-report/v1`` of the rerun. It states only what
+    was decided again: the checks the rerun decided and the measurements it
+    took. A check or a measurement the rerun did not repeat is absent from
+    it, so that nothing read from the attempt's first report passes for a
+    result of the rerun.
+
+    ``levels`` gives, for each check of the report, the level it reached.
+    ``engines`` names the tool that decided a check, where the worker knows
+    it. ``evidence`` names, per check, the objects its result rests on, by
+    the keys of ``objects``, which holds their bytes.
+
+    ``unusable`` says why the rerun is not a rerun of this attempt's own
+    objects. If it is not empty, the rerun says nothing about the attempt.
+    ``resources`` is what the rerun took, for the record.
+    """
+
+    report: Mapping[str, Any]
+    levels: Mapping[str, str]
+    engines: Mapping[str, str] = field(default_factory=dict)
+    evidence: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    objects: Mapping[str, bytes] = field(default_factory=dict)
+    unusable: tuple[str, ...] = ()
+    resources: Mapping[str, Any] = field(default_factory=dict)
+
+
+class Regrader(Protocol):
+    """The optional capability of a worker to run an attempt's checks again.
+
+    A worker that has it is asked by the independent grader for a grade above
+    L0. A worker without it is graded at L0, from its stored reports. The
+    attempt is named together with the job report the ledger records for it:
+    the worker regrades the run that made that report and no other.
+    """
+
+    def regrade_refusal(self, attempt: str, report: Mapping[str, Any], level: str) -> str | None:
+        """Why the attempt cannot be regraded at ``level``. None if it can.
+
+        Nothing is run and nothing is written to find this out.
+        """
+        ...
+
+    def regrade(self, attempt: str, report: Mapping[str, Any], level: str) -> Regrade:
+        """Run the attempt's checks again at ``level``, in processes of their own.
+
+        The run the attempt left is not changed. Raise ``WorkerError`` if the
+        rerun could not be made, which says nothing about the attempt.
+        """
+        ...
 
 
 def is_id(value: Any) -> bool:
@@ -282,5 +354,16 @@ class Worker(Protocol):
 
         Raise a transient ``WorkerError`` if the worker cannot be reached and
         a permanent one if the report cannot be had.
+        """
+        ...
+
+    def artifact(self, digest: str) -> bytes | None:
+        """The bytes of an artifact one of this worker's job reports names.
+
+        None from a worker that keeps no such file, and only then. A file
+        that is kept and could not be read just now is a ``WorkerError``
+        (transient): absence is a fact about the artifact, a failed read is
+        not. The grader and the exporter ask, and check what they are given
+        against the digest.
         """
         ...

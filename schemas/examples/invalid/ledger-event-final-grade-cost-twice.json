@@ -1,0 +1,42 @@
+{
+  "schema": "pilot.ledger-event/v1",
+  "campaign": "demo-01",
+  "manifest": "sha256:d418cc6b39a41a682cfd0cf66133262a3c394d6979a4ac650cd9252ad4fb610d",
+  "sequence": 3,
+  "event": "ev-0003",
+  "kind": "final_grade",
+  "at": "2027-01-04T09:03:00Z",
+  "prev": "sha256:d71e1e0720840ec8abf0871c493981fbaaf3f948153a3c5cc893759ba990d47f",
+  "attempt": "place.1",
+  "payload": {
+    "verdict": "sha256:d4d5611a5ee18a89afbfea682411692534cd5d5302acdf74187b45fa29756dc7",
+    "scope": "development",
+    "level": "L1",
+    "eligible": true,
+    "costs": [
+      {
+        "metric": "effective_period",
+        "unit": "ns",
+        "corner": "tt_025C_1v80",
+        "mode": "func",
+        "baseline": 10.0,
+        "candidate": 9.5
+      },
+      {
+        "metric": "cell_area",
+        "unit": "um^2",
+        "baseline": 1500.0,
+        "candidate": 1500.0
+      },
+      {
+        "metric": "effective_period",
+        "unit": "ns",
+        "corner": "tt_025C_1v80",
+        "mode": "func",
+        "baseline": 10.0,
+        "candidate": 9.5
+      }
+    ]
+  },
+  "digest": "sha256:712f1e896680659475472f59403275b96fb9dc9e441d8a691a2e3d281f32e844"
+}
