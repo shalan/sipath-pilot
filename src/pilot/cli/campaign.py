@@ -433,8 +433,31 @@ def _calibrate(args: argparse.Namespace) -> int:
     def worker(count: int) -> Worker:
         return WORKERS[args.worker](root / f"threads-{count}", manifest, settings(count))
 
+    # One calibration at a time works in the directory, from before anything
+    # in it is read until the report is written. A second one is told so and
+    # leaves everything as it is.
     try:
-        root.mkdir(parents=True, exist_ok=True)
+        with calibrate.reserved(root):
+            return _calibrated(args, manifest, config, plan, worker, out)
+    except calibrate.Busy as exc:
+        return _fail(
+            f"stopped: {exc}\nrun the same command again when the other one has ended",
+            EXIT_STOPPED,
+        )
+    except calibrate.CalibrationError as exc:
+        return _fail(f"stopped: {exc}\nrun the same command again to continue", EXIT_STOPPED)
+
+
+def _calibrated(
+    args: argparse.Namespace,
+    manifest: dict[str, Any],
+    config: dict[str, Any],
+    plan: dict[str, Any],
+    worker: Any,
+    out: Path,
+) -> int:
+    """Measure and write the report, for a command that holds the directory."""
+    try:
         profiles = calibrate.measure(
             manifest,
             plan,
@@ -632,7 +655,9 @@ def add_commands(commands: Any) -> None:
         "stopped and leaves its profile uncalibrated. Exit status: 0 every profile "
         "calibrated, 1 not calibrated or invalid manifest, 2 usage, or a manifest or "
         "settings no noise floor can be measured with, 4 stopped, also when the report "
-        "could not be written: the runs are kept and the same command continues.",
+        "could not be written: the runs are kept and the same command continues. One "
+        "calibration at a time works in a directory: a second one stops with status 4 and "
+        "changes nothing there.",
     )
     noise.add_argument("manifest", metavar="MANIFEST")
     noise.add_argument("--dir", required=True, help="directory for the runs and the report")
