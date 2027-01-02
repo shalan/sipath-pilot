@@ -121,7 +121,7 @@ The reviewer then posts one comment with the verdict marker and sets the matchin
 | --- | --- | --- |
 | P1 | A contract or result can be wrong in a way later work depends on, in a case that is [in scope](#what-a-review-is-held-to). | Before merge, always. |
 | P2 | Incorrect or inconsistent behaviour in a case that is in scope. | Before merge, up to the [round limit](#the-round-limit-and-the-authors-decision). After it, in a follow-up. |
-| P3 | Documentation or example inconsistency, or a defect in a case that is out of scope. | In the pull request if it is quick, otherwise in a follow-up. It never holds a merge. |
+| P3 | Documentation or example inconsistency, or a defect in a case that is out of scope: misuse, a rare fault, a hand-edited saved file. | A documentation fix in the pull request if it is quick. Otherwise a follow-up. It never holds a merge. |
 
 Each finding names the acceptance criterion, the contract or the boundary it is about. One that can name none is a P3.
 
@@ -131,12 +131,15 @@ A review with no open finding is an approval. The reviewer approves when the acc
 
 ### What a review is held to
 
-A review decides whether the increment does what its acceptance criteria say, with evidence. It is not a search for every state the code could be put in. These limits keep a pull request from going round without end:
+A review decides whether the increment does what its acceptance criteria say, with evidence. It is not a search for every state the code could be put in, and the work is a pilot run by its owner, not a service exposed to strangers. These limits keep a pull request from going round without end:
 
 - **Round 1 is the whole review.** The reviewer reports everything it finds in round 1. A later round covers the fixes, what the fixes broke, and any P1. A P2 or P3 found after round 1 in something the fixes did not change is filed as a [follow-up](#follow-ups) and does not hold the pull request.
-- **In scope:** the acceptance criteria and the boundaries; what the user supplies (manifests, settings, arguments), which is validated; what an outside tool answers, which is not trusted; and what happens in operation: a process that dies at any point, a write that fails, a tool that fails or runs out of time, a command that is run again.
+- **In scope: what the plan asks for.** A finding names the acceptance criterion of the increment, the [boundary](#boundaries), or the case the plan itself lists (the recovery of an interrupted run, the tampering cases of an offline bundle, an incompatible platform, toolchain or contract) that the change does not meet.
+- **Also in scope: a wrong result with no failure.** Whatever the cause, a case in which the program records or reports a result, grade, verdict or piece of evidence that is wrong, and nothing says so, is in scope. So is a contract that later work cannot build on.
+- **Misuse and rare faults are follow-ups, not fixes.** Arguments no sensible use gives, two commands at once, a disk that fails or fills during a write, a link or file planted in a directory, a destination damaged between two runs: where the outcome is a refusal, an error, a traceback or work to do again, and not a wrong result, the case is reported as a P3 and filed as a [follow-up](#follow-ups). It is not fixed in the pull request and does not hold it.
+- **What an outside tool answers is still not trusted**, and what the user supplies in a manifest or a setting is still validated: those are how a wrong result gets in.
 - **Saved state is taken to be what this program wrote**, whole or cut short by one of the events above. A case that needs a saved file to be edited, replaced or planted by other means is out of scope, unless the plan names that file as evidence to be checked against change: the ledger chain, and a bundle for offline verification.
-- **Two commands on one directory:** the second is refused. Beyond that refusal, what two commands could do to each other is out of scope.
+- **Two commands on one directory** are misuse, as above. Where a refusal of the second already exists it is kept; a missing one is a follow-up.
 - **A fix closes its finding.** The author does not widen a fix into a rewrite during review, and the reviewer does not ask for one. A wider change is a follow-up.
 
 A case that is out of scope may still be reported. It is a P3.
