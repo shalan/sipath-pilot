@@ -108,7 +108,7 @@
     "min_level": "L1"
    }
   ],
-  "tolerance_report": "sha256:f50be2cb774466935215902c4593386771bfba1acd7fe54a5e60f419c4b0c874",
+  "tolerance_report": "sha256:c0c9d4c4e845da73ce47252b1152103fdfc3985e49fc9d91fa053e3e6d491e5d",
   "split": "development",
   "snapshot": null,
   "allowed_edits": {

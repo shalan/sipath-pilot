@@ -1,10 +1,10 @@
 {
  "schema": "pilot.calibration/v1",
  "id": "sky130-gcd8-noise",
- "created": "2027-01-01T21:49:49Z",
+ "created": "2027-01-02T11:17:08Z",
  "contracts": {
-  "revision": 6,
-  "digest": "sha256:04e94a4f4f9763c64e7201b74e955a72b4adfed2bf120b5b8c4219f86611f59b"
+  "revision": 7,
+  "digest": "sha256:4577e95d66e11ac18ec21cd99fa9a8cfc1655d08f701d435eefc26dfc9d463f7"
  },
  "fixture": {
   "source": {
@@ -107,7 +107,7 @@
    },
    "reference": {
     "index": 0,
-    "run": "gcd8-f4bb59",
+    "run": "gcd8-f0ac78",
     "costs": [
      {
       "metric": "effective_period",
@@ -129,13 +129,13 @@
      "seed": 1,
      "applied_seed": 1,
      "repeat": 0,
-     "job": "job-cal-d86ee7983f95-t12-s1-r0",
+     "job": "job-cal-1d14888e14d7-t12-s1-r0",
      "state": "succeeded",
      "usable": true,
-     "run": "gcd8-f4bb59",
+     "run": "gcd8-f0ac78",
      "threads": 12,
-     "wall_seconds": 66.433,
-     "report": "sha256:23b155bb9fc1c07f220fea0c605a36b2e1404d441d72aa3f07728c89eb395ad0",
+     "wall_seconds": 170.11,
+     "report": "sha256:7513021b0a30267f42c21e582ca286302a521156f9f8cd0a3c0fc9807cef2370",
      "measurements": [
       {
        "corner": "ff_max",
@@ -373,7 +373,7 @@
       {
        "name": "tool_seconds",
        "unit": "s",
-       "value": 60.78
+       "value": 163.11
       }
      ],
      "log_gain": 0.0
@@ -383,13 +383,13 @@
      "seed": 1,
      "applied_seed": 1,
      "repeat": 1,
-     "job": "job-cal-bd908d358e2a-t12-s1-r1",
+     "job": "job-cal-79ff23463313-t12-s1-r1",
      "state": "succeeded",
      "usable": true,
-     "run": "gcd8-6456d1",
+     "run": "gcd8-06d45c",
      "threads": 12,
-     "wall_seconds": 70.487,
-     "report": "sha256:676a359f92dae3bbc31d836f86c0d5ab5513ed516e459df6b7890bd1a8482965",
+     "wall_seconds": 94.77,
+     "report": "sha256:97cf5dd26e8257c89f1fe7b73268edfe268c7b368df746457c447cb096e3cb16",
      "measurements": [
       {
        "corner": "ff_max",
@@ -627,7 +627,7 @@
       {
        "name": "tool_seconds",
        "unit": "s",
-       "value": 64.89
+       "value": 85.57
       }
      ],
      "log_gain": 0.0
@@ -637,13 +637,13 @@
      "seed": 1,
      "applied_seed": 1,
      "repeat": 2,
-     "job": "job-cal-a93171821d72-t12-s1-r2",
+     "job": "job-cal-a2553b3838ac-t12-s1-r2",
      "state": "succeeded",
      "usable": true,
-     "run": "gcd8-4a3d23",
+     "run": "gcd8-ee69c4",
      "threads": 12,
-     "wall_seconds": 66.392,
-     "report": "sha256:0eb782a096dbec78e364fc9aaf3695ca0b427e5e04531d80a0fc0f2aab77d82e",
+     "wall_seconds": 198.092,
+     "report": "sha256:ea95ff60e0959a45c88db980cc0e2f6e756ac338941f6851a4705543dfd39c68",
      "measurements": [
       {
        "corner": "ff_max",
@@ -881,7 +881,7 @@
       {
        "name": "tool_seconds",
        "unit": "s",
-       "value": 60.78
+       "value": 191.08
       }
      ],
      "log_gain": 0.0
@@ -891,13 +891,13 @@
      "seed": 1,
      "applied_seed": 1,
      "repeat": 3,
-     "job": "job-cal-799db0c4ee5f-t12-s1-r3",
+     "job": "job-cal-a374b557b4f9-t12-s1-r3",
      "state": "succeeded",
      "usable": true,
-     "run": "gcd8-a669a0",
+     "run": "gcd8-bf01ba",
      "threads": 12,
-     "wall_seconds": 63.044,
-     "report": "sha256:1bc9be10bd698db229812ca06fe92d404f149a4ad584b98e97d99743c4e27780",
+     "wall_seconds": 136.086,
+     "report": "sha256:f900b0d0d2e81a493c86565606b01bf96c7c44a7c19d78e6b8f7d071b9e53ce2",
      "measurements": [
       {
        "corner": "ff_max",
@@ -1135,7 +1135,7 @@
       {
        "name": "tool_seconds",
        "unit": "s",
-       "value": 58.54
+       "value": 124.55
       }
      ],
      "log_gain": 0.0
@@ -1145,13 +1145,13 @@
      "seed": 1,
      "applied_seed": 1,
      "repeat": 4,
-     "job": "job-cal-6908385868d1-t12-s1-r4",
+     "job": "job-cal-a40bc9a21e8d-t12-s1-r4",
      "state": "succeeded",
      "usable": true,
-     "run": "gcd8-f12f25",
+     "run": "gcd8-e79772",
      "threads": 12,
-     "wall_seconds": 71.831,
-     "report": "sha256:27301f0d4c7c21c64fbce4cbf870b4ee62bb459010ba92ad2f73b50fdf40515d",
+     "wall_seconds": 84.078,
+     "report": "sha256:df010e6d1561f46bd386570ffafd830e3edd21ec862394ee3a5463046269061c",
      "measurements": [
       {
        "corner": "ff_max",
@@ -1389,7 +1389,7 @@
       {
        "name": "tool_seconds",
        "unit": "s",
-       "value": 66.03
+       "value": 80.2
       }
      ],
      "log_gain": 0.0
@@ -1399,13 +1399,13 @@
      "seed": 2,
      "applied_seed": 2,
      "repeat": 0,
-     "job": "job-cal-2879a480743d-t12-s2-r0",
+     "job": "job-cal-40bcfd75c634-t12-s2-r0",
      "state": "succeeded",
      "usable": true,
-     "run": "gcd8-55b3d3",
+     "run": "gcd8-36d826",
      "threads": 12,
-     "wall_seconds": 64.318,
-     "report": "sha256:a8a9baa0a1e387abba2ce99133db263fb76db719f6c42f804979907c1acbdb9c",
+     "wall_seconds": 87.713,
+     "report": "sha256:d184a323c0203f77433e7172fce45bf436ad33cb30ca97a1ab0d8e89bfd3afdf",
      "measurements": [
       {
        "corner": "ff_max",
@@ -1643,7 +1643,7 @@
       {
        "name": "tool_seconds",
        "unit": "s",
-       "value": 59.300000000000004
+       "value": 80.86
       }
      ],
      "log_gain": 0.03968735856034822
@@ -1653,13 +1653,13 @@
      "seed": 3,
      "applied_seed": 3,
      "repeat": 0,
-     "job": "job-cal-5c37bcaffaf3-t12-s3-r0",
+     "job": "job-cal-7ff9cd320a5a-t12-s3-r0",
      "state": "succeeded",
      "usable": true,
-     "run": "gcd8-9a7785",
+     "run": "gcd8-b3bdd1",
      "threads": 12,
-     "wall_seconds": 65.022,
-     "report": "sha256:fcd0688f1518f8a9c0001fa729109cdda9ab038ce034833bfb09993ea846c947",
+     "wall_seconds": 79.408,
+     "report": "sha256:14325ed303f91e546a4c4464f39717e52f11282568fdc89973624c2550ea1f2c",
      "measurements": [
       {
        "corner": "ff_max",
@@ -1897,7 +1897,7 @@
       {
        "name": "tool_seconds",
        "unit": "s",
-       "value": 59.98
+       "value": 74.3
       }
      ],
      "log_gain": 0.03084199710774005
@@ -1907,13 +1907,13 @@
      "seed": 4,
      "applied_seed": 4,
      "repeat": 0,
-     "job": "job-cal-3558007ffe0f-t12-s4-r0",
+     "job": "job-cal-9f3b820280e2-t12-s4-r0",
      "state": "succeeded",
      "usable": true,
-     "run": "gcd8-5c964d",
+     "run": "gcd8-a48af2",
      "threads": 12,
-     "wall_seconds": 74.176,
-     "report": "sha256:3c1a6e676ac45a9082249fdec81d7d2c2724ec497f69b63dd68150de0e191bb5",
+     "wall_seconds": 80.337,
+     "report": "sha256:dacdc261ba475b4fe8e4f2efb9c90716888db59699c6c480090ad64cc2107d46",
      "measurements": [
       {
        "corner": "ff_max",
@@ -2151,7 +2151,7 @@
       {
        "name": "tool_seconds",
        "unit": "s",
-       "value": 68.54
+       "value": 74.95
       }
      ],
      "log_gain": 0.04824712641205242
@@ -2161,13 +2161,13 @@
      "seed": 5,
      "applied_seed": 5,
      "repeat": 0,
-     "job": "job-cal-91316222475b-t12-s5-r0",
+     "job": "job-cal-9c2aa767432e-t12-s5-r0",
      "state": "succeeded",
      "usable": true,
-     "run": "gcd8-d0b683",
+     "run": "gcd8-929c0e",
      "threads": 12,
-     "wall_seconds": 67.066,
-     "report": "sha256:1820a912b12d2e01c96c832b6c94bb8851ecefafe0e51d7d357376668dc8bbfb",
+     "wall_seconds": 80.411,
+     "report": "sha256:ab28cbed699a37047b82b9a131d29c05af53a8b0ffb113c0448adc31742cc9a0",
      "measurements": [
       {
        "corner": "ff_max",
@@ -2405,7 +2405,7 @@
       {
        "name": "tool_seconds",
        "unit": "s",
-       "value": 61.45
+       "value": 74.79
       }
      ],
      "log_gain": 0.024934450660968444
@@ -2771,10 +2771,10 @@
      "metric": "tool_seconds",
      "unit": "s",
      "calibrated": true,
-     "repeat_range": 7.490000000000002,
-     "seed_range": 9.240000000000002,
+     "repeat_range": 110.88000000000001,
+     "seed_range": 88.81000000000002,
      "resolution": null,
-     "tolerance": 9.240000000000002
+     "tolerance": 110.88000000000001
     },
     {
      "metric": "utilization",
@@ -2835,7 +2835,7 @@
    },
    "reference": {
     "index": 0,
-    "run": "gcd8-725c44",
+    "run": "gcd8-e9c6b1",
     "costs": [
      {
       "metric": "effective_period",
@@ -2857,13 +2857,13 @@
      "seed": 1,
      "applied_seed": 1,
      "repeat": 0,
-     "job": "job-cal-8df5fa8f677d-t6-s1-r0",
+     "job": "job-cal-79cd86992429-t6-s1-r0",
      "state": "succeeded",
      "usable": true,
-     "run": "gcd8-725c44",
+     "run": "gcd8-e9c6b1",
      "threads": 6,
-     "wall_seconds": 67.004,
-     "report": "sha256:5bf22bafd7198b3522eb8266fea28f3417b324560f281da0499c3801fe993908",
+     "wall_seconds": 70.9,
+     "report": "sha256:4e8666e968ae4b7215e9f9211bb2454c1f223477d3697df30035a08e94262c66",
      "measurements": [
       {
        "corner": "ff_max",
@@ -3101,7 +3101,7 @@
       {
        "name": "tool_seconds",
        "unit": "s",
-       "value": 61.9
+       "value": 65.88
       }
      ],
      "log_gain": 0.0
@@ -3111,13 +3111,13 @@
      "seed": 1,
      "applied_seed": 1,
      "repeat": 1,
-     "job": "job-cal-efede4318184-t6-s1-r1",
+     "job": "job-cal-96f9162be29d-t6-s1-r1",
      "state": "succeeded",
      "usable": true,
-     "run": "gcd8-d8b352",
+     "run": "gcd8-92516c",
      "threads": 6,
-     "wall_seconds": 61.895,
-     "report": "sha256:945b1f57b1fd7a78e1d2758ba8f57d402ebba8b0568d071adf433e29274e94c3",
+     "wall_seconds": 76.452,
+     "report": "sha256:4c10d4ac76f951aed9ed4a7e3ebb6290079e2bb651f9a1674266df6c4bf6d1fe",
      "measurements": [
       {
        "corner": "ff_max",
@@ -3355,7 +3355,7 @@
       {
        "name": "tool_seconds",
        "unit": "s",
-       "value": 57.53
+       "value": 71.29
       }
      ],
      "log_gain": 0.0
@@ -3365,13 +3365,13 @@
      "seed": 1,
      "applied_seed": 1,
      "repeat": 2,
-     "job": "job-cal-349cf34a1b68-t6-s1-r2",
+     "job": "job-cal-666d10293252-t6-s1-r2",
      "state": "succeeded",
      "usable": true,
-     "run": "gcd8-c2629e",
+     "run": "gcd8-46471c",
      "threads": 6,
-     "wall_seconds": 68.253,
-     "report": "sha256:22339ebdebbf02602d23663ddfbc156d0f9d536ed9f71d997ef2a3cf7df9ec82",
+     "wall_seconds": 72.541,
+     "report": "sha256:1e2d58ed3a4068675760606284d580de47a59df1d5329e7164297a0e8165ee82",
      "measurements": [
       {
        "corner": "ff_max",
@@ -3609,7 +3609,7 @@
       {
        "name": "tool_seconds",
        "unit": "s",
-       "value": 62.32
+       "value": 67.27
       }
      ],
      "log_gain": 0.0
@@ -3619,13 +3619,13 @@
      "seed": 1,
      "applied_seed": 1,
      "repeat": 3,
-     "job": "job-cal-ed876efe6f8b-t6-s1-r3",
+     "job": "job-cal-35e337b32be0-t6-s1-r3",
      "state": "succeeded",
      "usable": true,
-     "run": "gcd8-ff1c84",
+     "run": "gcd8-b7af38",
      "threads": 6,
-     "wall_seconds": 70.207,
-     "report": "sha256:87462bfdd0013716680a9e0d0573056a23c4d997b44fee47667ec4ff3a3a838d",
+     "wall_seconds": 73.036,
+     "report": "sha256:ac9a74f2522be4a02ad1bbf7ee9416863361f2ab4c5bacc0ec42e88ae52d57ab",
      "measurements": [
       {
        "corner": "ff_max",
@@ -3863,7 +3863,7 @@
       {
        "name": "tool_seconds",
        "unit": "s",
-       "value": 65.62
+       "value": 67.29
       }
      ],
      "log_gain": 0.0
@@ -3873,13 +3873,13 @@
      "seed": 1,
      "applied_seed": 1,
      "repeat": 4,
-     "job": "job-cal-71d6fa9e6f37-t6-s1-r4",
+     "job": "job-cal-dde93bdb9267-t6-s1-r4",
      "state": "succeeded",
      "usable": true,
-     "run": "gcd8-b89644",
+     "run": "gcd8-9e7612",
      "threads": 6,
-     "wall_seconds": 62.695,
-     "report": "sha256:d2b123009ee83d44c949feb7619473297b67d67dd9d023bd075222051e98ab02",
+     "wall_seconds": 72.85,
+     "report": "sha256:adfa7c8e7e3421e15e0720ae290ca286afb990e845d341dd36bf6956fe7cfaa1",
      "measurements": [
       {
        "corner": "ff_max",
@@ -4117,7 +4117,7 @@
       {
        "name": "tool_seconds",
        "unit": "s",
-       "value": 57.28
+       "value": 67.34
       }
      ],
      "log_gain": 0.0
@@ -4127,13 +4127,13 @@
      "seed": 2,
      "applied_seed": 2,
      "repeat": 0,
-     "job": "job-cal-5b2be4d17029-t6-s2-r0",
+     "job": "job-cal-3863b5d5c7b1-t6-s2-r0",
      "state": "succeeded",
      "usable": true,
-     "run": "gcd8-84bcbf",
+     "run": "gcd8-1e1b99",
      "threads": 6,
-     "wall_seconds": 64.03,
-     "report": "sha256:d39df17a18ffff2f6e6777d3d303448aabb474ebc247a0749b5b96a4054e0736",
+     "wall_seconds": 49.593,
+     "report": "sha256:d5650986c69d0c41294f6d15bb77f590502fb8ec6a7b4c69c7fb9bd9215920d5",
      "measurements": [
       {
        "corner": "ff_max",
@@ -4371,7 +4371,7 @@
       {
        "name": "tool_seconds",
        "unit": "s",
-       "value": 58.76
+       "value": 45.73
       }
      ],
      "log_gain": 0.03968735856034822
@@ -4381,13 +4381,13 @@
      "seed": 3,
      "applied_seed": 3,
      "repeat": 0,
-     "job": "job-cal-5f6641784a9b-t6-s3-r0",
+     "job": "job-cal-ba05806483a4-t6-s3-r0",
      "state": "succeeded",
      "usable": true,
-     "run": "gcd8-d57408",
+     "run": "gcd8-04867a",
      "threads": 6,
-     "wall_seconds": 64.91,
-     "report": "sha256:b7f50a55710b7160a4f5febdf287497d8eb97995582398f8fdcb165a2d1c80ea",
+     "wall_seconds": 66.15,
+     "report": "sha256:45bb7c8c66b7b19f091d2308516db1692fce2b650ab7519bfd646b739ef89b29",
      "measurements": [
       {
        "corner": "ff_max",
@@ -4625,7 +4625,7 @@
       {
        "name": "tool_seconds",
        "unit": "s",
-       "value": 59.88
+       "value": 61.54
       }
      ],
      "log_gain": 0.03084199710774005
@@ -4635,13 +4635,13 @@
      "seed": 4,
      "applied_seed": 4,
      "repeat": 0,
-     "job": "job-cal-0bb942a4c903-t6-s4-r0",
+     "job": "job-cal-2980ed233519-t6-s4-r0",
      "state": "succeeded",
      "usable": true,
-     "run": "gcd8-65b28c",
+     "run": "gcd8-818a64",
      "threads": 6,
-     "wall_seconds": 65.973,
-     "report": "sha256:89cbe7bd86164370e7e830de1aa0ffe73dbedaf529678abacc222764efa691d2",
+     "wall_seconds": 73.278,
+     "report": "sha256:4bc118bf4ddab6bd29647a36e2b41d88ddafa47fdb64c5f3f80de4c41f160ba4",
      "measurements": [
       {
        "corner": "ff_max",
@@ -4879,7 +4879,7 @@
       {
        "name": "tool_seconds",
        "unit": "s",
-       "value": 60.57
+       "value": 67.78
       }
      ],
      "log_gain": 0.04824712641205242
@@ -4889,13 +4889,13 @@
      "seed": 5,
      "applied_seed": 5,
      "repeat": 0,
-     "job": "job-cal-fadae9cc6a67-t6-s5-r0",
+     "job": "job-cal-1962097c55d2-t6-s5-r0",
      "state": "succeeded",
      "usable": true,
-     "run": "gcd8-365a6a",
+     "run": "gcd8-c37398",
      "threads": 6,
-     "wall_seconds": 64.087,
-     "report": "sha256:e5a3007506f1dbf7ed3af3d0758701079364746a364bb47780f334855b4c6409",
+     "wall_seconds": 63.82,
+     "report": "sha256:fce2613504bf24644be9dbb1fdc12c37b396791ebf9cbc6e44f98a75e26aff61",
      "measurements": [
       {
        "corner": "ff_max",
@@ -5133,7 +5133,7 @@
       {
        "name": "tool_seconds",
        "unit": "s",
-       "value": 57.5
+       "value": 58.92
       }
      ],
      "log_gain": 0.024934450660968444
@@ -5499,10 +5499,10 @@
      "metric": "tool_seconds",
      "unit": "s",
      "calibrated": true,
-     "repeat_range": 8.340000000000003,
-     "seed_range": 4.399999999999999,
+     "repeat_range": 5.410000000000011,
+     "seed_range": 22.050000000000004,
      "resolution": null,
-     "tolerance": 8.340000000000003
+     "tolerance": 22.050000000000004
     },
     {
      "metric": "utilization",

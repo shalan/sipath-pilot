@@ -1,0 +1,23 @@
+{
+ "bundle": "bundle",
+ "campaign": "sky130-gcd8",
+ "verified": true,
+ "anchored": true,
+ "full_audit": true,
+ "withheld": 0,
+ "integrity": {
+  "status": "ok",
+  "detail": "38 events and 82 files are what the index states",
+  "where": null
+ },
+ "anchor": {
+  "status": "ok",
+  "detail": "the manifest, the interval, its head and the inventory are the ones retained",
+  "where": null
+ },
+ "evidence": {
+  "status": "ok",
+  "detail": "every reference resolves",
+  "where": null
+ }
+}

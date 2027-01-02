@@ -1,0 +1,14 @@
+{
+ "campaign": "sky130-gcd8",
+ "inventory": "sha256:d6fca40c80f17e6476b14bb7d369da5c697e3ff4b7c02ef2b9cbd6d26b24b57b",
+ "ledger": {
+  "count": 38,
+  "first_sequence": 0,
+  "head": "sha256:a4253dd76e6d4dc2ab4a624bb115bb977edef6006c40c1686df099d4baeaeb0a",
+  "last_sequence": 37,
+  "start_prev": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+ },
+ "manifest": "sha256:b3baa370a758c4557ef79ccc3d2d98b9e719094127c5ab1a335ee6c4bbf763e5",
+ "recorded": "2027-01-02T11:47:51.718115Z",
+ "schema": "pilot.review-record/v1"
+}

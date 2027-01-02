@@ -1,0 +1,14 @@
+{
+ "campaign": "sky130-gcd8-power",
+ "inventory": "sha256:96e60d2a503b8c84cf374f6d700271830d557e5f319f5004c83b264deb2c4d32",
+ "ledger": {
+  "count": 29,
+  "first_sequence": 0,
+  "head": "sha256:02632a9a5abb0c154f533a9e01e236b931547fe49d14a576c06b5430c085ce44",
+  "last_sequence": 28,
+  "start_prev": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+ },
+ "manifest": "sha256:be05ea32d4182b380280a70196f988db9627c7bfa5225c90530650ebdccfcfbc",
+ "recorded": "2027-01-02T12:14:36.733206Z",
+ "schema": "pilot.review-record/v1"
+}
