@@ -358,6 +358,13 @@ def test_r1_04_an_answer_that_is_not_news_of_the_run_is_not_an_observation(
     assert all(run["usable"] for run in report["profiles"][0]["runs"][1:])
     # A later call asks about the lease again and takes only an answer that
     # checks out: the same verdict, or the job that really holds the lease.
+    # Since review round 4 nobody's word is taken for a job that was not seen
+    # to end: where the worker still does not answer about the lease, whether
+    # its job has stopped cannot be told, and the call starts nothing.
+    if code == "malformed_status":
+        with pytest.raises(calibrate.CalibrationError, match="is not about that job"):
+            calibrate.measure(record, plan, lambda _: w, poll_seconds=0.001)
+        return
     again = calibrate.measure(record, plan, lambda _: w, poll_seconds=0.001)[0]["runs"][0]
     assert again["state"] in (state, "succeeded")
     if again["state"] == "succeeded":

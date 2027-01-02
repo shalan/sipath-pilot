@@ -188,8 +188,9 @@ def test_r3_02_a_timed_out_job_is_not_a_sample_after_a_restart(tmp_path):
     first = measured(m, p, Racing(tmp_path, m, settings))
     runs = first["profiles"][0]["runs"]
     assert not any(run["usable"] for run in runs) and first["gating"][0]["log_gain"] is None
-    kept = json.loads((tmp_path / calibrate.EXCLUDED_FILE).read_text())
+    kept = json.loads((tmp_path / calibrate.LEASES_FILE).read_text())
     assert len(kept) == len(runs) == 9
+    assert {entry["state"] for entry in kept.values()} == {"excluded"}
 
     again = Racing(tmp_path, m, settings)
     second = measured(m, p, again)
@@ -215,12 +216,12 @@ def test_r3_02_the_exclusion_is_written_before_the_stop_is_asked_for(tmp_path):
     m, p = short_step()
     with pytest.raises(SystemExit):
         measured(m, p, Dying(tmp_path, m, {"duration_polls": 1000, "wall_seconds": 0.5}))
-    kept = json.loads((tmp_path / calibrate.EXCLUDED_FILE).read_text())
-    assert len(kept) == 1
+    kept = json.loads((tmp_path / calibrate.LEASES_FILE).read_text())
+    assert [entry["state"] for entry in kept.values()] == ["excluded"]
     # The job still runs: nobody stopped it. The next call stops it first,
     # never uses it, and makes the run under another lease.
     w = Counting(tmp_path, m, {"duration_polls": 0, "wall_seconds": 0.5})
-    old = w.lookup(kept[0])
+    old = w.lookup(next(iter(kept)))
     assert old.state == "running"
     r = measured(m, p, w)
     assert w.cancelled[0] == old.job
@@ -263,7 +264,8 @@ def test_r3_02_runs_that_ended_in_time_are_reused_by_a_later_call(tmp_path):
     m, p = short_step()
     first = measured(m, p, SimWorker(tmp_path, m, {"duration_polls": 1, "wall_seconds": 0.5}), 0.25)
     assert first["gating"][0]["log_gain"] is not None
-    assert not (tmp_path / calibrate.EXCLUDED_FILE).exists()
+    kept = json.loads((tmp_path / calibrate.LEASES_FILE).read_text())
+    assert [entry["state"] for entry in kept.values()] == ["settled"] * 9
     again = SimWorker(tmp_path, m, {"duration_polls": 1, "wall_seconds": 0.5})
     second = measured(m, p, again, 0.25)
     assert again.submissions == []
@@ -273,10 +275,22 @@ def test_r3_02_runs_that_ended_in_time_are_reused_by_a_later_call(tmp_path):
     assert second["gating"] == first["gating"]
 
 
-@pytest.mark.parametrize("content", ["not json", '{"a": 1}', "[1, 2]", '["a", "a"'])
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not json",
+        '{"a": 1}',
+        "[1, 2]",
+        '["a", "a"',
+        '{"a": {"state": "settled"}}',
+        '{"a": {"state": "done", "spec": "s"}}',
+        '{"a": {"state": "settled", "spec": "s"}, "a": {"state": "open", "spec": "s"}}',
+        '{"a": {"state": "settled", "spec": "s", "more": 1}}',
+    ],
+)
 def test_r3_02_a_list_that_cannot_be_read_starts_nothing(tmp_path, content):
     m, p = short_step()
-    (tmp_path / calibrate.EXCLUDED_FILE).write_text(content)
+    (tmp_path / calibrate.LEASES_FILE).write_text(content)
     w = SimWorker(tmp_path, m, {"duration_polls": 0, "wall_seconds": 0.5})
     with pytest.raises(calibrate.CalibrationError, match="cannot be read"):
         calibrate.measure(m, p, lambda _: w, poll_seconds=0.25)
@@ -289,7 +303,8 @@ def test_r3_02_an_exclusion_that_cannot_be_written_ends_the_call_after_the_stop(
     real = os.replace
 
     def refuse(source, target, **more):
-        if str(target).endswith(calibrate.EXCLUDED_FILE):
+        # The run is recorded as started; what cannot be written is its exclusion.
+        if str(target).endswith(calibrate.LEASES_FILE) and "excluded" in Path(source).read_text():
             raise OSError(28, "No space left on device")
         return real(source, target, **more)
 
@@ -300,7 +315,7 @@ def test_r3_02_an_exclusion_that_cannot_be_written_ends_the_call_after_the_stop(
         calibrate.measure(m, p, lambda _: w, poll_seconds=30, sleep=c.sleep, clock=c)
     assert len(w.cancelled) == 1  # asked to stop all the same
     assert len(w.submissions) == 1  # and nothing more was started
-    assert not list(tmp_path.glob(f".{calibrate.EXCLUDED_FILE}.*"))  # nothing half written
+    assert not list(tmp_path.glob(f".{calibrate.LEASES_FILE}.*"))  # nothing half written
 
 
 def test_r3_02_a_stopped_job_that_will_not_stop_ends_the_next_call(tmp_path):

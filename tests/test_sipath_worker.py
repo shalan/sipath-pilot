@@ -107,7 +107,7 @@ def test_the_environment_is_what_the_server_recorded(tmp_path, record, fake):
     [
         ({"omit_tools": ["cancel_job"]}, {}, "lacks the tools"),
         ({}, {"design": "unlisted"}, "lists no design"),
-        ({}, {"through": "nowhere"}, "no step 'nowhere'"),
+        ({}, {"through": "nowhere"}, "no step of the name that 'through' gives"),
         ({"provenance": {"kind": "native"}}, {}, "Docker runtime"),
         ({"provenance": {"threads": 7}}, {}, "thread count"),
         ({"provenance": {"pdk_release": {"version": "x", "match": False}}}, {}, "PDK"),
