@@ -18,8 +18,8 @@ The author and the reviewer are never the same party for one pull request. Both 
 
 1. **Everything reaches `main` through a pull request.** Nothing is pushed to `main` directly.
 2. **Every pull request targets `main`.** A pull request is not based on another feature branch.
-3. **One branch per pull request.** It is cut from `main` and named for its content, for example `phase-a/a3-sipath-worker`.
-4. **The branch is deleted after the merge**, on the remote and locally. A branch that exists has an open pull request.
+3. **One branch per pull request.** It is cut from `main` and named for its content, for example `phase-a/a3-sipath-worker`. A branch for [dependent work](#dependent-work) is cut from the branch it depends on.
+4. **The branch is deleted after the merge**, on the remote and locally. A branch that exists has an open pull request, which may be a draft.
 5. **The review happens on the pull request.** Findings, answers and decisions are posted there, so the record stays with the change.
 6. **Only the author writes to the branch. Only the reviewer gives a verdict.** The reviewer does not push fixes. The author does not set `review:approved`. Neither edits or deletes the other's comments.
 7. **A verdict is about one commit.** An approval of a commit that is no longer the head approves nothing.
@@ -138,7 +138,7 @@ If `main` moved and the branch must be updated before it can merge, the author m
 ### 6. After the merge
 
 - The author deletes the branch, on the remote and locally.
-- The author starts the next approved increment from the new `main`, and opens its pull request in the same way. Increments are taken in order, one open pull request at a time.
+- The author starts the next approved increment from the new `main`, and opens its pull request in the same way, unless it has already [started it early](#the-next-increment-started-early). Increments are reviewed and merged in order, one at a time.
 - When the last approved increment is merged, both agents stop. Anything further needs the owner.
 
 ## Findings after a merge
@@ -181,6 +181,18 @@ When a change needs another that is not merged yet:
 - Until the dependency is merged, its diff against `main` includes the dependency's commits. The description says which commits are its own.
 - It is not merged before its dependency. Once the dependency is merged, the author updates the branch from `main`, and the diff then shows only its own changes.
 - If review of the dependency changes a contract, the dependent branch is brought up to the revised contract before it is reviewed.
+
+### The next increment, started early
+
+The author may start the next approved increment while the previous one is still in review. That changes when the work is written, and nothing about when it is reviewed or merged.
+
+- The branch is cut from the head of the increment it depends on, and its pull request is opened as a **draft**. It says at the top which pull request it depends on.
+- A draft has no state label. The reviewer does not review it, and nothing in its description is a claim to check yet.
+- Review comes first. The author answers a pull request labelled `review:changes-requested`, and merges one labelled `review:approved`, before it goes on with a draft.
+- When the dependency changes in review, the author merges it into the draft's branch.
+- The draft stays a draft until its dependency is merged. The author then merges `main` into the branch, so the diff shows only the increment's own changes, marks the pull request ready for review, and posts the `ready` comment with `review:requested` once CI passes. Round 1 starts there.
+- Only an increment the owner has approved is started this way, and one at a time: the increment after it is not started before the first of the two is merged.
+- An open P1 or P2 issue labelled `post-merge-finding` blocks its merge as it blocks any other.
 
 ## Contract changes
 
