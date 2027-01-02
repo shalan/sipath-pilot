@@ -1,0 +1,247 @@
+{
+ "campaign": "ihp-add8",
+ "manifest": "sha256:b4ad72c3fbbe3724f594c06a24f63044119c95bc39342d04f33a63eb80001459",
+ "tolerance_report": "sha256:0de686ab3477aeb1700f85fd73a851be2ac332aba01f74a6e2967795ecc63488",
+ "tolerance": 0.007508236884904207,
+ "events": 28,
+ "head": "sha256:aaa58b153bdedcfd6ffb5a76099cf16fc4ab38e499fef6e25a19674a427e8c11",
+ "baseline": "base.0",
+ "incumbent": "base.0",
+ "nomination": {
+  "attempt": "base.0",
+  "improved": false,
+  "reason": "stopped"
+ },
+ "attempts": [
+  {
+   "attempt": "base.0",
+   "config": {},
+   "outcome": "baseline",
+   "leases": [
+    {
+     "lease": "lease-290dee6962ed97aa9948",
+     "state": "succeeded",
+     "code": null
+    }
+   ],
+   "wall_seconds": 53.952,
+   "cpu_seconds": null,
+   "run": "ihp_add8-84d0b9",
+   "report": "sha256:60005919865ffcd0fb9b3eeab1a66c22c1902e93cb70f267b779bc1cee5e3b2f",
+   "required_not_passed": [],
+   "costs": [
+    {
+     "metric": "cell_area",
+     "unit": "um^2",
+     "value": 2053.9008
+    },
+    {
+     "metric": "wirelength_hpwl",
+     "unit": "um",
+     "value": 2640.4
+    }
+   ],
+   "log_gain": 0.0,
+   "artifacts": [
+    [
+     "gds",
+     "sha256:fb928aa2b59d0e581715d570efd9c70fdddb7713bb92c30a7b94569fbd1fba79"
+    ],
+    [
+     "def",
+     "sha256:3d1bccab244a81da12ea6bb79b21c23fc9a7b5934add07b445958cf74aa505aa"
+    ],
+    [
+     "netlist",
+     "sha256:11b6955e06a5973c8b3cb646bf80db9c0c878ceec13c045a126325c409777a87"
+    ],
+    [
+     "signoff",
+     "sha256:8c71981ac1c150369012e18c81a8e0ecbf2af3dff3151a4afbac980eb3c475ec"
+    ],
+    [
+     "spef",
+     "sha256:889a5f08ef03edda2c1d74925f74e949377dcdec471dfc55b9cf58ff3d82f894"
+    ],
+    [
+     "graph",
+     "sha256:502666f9be5b3dff3329d7cec4d99261379ef4545ac82ad4e0f85ba39b544b1b"
+    ]
+   ]
+  },
+  {
+   "attempt": "var.1",
+   "config": {
+    "place.density": 0.45
+   },
+   "outcome": "neutral",
+   "leases": [
+    {
+     "lease": "lease-31f1ea29a7de85fbe812",
+     "state": "succeeded",
+     "code": null
+    }
+   ],
+   "wall_seconds": 51.102,
+   "cpu_seconds": null,
+   "run": "ihp_add8-a70146",
+   "report": "sha256:eedbd4a486e7a7f5aa9d4d9552e111fce625f2f3e0028bc5a2c6134b81fbd54b",
+   "required_not_passed": [],
+   "costs": [
+    {
+     "metric": "cell_area",
+     "unit": "um^2",
+     "value": 2053.9008
+    },
+    {
+     "metric": "wirelength_hpwl",
+     "unit": "um",
+     "value": 2616.597
+    }
+   ],
+   "log_gain": 0.004527901132261647,
+   "artifacts": [
+    [
+     "gds",
+     "sha256:693c7cd522bbc97fb90ad6127b7757dc50a57b2024664a97c520105d59feaac5"
+    ],
+    [
+     "def",
+     "sha256:bf5cd714ee7ab0533510b80b16bcaba907fd39146ea891a3ca2c7a474959580e"
+    ],
+    [
+     "netlist",
+     "sha256:71986838c5198830676b736a0e6e11262f659eeebebc090c0a62f7ed3ff640f9"
+    ],
+    [
+     "signoff",
+     "sha256:9a00dd13bbd422dd9a25e548c9817ca880614d15be9001aabbe21b9e25a7a91b"
+    ],
+    [
+     "spef",
+     "sha256:fa384c6230f2c041872155ac7ac116f67a5317cd25ea176e79c32c1745190bb4"
+    ],
+    [
+     "graph",
+     "sha256:13188fc027042d8763852e2396c42b4ece2eb3a73dec1477e0be8aa4aea7ddc3"
+    ]
+   ]
+  },
+  {
+   "attempt": "var.2",
+   "config": {
+    "place.density": 0.65
+   },
+   "outcome": "neutral",
+   "leases": [
+    {
+     "lease": "lease-898b691feedd6bc6b338",
+     "state": "succeeded",
+     "code": null
+    }
+   ],
+   "wall_seconds": 55.748,
+   "cpu_seconds": null,
+   "run": "ihp_add8-23d2cf",
+   "report": "sha256:dc3d70bc5e59fa7d0026468dab1697c5363132d0f276b522a943399e9894ae07",
+   "required_not_passed": [],
+   "costs": [
+    {
+     "metric": "cell_area",
+     "unit": "um^2",
+     "value": 2053.9008
+    },
+    {
+     "metric": "wirelength_hpwl",
+     "unit": "um",
+     "value": 2644.89
+    }
+   ],
+   "log_gain": -0.0008495278556406305,
+   "artifacts": [
+    [
+     "gds",
+     "sha256:268208cfc8303b01388cd642da7805fdb301b709a20a1e8c8148c04c89a5d472"
+    ],
+    [
+     "def",
+     "sha256:46dda3084035a4748606480c858a9f13f8a4ba871c34e8ae6c8116473f428695"
+    ],
+    [
+     "netlist",
+     "sha256:0ae82ada2e383ccd719972680c9e932c9cab00e9cf3f5aaa64746cb792a24bf5"
+    ],
+    [
+     "signoff",
+     "sha256:29396bb697bae1ee6fdcbc22b71f455d91fbbd30b1a108a24a584ed8e5ca0c62"
+    ],
+    [
+     "spef",
+     "sha256:c02fedf4b535b7130e5fe4be3698b264e8031a664c9711bf160905cb9595f8b6"
+    ],
+    [
+     "graph",
+     "sha256:ecbf2f9bd3063dc422c46490f35a06202ab543620f548a86a658d92f48f1bcc9"
+    ]
+   ]
+  },
+  {
+   "attempt": "var.3",
+   "config": {
+    "place.density": 0.85
+   },
+   "outcome": "neutral",
+   "leases": [
+    {
+     "lease": "lease-84097b7ff8722d2a1cb7",
+     "state": "succeeded",
+     "code": null
+    }
+   ],
+   "wall_seconds": 78.203,
+   "cpu_seconds": null,
+   "run": "ihp_add8-788679",
+   "report": "sha256:f97410e535401749ba7a97ee527fdb713af660b476bee965aaf30cc5ea6dd786",
+   "required_not_passed": [],
+   "costs": [
+    {
+     "metric": "cell_area",
+     "unit": "um^2",
+     "value": 2053.9008
+    },
+    {
+     "metric": "wirelength_hpwl",
+     "unit": "um",
+     "value": 2659.505
+    }
+   ],
+   "log_gain": -0.0036047972093151692,
+   "artifacts": [
+    [
+     "gds",
+     "sha256:91e1879e4a9d3ee47f1d0264187f42b47673d8dfe5fd633af037a7f620c5f787"
+    ],
+    [
+     "def",
+     "sha256:7a1b6fadaa86cfb9d0ebe87ff32de3eb5b1812a9e31652c880939a32c52301da"
+    ],
+    [
+     "netlist",
+     "sha256:2f5b8ce8e8ce29485af1e1d3cbb23e850cf1e4ba2c3c8a80350ca41465f8114a"
+    ],
+    [
+     "signoff",
+     "sha256:1e3fcfb6292c6df1528853d035b2762dd67045f992e9b5cc46bad24d01688e3d"
+    ],
+    [
+     "spef",
+     "sha256:e1fbe5b67e31ef42bd3dc59acbffa4f24a56069659b2de0ae4a803b930f97a7c"
+    ],
+    [
+     "graph",
+     "sha256:c78cd1c7404ef154067fab32e1aaad87bd560255899af0ccd5b32dd70f3e4a69"
+    ]
+   ]
+  }
+ ]
+}

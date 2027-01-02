@@ -1,0 +1,14 @@
+{
+ "campaign": "ihp-add8",
+ "inventory": "sha256:28a23e14ab0ac98fce973c3d3dc3a7d0f3e9a37158f683aaee7703a83bf85983",
+ "ledger": {
+  "count": 29,
+  "first_sequence": 0,
+  "head": "sha256:06383fd69682743f6069a62efbf8ac0ceee3408b7143f7a7867b809e0242bd9f",
+  "last_sequence": 28,
+  "start_prev": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+ },
+ "manifest": "sha256:b4ad72c3fbbe3724f594c06a24f63044119c95bc39342d04f33a63eb80001459",
+ "recorded": "2027-01-02T10:47:41.159128Z",
+ "schema": "pilot.review-record/v1"
+}

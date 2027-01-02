@@ -1,0 +1,264 @@
+{
+ "schema": "pilot.campaign/v1",
+ "campaign": "ihp-add8",
+ "created": "2027-01-01T00:00:00Z",
+ "task": {
+  "schema": "pilot.task/v1",
+  "campaign": "ihp-add8",
+  "task": "ihp-add8-place",
+  "source": {
+   "id": "ihp_add8",
+   "digest": "sha256:85787666753d4b6fced5baaa5e1fc0f46fde30e53a0845e16ee3200496004711",
+   "top": "ihp_add8"
+  },
+  "platform": "ihp-sg13g2-stdcell",
+  "execution_profile": "local",
+  "constraints": {
+   "clocks": [
+    {
+     "name": "clk",
+     "port": "clk",
+     "period_ns": 10.0
+    }
+   ],
+   "modes": [
+    "func"
+   ],
+   "interface": "sha256:01150059b3af11b8138c85f6d841ab46b1687a7e28c4bbde3205da692f8949c1",
+   "implementation_sdc": "sha256:66f961044651d46ef226c4aefabb0c100332720bcede2e6bfbb14f92063adc5a",
+   "grading_reference": "ihp-add8-signoff"
+  },
+  "workloads": {
+   "visible": {
+    "id": "none",
+    "digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "held_out": {
+    "id": "none"
+   }
+  },
+  "checks": [
+   {
+    "name": "flow",
+    "required": true,
+    "min_level": "L1"
+   },
+   {
+    "name": "applied",
+    "required": true,
+    "min_level": "L1"
+   },
+   {
+    "name": "drc",
+    "required": true,
+    "min_level": "L1"
+   },
+   {
+    "name": "density",
+    "required": true,
+    "min_level": "L1"
+   },
+   {
+    "name": "lvs",
+    "required": true,
+    "min_level": "L1"
+   },
+   {
+    "name": "antenna",
+    "required": true,
+    "min_level": "L1"
+   },
+   {
+    "name": "setup",
+    "required": true,
+    "min_level": "L1"
+   },
+   {
+    "name": "hold",
+    "required": true,
+    "min_level": "L1"
+   },
+   {
+    "name": "drv",
+    "required": true,
+    "min_level": "L1"
+   },
+   {
+    "name": "annotation",
+    "required": false,
+    "min_level": "L0"
+   },
+   {
+    "name": "unconstrained",
+    "required": false,
+    "min_level": "L0"
+   }
+  ],
+  "tolerance_report": "sha256:0de686ab3477aeb1700f85fd73a851be2ac332aba01f74a6e2967795ecc63488",
+  "split": "development",
+  "snapshot": null,
+  "allowed_edits": {
+   "knobs": [
+    "place.density"
+   ],
+   "rtl_paths": []
+  },
+  "budgets": {
+   "max_turns": 16,
+   "max_proposals": 5,
+   "max_promotions": 5,
+   "max_trials": 8,
+   "max_wall_seconds": 3600
+  },
+  "limits": {
+   "max_reply_bytes": 65536,
+   "reply_deadline_seconds": 30,
+   "max_corrections": 1
+  },
+  "privacy": "public"
+ },
+ "platform": {
+  "schema": "pilot.platform/v1",
+  "id": "ihp-sg13g2-stdcell",
+  "version": "e73adb404573",
+  "pdk": {
+   "name": "ihp-sg13g2",
+   "revision": "IHP-Open-PDK e73adb4045731ddec21634146d536380057f6a26"
+  },
+  "libraries": [
+   {
+    "name": "sg13g2_stdcell",
+    "kind": "standard_cell",
+    "digest": "sha256:6b9157c3eef9934b073d3ee18657c7e6ad65602885eaef31411517b91d185a9e"
+   }
+  ],
+  "corners": [
+   {
+    "name": "tt_nom",
+    "process": "tt",
+    "voltage_v": 1.2,
+    "temperature_c": 25,
+    "rc": "nom"
+   },
+   {
+    "name": "ss_nom",
+    "process": "ss",
+    "voltage_v": 1.08,
+    "temperature_c": 125,
+    "rc": "nom"
+   },
+   {
+    "name": "ff_nom",
+    "process": "ff",
+    "voltage_v": 1.32,
+    "temperature_c": -40,
+    "rc": "nom"
+   }
+  ],
+  "extraction": {
+   "rules": "sha256:fa6231f0f7f9d39cd65e746da242d4f1e3b87542c7a9ccc94336594dc1041bd1"
+  },
+  "decks": {
+   "drc": "sha256:fe5dfdb174f1e7b70f46ef366831c3a7d2ef44bc90981f13a430d78c55426dd3",
+   "lvs": "sha256:ca2889c02ed828d69ef1df0ef23bbd08b427346d77838e4d1228f4073853c2ff"
+  },
+  "units": {
+   "time": "ns",
+   "area": "um^2",
+   "power": "W",
+   "energy": "pJ"
+  },
+  "knobs": [
+   {
+    "name": "place.density",
+    "type": "number",
+    "min": 0.45,
+    "max": 0.85
+   },
+   {
+    "name": "place.timing_driven",
+    "type": "boolean"
+   }
+  ]
+ },
+ "execution": {
+  "schema": "pilot.execution/v1",
+  "id": "local",
+  "recorded": "declared",
+  "hardware_class": "arm64-18c",
+  "host_arch": "arm64",
+  "container_arch": "arm64",
+  "emulated": false,
+  "workers": 1,
+  "cpus_per_worker": 18,
+  "threads_per_trial": 12,
+  "threads_per_tool": {
+   "openroad": 12
+  },
+  "images": [
+   {
+    "name": "sipath-tools",
+    "digest": "sha256:adf95721a20bbd0f2088ffc8c440780bf373f03687522f2f1e616398435b51bc"
+   }
+  ],
+  "runtimes": {
+   "python": "3.12.14",
+   "sipath": "0.1.0+b299c9be30e65acb",
+   "openroad": "docker 26Q4-2853-g93e80ffb10",
+   "pdk": "ihp-sg13g2@e73adb4045731ddec21634146d536380057f6a26",
+   "mcp": "2025-06-18"
+  }
+ },
+ "measurement": {
+  "seeds": [
+   1,
+   2,
+   3,
+   4,
+   5
+  ],
+  "scorer": {
+   "name": "pilot-visible-grade",
+   "revision": "0.1.0a3"
+  },
+  "resolution": {
+   "setup_slack": 0.001,
+   "cell_area": 0.01,
+   "wirelength_hpwl": 0.1
+  },
+  "timeouts": {
+   "step_seconds": 1800,
+   "episode_seconds": 14400
+  },
+  "verification_scope": [
+   "development"
+  ],
+  "objective": {
+   "costs": [
+    {
+     "metric": "cell_area",
+     "unit": "um^2"
+    },
+    {
+     "metric": "wirelength_hpwl",
+     "unit": "um"
+    }
+   ],
+   "tolerance": 0.007508236884904207
+  }
+ },
+ "policy": {
+  "name": "grid-density",
+  "kind": "grid",
+  "build": "0.1.0a1",
+  "protocols": [
+   "pilot.policy/v1"
+  ],
+  "roles": [
+   "placement"
+  ]
+ },
+ "permissions": {
+  "network": "none"
+ }
+}

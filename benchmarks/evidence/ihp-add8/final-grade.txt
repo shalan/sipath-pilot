@@ -1,0 +1,7 @@
+graded ihp-add8 in the development scope: attempt base.0, asked at L0, reached L0, eligible
+verdict    sha256:70311eb2b4bfeb575377ca5b9b88d2cf826766664599261ac9883bfdb60a2ea3
+recorded   event 28
+level      not asked above L0: SiPath does not continue a run from its checkpoints when it could not verify every input of the run, and this run records 4 rule deck files (6_10_sealring.drc, density.drc, ihp-sg13g2.drc, sg13g2.lvs) as not verified; its checks can be run again only by running the whole flow again, which is another run and not a regrade of this one
+checks     pass at L0: flow, applied, drc, density, lvs, antenna, setup, hold, drv, annotation, unconstrained
+cost       cell_area: baseline 2053.9008, candidate 2053.9008 um^2
+cost       wirelength_hpwl: baseline 2640.4, candidate 2640.4 um

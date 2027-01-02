@@ -1,0 +1,2309 @@
+{
+ "schema": "pilot.calibration/v1",
+ "id": "ihp-add8-noise",
+ "created": "2027-01-02T10:43:25Z",
+ "contracts": {
+  "revision": 7,
+  "digest": "sha256:4577e95d66e11ac18ec21cd99fa9a8cfc1655d08f701d435eefc26dfc9d463f7"
+ },
+ "fixture": {
+  "source": {
+   "id": "ihp_add8",
+   "digest": "sha256:85787666753d4b6fced5baaa5e1fc0f46fde30e53a0845e16ee3200496004711",
+   "top": "ihp_add8"
+  },
+  "platform": {
+   "id": "ihp-sg13g2-stdcell",
+   "version": "e73adb404573",
+   "digest": "sha256:0f945ed5f03c6717126c2900b1d50ef5f31f6aed4e0ebb29b88e35b579833283"
+  },
+  "task": "sha256:271f8643754515f7595bd2fcfafb6d03a335b29c2025e85e292a31764eafa3de",
+  "scorer": {
+   "name": "pilot-visible-grade",
+   "revision": "0.1.0a3"
+  },
+  "worker": "sipath",
+  "config": {},
+  "setup": {
+   "settings": {
+    "through": null,
+    "seed_parameters": [
+     "place.seed"
+    ],
+    "mode": "func",
+    "workload": null,
+    "power_corner": null,
+    "min_activity_coverage": 1.0
+   },
+   "inputs": {
+    "design": "ihp_add8",
+    "description": "fbd39c5a97733593",
+    "files": "sha256:46d470b02376d467646ecc631aa4660c4611dba1702485cd42d42e07a67ff28d"
+   }
+  }
+ },
+ "objective": [
+  {
+   "metric": "cell_area",
+   "unit": "um^2"
+  },
+  {
+   "metric": "wirelength_hpwl",
+   "unit": "um"
+  }
+ ],
+ "resolution": {
+  "setup_slack": 0.001,
+  "cell_area": 0.01,
+  "wirelength_hpwl": 0.1
+ },
+ "plan": {
+  "threads": [
+   12,
+   6
+  ],
+  "repeats": 5,
+  "repeated_seed": 1,
+  "other_seeds": [
+   2,
+   3,
+   4,
+   5
+  ]
+ },
+ "profiles": [
+  {
+   "threads": 12,
+   "execution": {
+    "schema": "pilot.execution/v1",
+    "id": "local",
+    "recorded": "effective",
+    "hardware_class": "arm64-18c",
+    "host_arch": "arm64",
+    "container_arch": "arm64",
+    "emulated": false,
+    "workers": 1,
+    "cpus_per_worker": 18,
+    "threads_per_trial": 12,
+    "threads_per_tool": {
+     "openroad": 12
+    },
+    "images": [
+     {
+      "name": "sipath-tools",
+      "digest": "sha256:adf95721a20bbd0f2088ffc8c440780bf373f03687522f2f1e616398435b51bc"
+     }
+    ],
+    "runtimes": {
+     "python": "3.12.14",
+     "sipath": "0.1.0+b299c9be30e65acb",
+     "openroad": "docker 26Q4-2853-g93e80ffb10",
+     "pdk": "ihp-sg13g2@e73adb4045731ddec21634146d536380057f6a26",
+     "mcp": "2025-06-18"
+    }
+   },
+   "reference": {
+    "index": 0,
+    "run": "ihp_add8-7685df",
+    "costs": [
+     {
+      "metric": "cell_area",
+      "unit": "um^2",
+      "value": 2053.9008
+     },
+     {
+      "metric": "wirelength_hpwl",
+      "unit": "um",
+      "value": 2640.4
+     }
+    ]
+   },
+   "runs": [
+    {
+     "index": 0,
+     "seed": 1,
+     "applied_seed": 1,
+     "repeat": 0,
+     "job": "job-cal-a26a1e7642a8-t12-s1-r0",
+     "state": "succeeded",
+     "usable": true,
+     "run": "ihp_add8-7685df",
+     "threads": 12,
+     "wall_seconds": 48.154,
+     "report": "sha256:cacc3be2f45741175d5fbc3413c0c6491577c2bef9cc7d9fe48724e363419bb0",
+     "measurements": [
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.639516013801849
+      },
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.13111465062557184
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 7.614603385580801
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.4532289116738733
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.452760508566536
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.24811417511703693
+      },
+      {
+       "name": "cell_area",
+       "unit": "um^2",
+       "value": 2053.9008
+      },
+      {
+       "name": "utilization",
+       "unit": "ratio",
+       "value": 0.2267628205128205
+      },
+      {
+       "name": "wirelength_hpwl",
+       "unit": "um",
+       "value": 2640.4
+      },
+      {
+       "name": "instances",
+       "unit": "cells",
+       "value": 698.0
+      },
+      {
+       "corner": "ff_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.00034
+      },
+      {
+       "corner": "ss_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000221
+      },
+      {
+       "corner": "tt_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000274
+      },
+      {
+       "name": "tool_seconds",
+       "unit": "s",
+       "value": 43.1
+      }
+     ],
+     "log_gain": 0.0
+    },
+    {
+     "index": 1,
+     "seed": 1,
+     "applied_seed": 1,
+     "repeat": 1,
+     "job": "job-cal-3a7c4e935bab-t12-s1-r1",
+     "state": "succeeded",
+     "usable": true,
+     "run": "ihp_add8-81cc2b",
+     "threads": 12,
+     "wall_seconds": 55.665,
+     "report": "sha256:def811756f0e67b1c10a02e0309dcbb2e22d4afbabeed78abaef7543dcc02fdf",
+     "measurements": [
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.639516013801849
+      },
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.13111465062557184
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 7.614603385580801
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.4532289116738733
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.452760508566536
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.24811417511703693
+      },
+      {
+       "name": "cell_area",
+       "unit": "um^2",
+       "value": 2053.9008
+      },
+      {
+       "name": "utilization",
+       "unit": "ratio",
+       "value": 0.2267628205128205
+      },
+      {
+       "name": "wirelength_hpwl",
+       "unit": "um",
+       "value": 2640.4
+      },
+      {
+       "name": "instances",
+       "unit": "cells",
+       "value": 698.0
+      },
+      {
+       "corner": "ff_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.00034
+      },
+      {
+       "corner": "ss_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000221
+      },
+      {
+       "corner": "tt_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000274
+      },
+      {
+       "name": "tool_seconds",
+       "unit": "s",
+       "value": 48.91
+      }
+     ],
+     "log_gain": 0.0
+    },
+    {
+     "index": 2,
+     "seed": 1,
+     "applied_seed": 1,
+     "repeat": 2,
+     "job": "job-cal-0221a4372db6-t12-s1-r2",
+     "state": "succeeded",
+     "usable": true,
+     "run": "ihp_add8-ec95ed",
+     "threads": 12,
+     "wall_seconds": 48.481,
+     "report": "sha256:30b44c1d42c7048bc3cc57b7f0afbfebdb0a09653976cca2e79555d7bdad61b1",
+     "measurements": [
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.639516013801849
+      },
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.13111465062557184
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 7.614603385580801
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.4532289116738733
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.452760508566536
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.24811417511703693
+      },
+      {
+       "name": "cell_area",
+       "unit": "um^2",
+       "value": 2053.9008
+      },
+      {
+       "name": "utilization",
+       "unit": "ratio",
+       "value": 0.2267628205128205
+      },
+      {
+       "name": "wirelength_hpwl",
+       "unit": "um",
+       "value": 2640.4
+      },
+      {
+       "name": "instances",
+       "unit": "cells",
+       "value": 698.0
+      },
+      {
+       "corner": "ff_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.00034
+      },
+      {
+       "corner": "ss_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000221
+      },
+      {
+       "corner": "tt_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000274
+      },
+      {
+       "name": "tool_seconds",
+       "unit": "s",
+       "value": 42.669999999999995
+      }
+     ],
+     "log_gain": 0.0
+    },
+    {
+     "index": 3,
+     "seed": 1,
+     "applied_seed": 1,
+     "repeat": 3,
+     "job": "job-cal-87baa8b2ef5a-t12-s1-r3",
+     "state": "succeeded",
+     "usable": true,
+     "run": "ihp_add8-5938dd",
+     "threads": 12,
+     "wall_seconds": 52.298,
+     "report": "sha256:917b06b246df6f28980b1598453f0b3051a32023c95e69a25cf52382261e0c27",
+     "measurements": [
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.639516013801849
+      },
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.13111465062557184
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 7.614603385580801
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.4532289116738733
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.452760508566536
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.24811417511703693
+      },
+      {
+       "name": "cell_area",
+       "unit": "um^2",
+       "value": 2053.9008
+      },
+      {
+       "name": "utilization",
+       "unit": "ratio",
+       "value": 0.2267628205128205
+      },
+      {
+       "name": "wirelength_hpwl",
+       "unit": "um",
+       "value": 2640.4
+      },
+      {
+       "name": "instances",
+       "unit": "cells",
+       "value": 698.0
+      },
+      {
+       "corner": "ff_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.00034
+      },
+      {
+       "corner": "ss_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000221
+      },
+      {
+       "corner": "tt_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000274
+      },
+      {
+       "name": "tool_seconds",
+       "unit": "s",
+       "value": 46.57
+      }
+     ],
+     "log_gain": 0.0
+    },
+    {
+     "index": 4,
+     "seed": 1,
+     "applied_seed": 1,
+     "repeat": 4,
+     "job": "job-cal-12d9a7c62667-t12-s1-r4",
+     "state": "succeeded",
+     "usable": true,
+     "run": "ihp_add8-6de556",
+     "threads": 12,
+     "wall_seconds": 36.209,
+     "report": "sha256:4b977fee6e09ac8bb850e2d96745463d80b0a95dad13c7171fb08cfed79a8f7b",
+     "measurements": [
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.639516013801849
+      },
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.13111465062557184
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 7.614603385580801
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.4532289116738733
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.452760508566536
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.24811417511703693
+      },
+      {
+       "name": "cell_area",
+       "unit": "um^2",
+       "value": 2053.9008
+      },
+      {
+       "name": "utilization",
+       "unit": "ratio",
+       "value": 0.2267628205128205
+      },
+      {
+       "name": "wirelength_hpwl",
+       "unit": "um",
+       "value": 2640.4
+      },
+      {
+       "name": "instances",
+       "unit": "cells",
+       "value": 698.0
+      },
+      {
+       "corner": "ff_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.00034
+      },
+      {
+       "corner": "ss_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000221
+      },
+      {
+       "corner": "tt_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000274
+      },
+      {
+       "name": "tool_seconds",
+       "unit": "s",
+       "value": 31.24
+      }
+     ],
+     "log_gain": 0.0
+    },
+    {
+     "index": 5,
+     "seed": 2,
+     "applied_seed": 2,
+     "repeat": 0,
+     "job": "job-cal-2838a53f3259-t12-s2-r0",
+     "state": "succeeded",
+     "usable": true,
+     "run": "ihp_add8-cd67fc",
+     "threads": 12,
+     "wall_seconds": 47.175,
+     "report": "sha256:8df5f2ef9727c79ee1739a24fbad9d2cda2afdac402555a8627d44c963a5ee93",
+     "measurements": [
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.643730420522518
+      },
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.13594643850990745
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 7.585091880394782
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.4590189192000754
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.434835291193188
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.2491129040226601
+      },
+      {
+       "name": "cell_area",
+       "unit": "um^2",
+       "value": 2053.9008
+      },
+      {
+       "name": "utilization",
+       "unit": "ratio",
+       "value": 0.2267628205128205
+      },
+      {
+       "name": "wirelength_hpwl",
+       "unit": "um",
+       "value": 2630.255
+      },
+      {
+       "name": "instances",
+       "unit": "cells",
+       "value": 696.0
+      },
+      {
+       "corner": "ff_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000339
+      },
+      {
+       "corner": "ss_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.00022
+      },
+      {
+       "corner": "tt_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000273
+      },
+      {
+       "name": "tool_seconds",
+       "unit": "s",
+       "value": 41.38
+      }
+     ],
+     "log_gain": 0.0019248105840206087
+    },
+    {
+     "index": 6,
+     "seed": 3,
+     "applied_seed": 3,
+     "repeat": 0,
+     "job": "job-cal-3413627240a4-t12-s3-r0",
+     "state": "succeeded",
+     "usable": true,
+     "run": "ihp_add8-d316cf",
+     "threads": 12,
+     "wall_seconds": 48.312,
+     "report": "sha256:e3623d566278d940e3474f8cc82a5a918916986ffaccae5e7ed7f227056b6ada",
+     "measurements": [
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.646766214446911
+      },
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.13122274471786402
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 7.611854473294084
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.45262161966222797
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.451152905581413
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.2481040443316507
+      },
+      {
+       "name": "cell_area",
+       "unit": "um^2",
+       "value": 2053.9008
+      },
+      {
+       "name": "utilization",
+       "unit": "ratio",
+       "value": 0.2267628205128205
+      },
+      {
+       "name": "wirelength_hpwl",
+       "unit": "um",
+       "value": 2666.615
+      },
+      {
+       "name": "instances",
+       "unit": "cells",
+       "value": 701.0
+      },
+      {
+       "corner": "ff_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.00034
+      },
+      {
+       "corner": "ss_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000221
+      },
+      {
+       "corner": "tt_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000274
+      },
+      {
+       "name": "tool_seconds",
+       "unit": "s",
+       "value": 43.8
+      }
+     ],
+     "log_gain": -0.00493972849577462
+    },
+    {
+     "index": 7,
+     "seed": 4,
+     "applied_seed": 4,
+     "repeat": 0,
+     "job": "job-cal-379f321f5095-t12-s4-r0",
+     "state": "succeeded",
+     "usable": true,
+     "run": "ihp_add8-3fe4dd",
+     "threads": 12,
+     "wall_seconds": 49.885,
+     "report": "sha256:f170671f63269bc991ebb240dc5233b1f87eda94eb85942960093a9f0fdbab80",
+     "measurements": [
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.64406437561777
+      },
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.13238029103165147
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 7.610047030158876
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.45764293650001514
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.450272720742596
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.24852576255948158
+      },
+      {
+       "name": "cell_area",
+       "unit": "um^2",
+       "value": 2053.9008
+      },
+      {
+       "name": "utilization",
+       "unit": "ratio",
+       "value": 0.2267628205128205
+      },
+      {
+       "name": "wirelength_hpwl",
+       "unit": "um",
+       "value": 2626.871
+      },
+      {
+       "name": "instances",
+       "unit": "cells",
+       "value": 694.0
+      },
+      {
+       "corner": "ff_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000339
+      },
+      {
+       "corner": "ss_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000221
+      },
+      {
+       "corner": "tt_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000273
+      },
+      {
+       "name": "tool_seconds",
+       "unit": "s",
+       "value": 43.88
+      }
+     ],
+     "log_gain": 0.002568508389129587
+    },
+    {
+     "index": 8,
+     "seed": 5,
+     "applied_seed": 5,
+     "repeat": 0,
+     "job": "job-cal-fca31e90cd4b-t12-s5-r0",
+     "state": "succeeded",
+     "usable": true,
+     "run": "ihp_add8-f6a975",
+     "threads": 12,
+     "wall_seconds": 51.609,
+     "report": "sha256:63f209ef108707f84d62568b6391d8771820f94cea1f648c709f87a2290b31ca",
+     "measurements": [
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.63992901677869
+      },
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.13085706499878597
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 7.608202283528986
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.45321070401575453
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.453355588124566
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.24771582708453538
+      },
+      {
+       "name": "cell_area",
+       "unit": "um^2",
+       "value": 2053.9008
+      },
+      {
+       "name": "utilization",
+       "unit": "ratio",
+       "value": 0.2267628205128205
+      },
+      {
+       "name": "wirelength_hpwl",
+       "unit": "um",
+       "value": 2656.7
+      },
+      {
+       "name": "instances",
+       "unit": "cells",
+       "value": 704.0
+      },
+      {
+       "corner": "ff_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.00034
+      },
+      {
+       "corner": "ss_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000221
+      },
+      {
+       "corner": "tt_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000274
+      },
+      {
+       "name": "tool_seconds",
+       "unit": "s",
+       "value": 46.25
+      }
+     ],
+     "log_gain": -0.0030771651371321873
+    }
+   ],
+   "metrics": [
+    {
+     "metric": "cell_area",
+     "unit": "um^2",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 0.0,
+     "resolution": 0.01,
+     "tolerance": 0.01
+    },
+    {
+     "metric": "hold_slack",
+     "unit": "ns",
+     "corner": "ff_nom",
+     "mode": "func",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 0.005089373511121487,
+     "resolution": null,
+     "tolerance": 0.005089373511121487
+    },
+    {
+     "metric": "hold_slack",
+     "unit": "ns",
+     "corner": "ss_nom",
+     "mode": "func",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 0.006397299537847456,
+     "resolution": null,
+     "tolerance": 0.006397299537847456
+    },
+    {
+     "metric": "hold_slack",
+     "unit": "ns",
+     "corner": "tt_nom",
+     "mode": "func",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 0.001397076938124714,
+     "resolution": null,
+     "tolerance": 0.001397076938124714
+    },
+    {
+     "metric": "instances",
+     "unit": "cells",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 10.0,
+     "resolution": null,
+     "tolerance": 10.0
+    },
+    {
+     "metric": "power_default_activity",
+     "unit": "W",
+     "corner": "ff_nom",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 1.0000000000000243e-06,
+     "resolution": null,
+     "tolerance": 1.0000000000000243e-06
+    },
+    {
+     "metric": "power_default_activity",
+     "unit": "W",
+     "corner": "ss_nom",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 9.999999999999972e-07,
+     "resolution": null,
+     "tolerance": 9.999999999999972e-07
+    },
+    {
+     "metric": "power_default_activity",
+     "unit": "W",
+     "corner": "tt_nom",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 9.9999999999997e-07,
+     "resolution": null,
+     "tolerance": 9.9999999999997e-07
+    },
+    {
+     "metric": "setup_slack",
+     "unit": "ns",
+     "corner": "ff_nom",
+     "mode": "func",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 0.007250200645062321,
+     "resolution": 0.001,
+     "tolerance": 0.007250200645062321
+    },
+    {
+     "metric": "setup_slack",
+     "unit": "ns",
+     "corner": "ss_nom",
+     "mode": "func",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 0.02951150518601864,
+     "resolution": 0.001,
+     "tolerance": 0.02951150518601864
+    },
+    {
+     "metric": "setup_slack",
+     "unit": "ns",
+     "corner": "tt_nom",
+     "mode": "func",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 0.0185202969313778,
+     "resolution": 0.001,
+     "tolerance": 0.0185202969313778
+    },
+    {
+     "metric": "tool_seconds",
+     "unit": "s",
+     "calibrated": true,
+     "repeat_range": 17.669999999999998,
+     "seed_range": 4.869999999999997,
+     "resolution": null,
+     "tolerance": 17.669999999999998
+    },
+    {
+     "metric": "utilization",
+     "unit": "ratio",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 0.0,
+     "resolution": null,
+     "tolerance": 0.0
+    },
+    {
+     "metric": "wirelength_hpwl",
+     "unit": "um",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 39.74399999999969,
+     "resolution": 0.1,
+     "tolerance": 39.74399999999969
+    }
+   ],
+   "log_gain": {
+    "calibrated": true,
+    "repeat_range": 0.0,
+    "seed_range": 0.007508236884904207,
+    "resolution": 2.1371281453879303e-05,
+    "tolerance": 0.007508236884904207
+   }
+  },
+  {
+   "threads": 6,
+   "execution": {
+    "schema": "pilot.execution/v1",
+    "id": "local",
+    "recorded": "effective",
+    "hardware_class": "arm64-18c",
+    "host_arch": "arm64",
+    "container_arch": "arm64",
+    "emulated": false,
+    "workers": 1,
+    "cpus_per_worker": 18,
+    "threads_per_trial": 6,
+    "threads_per_tool": {
+     "openroad": 6
+    },
+    "images": [
+     {
+      "name": "sipath-tools",
+      "digest": "sha256:adf95721a20bbd0f2088ffc8c440780bf373f03687522f2f1e616398435b51bc"
+     }
+    ],
+    "runtimes": {
+     "python": "3.12.14",
+     "sipath": "0.1.0+b299c9be30e65acb",
+     "openroad": "docker 26Q4-2853-g93e80ffb10",
+     "pdk": "ihp-sg13g2@e73adb4045731ddec21634146d536380057f6a26",
+     "mcp": "2025-06-18"
+    }
+   },
+   "reference": {
+    "index": 0,
+    "run": "ihp_add8-a91c5e",
+    "costs": [
+     {
+      "metric": "cell_area",
+      "unit": "um^2",
+      "value": 2053.9008
+     },
+     {
+      "metric": "wirelength_hpwl",
+      "unit": "um",
+      "value": 2640.4
+     }
+    ]
+   },
+   "runs": [
+    {
+     "index": 0,
+     "seed": 1,
+     "applied_seed": 1,
+     "repeat": 0,
+     "job": "job-cal-bbd7e95a751d-t6-s1-r0",
+     "state": "succeeded",
+     "usable": true,
+     "run": "ihp_add8-a91c5e",
+     "threads": 6,
+     "wall_seconds": 50.695,
+     "report": "sha256:53c5df3bd36cb94426440fd49b058b280deab1b1b3e43dc51c918030259c6f35",
+     "measurements": [
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.639516013801849
+      },
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.13111465062557184
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 7.614603385580801
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.4532289116738733
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.452760508566536
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.24811417511703693
+      },
+      {
+       "name": "cell_area",
+       "unit": "um^2",
+       "value": 2053.9008
+      },
+      {
+       "name": "utilization",
+       "unit": "ratio",
+       "value": 0.2267628205128205
+      },
+      {
+       "name": "wirelength_hpwl",
+       "unit": "um",
+       "value": 2640.4
+      },
+      {
+       "name": "instances",
+       "unit": "cells",
+       "value": 698.0
+      },
+      {
+       "corner": "ff_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.00034
+      },
+      {
+       "corner": "ss_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000221
+      },
+      {
+       "corner": "tt_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000274
+      },
+      {
+       "name": "tool_seconds",
+       "unit": "s",
+       "value": 44.57
+      }
+     ],
+     "log_gain": 0.0
+    },
+    {
+     "index": 1,
+     "seed": 1,
+     "applied_seed": 1,
+     "repeat": 1,
+     "job": "job-cal-368b02e8e4e1-t6-s1-r1",
+     "state": "succeeded",
+     "usable": true,
+     "run": "ihp_add8-171c02",
+     "threads": 6,
+     "wall_seconds": 53.392,
+     "report": "sha256:ef8518a93cd12185e7ad4055c832546b609d8c5f7f82c1d3e08802ee30564788",
+     "measurements": [
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.639516013801849
+      },
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.13111465062557184
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 7.614603385580801
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.4532289116738733
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.452760508566536
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.24811417511703693
+      },
+      {
+       "name": "cell_area",
+       "unit": "um^2",
+       "value": 2053.9008
+      },
+      {
+       "name": "utilization",
+       "unit": "ratio",
+       "value": 0.2267628205128205
+      },
+      {
+       "name": "wirelength_hpwl",
+       "unit": "um",
+       "value": 2640.4
+      },
+      {
+       "name": "instances",
+       "unit": "cells",
+       "value": 698.0
+      },
+      {
+       "corner": "ff_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.00034
+      },
+      {
+       "corner": "ss_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000221
+      },
+      {
+       "corner": "tt_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000274
+      },
+      {
+       "name": "tool_seconds",
+       "unit": "s",
+       "value": 46.87
+      }
+     ],
+     "log_gain": 0.0
+    },
+    {
+     "index": 2,
+     "seed": 1,
+     "applied_seed": 1,
+     "repeat": 2,
+     "job": "job-cal-faa4a00bcc7e-t6-s1-r2",
+     "state": "succeeded",
+     "usable": true,
+     "run": "ihp_add8-46f544",
+     "threads": 6,
+     "wall_seconds": 51.283,
+     "report": "sha256:14608ee11076beac1c52c3098ac93688e561bba961f9cb0fa0bf0f3f16999138",
+     "measurements": [
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.639516013801849
+      },
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.13111465062557184
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 7.614603385580801
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.4532289116738733
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.452760508566536
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.24811417511703693
+      },
+      {
+       "name": "cell_area",
+       "unit": "um^2",
+       "value": 2053.9008
+      },
+      {
+       "name": "utilization",
+       "unit": "ratio",
+       "value": 0.2267628205128205
+      },
+      {
+       "name": "wirelength_hpwl",
+       "unit": "um",
+       "value": 2640.4
+      },
+      {
+       "name": "instances",
+       "unit": "cells",
+       "value": 698.0
+      },
+      {
+       "corner": "ff_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.00034
+      },
+      {
+       "corner": "ss_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000221
+      },
+      {
+       "corner": "tt_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000274
+      },
+      {
+       "name": "tool_seconds",
+       "unit": "s",
+       "value": 46.059999999999995
+      }
+     ],
+     "log_gain": 0.0
+    },
+    {
+     "index": 3,
+     "seed": 1,
+     "applied_seed": 1,
+     "repeat": 3,
+     "job": "job-cal-d934896e1e97-t6-s1-r3",
+     "state": "succeeded",
+     "usable": true,
+     "run": "ihp_add8-56e62a",
+     "threads": 6,
+     "wall_seconds": 54.812,
+     "report": "sha256:d917588ae42a15cf4d5e229e78e172d057499caf0bf5088f8a816c9d03e1a4ad",
+     "measurements": [
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.639516013801849
+      },
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.13111465062557184
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 7.614603385580801
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.4532289116738733
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.452760508566536
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.24811417511703693
+      },
+      {
+       "name": "cell_area",
+       "unit": "um^2",
+       "value": 2053.9008
+      },
+      {
+       "name": "utilization",
+       "unit": "ratio",
+       "value": 0.2267628205128205
+      },
+      {
+       "name": "wirelength_hpwl",
+       "unit": "um",
+       "value": 2640.4
+      },
+      {
+       "name": "instances",
+       "unit": "cells",
+       "value": 698.0
+      },
+      {
+       "corner": "ff_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.00034
+      },
+      {
+       "corner": "ss_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000221
+      },
+      {
+       "corner": "tt_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000274
+      },
+      {
+       "name": "tool_seconds",
+       "unit": "s",
+       "value": 48.47
+      }
+     ],
+     "log_gain": 0.0
+    },
+    {
+     "index": 4,
+     "seed": 1,
+     "applied_seed": 1,
+     "repeat": 4,
+     "job": "job-cal-0e42a846061e-t6-s1-r4",
+     "state": "succeeded",
+     "usable": true,
+     "run": "ihp_add8-9b7cd7",
+     "threads": 6,
+     "wall_seconds": 53.538,
+     "report": "sha256:83b2677ca45a39ebc9b6621cfc350d42f8b9848d2043009c69a89e117624e512",
+     "measurements": [
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.639516013801849
+      },
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.13111465062557184
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 7.614603385580801
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.4532289116738733
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.452760508566536
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.24811417511703693
+      },
+      {
+       "name": "cell_area",
+       "unit": "um^2",
+       "value": 2053.9008
+      },
+      {
+       "name": "utilization",
+       "unit": "ratio",
+       "value": 0.2267628205128205
+      },
+      {
+       "name": "wirelength_hpwl",
+       "unit": "um",
+       "value": 2640.4
+      },
+      {
+       "name": "instances",
+       "unit": "cells",
+       "value": 698.0
+      },
+      {
+       "corner": "ff_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.00034
+      },
+      {
+       "corner": "ss_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000221
+      },
+      {
+       "corner": "tt_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000274
+      },
+      {
+       "name": "tool_seconds",
+       "unit": "s",
+       "value": 47.57
+      }
+     ],
+     "log_gain": 0.0
+    },
+    {
+     "index": 5,
+     "seed": 2,
+     "applied_seed": 2,
+     "repeat": 0,
+     "job": "job-cal-83991d02916e-t6-s2-r0",
+     "state": "succeeded",
+     "usable": true,
+     "run": "ihp_add8-7b16d5",
+     "threads": 6,
+     "wall_seconds": 53.983,
+     "report": "sha256:bbcc8f63bd761d93ee60368ba56f5c8d1d6adc5a00299aad8035c1858b34c0d6",
+     "measurements": [
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.643730420522518
+      },
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.13594643850990745
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 7.585091880394782
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.4590189192000754
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.434835291193188
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.2491129040226601
+      },
+      {
+       "name": "cell_area",
+       "unit": "um^2",
+       "value": 2053.9008
+      },
+      {
+       "name": "utilization",
+       "unit": "ratio",
+       "value": 0.2267628205128205
+      },
+      {
+       "name": "wirelength_hpwl",
+       "unit": "um",
+       "value": 2630.255
+      },
+      {
+       "name": "instances",
+       "unit": "cells",
+       "value": 696.0
+      },
+      {
+       "corner": "ff_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000339
+      },
+      {
+       "corner": "ss_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.00022
+      },
+      {
+       "corner": "tt_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000273
+      },
+      {
+       "name": "tool_seconds",
+       "unit": "s",
+       "value": 48.33
+      }
+     ],
+     "log_gain": 0.0019248105840206087
+    },
+    {
+     "index": 6,
+     "seed": 3,
+     "applied_seed": 3,
+     "repeat": 0,
+     "job": "job-cal-660ca656d926-t6-s3-r0",
+     "state": "succeeded",
+     "usable": true,
+     "run": "ihp_add8-18f670",
+     "threads": 6,
+     "wall_seconds": 56.079,
+     "report": "sha256:c9e656391999394636ddfccc14904e6e276ed004e5890661dcf30912f3c1f524",
+     "measurements": [
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.646766214446911
+      },
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.13122274471786402
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 7.611854473294084
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.45262161966222797
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.451152905581413
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.2481040443316507
+      },
+      {
+       "name": "cell_area",
+       "unit": "um^2",
+       "value": 2053.9008
+      },
+      {
+       "name": "utilization",
+       "unit": "ratio",
+       "value": 0.2267628205128205
+      },
+      {
+       "name": "wirelength_hpwl",
+       "unit": "um",
+       "value": 2666.615
+      },
+      {
+       "name": "instances",
+       "unit": "cells",
+       "value": 701.0
+      },
+      {
+       "corner": "ff_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.00034
+      },
+      {
+       "corner": "ss_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000221
+      },
+      {
+       "corner": "tt_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000274
+      },
+      {
+       "name": "tool_seconds",
+       "unit": "s",
+       "value": 50.75
+      }
+     ],
+     "log_gain": -0.00493972849577462
+    },
+    {
+     "index": 7,
+     "seed": 4,
+     "applied_seed": 4,
+     "repeat": 0,
+     "job": "job-cal-425ec3af23b3-t6-s4-r0",
+     "state": "succeeded",
+     "usable": true,
+     "run": "ihp_add8-32fb3e",
+     "threads": 6,
+     "wall_seconds": 52.374,
+     "report": "sha256:7f132f8139d063ae46ac7e80133aea70add3e5ce619b9dfd9b5f3b2d158b7c8a",
+     "measurements": [
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.64406437561777
+      },
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.13238029103165147
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 7.610047030158876
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.45764293650001514
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.450272720742596
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.24852576255948158
+      },
+      {
+       "name": "cell_area",
+       "unit": "um^2",
+       "value": 2053.9008
+      },
+      {
+       "name": "utilization",
+       "unit": "ratio",
+       "value": 0.2267628205128205
+      },
+      {
+       "name": "wirelength_hpwl",
+       "unit": "um",
+       "value": 2626.871
+      },
+      {
+       "name": "instances",
+       "unit": "cells",
+       "value": 694.0
+      },
+      {
+       "corner": "ff_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000339
+      },
+      {
+       "corner": "ss_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000221
+      },
+      {
+       "corner": "tt_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000273
+      },
+      {
+       "name": "tool_seconds",
+       "unit": "s",
+       "value": 46.94
+      }
+     ],
+     "log_gain": 0.002568508389129587
+    },
+    {
+     "index": 8,
+     "seed": 5,
+     "applied_seed": 5,
+     "repeat": 0,
+     "job": "job-cal-828a2944b8d3-t6-s5-r0",
+     "state": "succeeded",
+     "usable": true,
+     "run": "ihp_add8-666bcc",
+     "threads": 6,
+     "wall_seconds": 57.164,
+     "report": "sha256:7fad5bf99964d1a87a1f2232c36a43252c697a1ea4717b963c7d36f1c59274f0",
+     "measurements": [
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.63992901677869
+      },
+      {
+       "corner": "ff_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.13085706499878597
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 7.608202283528986
+      },
+      {
+       "corner": "ss_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.45321070401575453
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "setup_slack",
+       "unit": "ns",
+       "value": 8.453355588124566
+      },
+      {
+       "corner": "tt_nom",
+       "mode": "func",
+       "name": "hold_slack",
+       "unit": "ns",
+       "value": 0.24771582708453538
+      },
+      {
+       "name": "cell_area",
+       "unit": "um^2",
+       "value": 2053.9008
+      },
+      {
+       "name": "utilization",
+       "unit": "ratio",
+       "value": 0.2267628205128205
+      },
+      {
+       "name": "wirelength_hpwl",
+       "unit": "um",
+       "value": 2656.7
+      },
+      {
+       "name": "instances",
+       "unit": "cells",
+       "value": 704.0
+      },
+      {
+       "corner": "ff_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.00034
+      },
+      {
+       "corner": "ss_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000221
+      },
+      {
+       "corner": "tt_nom",
+       "name": "power_default_activity",
+       "unit": "W",
+       "value": 0.000274
+      },
+      {
+       "name": "tool_seconds",
+       "unit": "s",
+       "value": 50.57
+      }
+     ],
+     "log_gain": -0.0030771651371321873
+    }
+   ],
+   "metrics": [
+    {
+     "metric": "cell_area",
+     "unit": "um^2",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 0.0,
+     "resolution": 0.01,
+     "tolerance": 0.01
+    },
+    {
+     "metric": "hold_slack",
+     "unit": "ns",
+     "corner": "ff_nom",
+     "mode": "func",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 0.005089373511121487,
+     "resolution": null,
+     "tolerance": 0.005089373511121487
+    },
+    {
+     "metric": "hold_slack",
+     "unit": "ns",
+     "corner": "ss_nom",
+     "mode": "func",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 0.006397299537847456,
+     "resolution": null,
+     "tolerance": 0.006397299537847456
+    },
+    {
+     "metric": "hold_slack",
+     "unit": "ns",
+     "corner": "tt_nom",
+     "mode": "func",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 0.001397076938124714,
+     "resolution": null,
+     "tolerance": 0.001397076938124714
+    },
+    {
+     "metric": "instances",
+     "unit": "cells",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 10.0,
+     "resolution": null,
+     "tolerance": 10.0
+    },
+    {
+     "metric": "power_default_activity",
+     "unit": "W",
+     "corner": "ff_nom",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 1.0000000000000243e-06,
+     "resolution": null,
+     "tolerance": 1.0000000000000243e-06
+    },
+    {
+     "metric": "power_default_activity",
+     "unit": "W",
+     "corner": "ss_nom",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 9.999999999999972e-07,
+     "resolution": null,
+     "tolerance": 9.999999999999972e-07
+    },
+    {
+     "metric": "power_default_activity",
+     "unit": "W",
+     "corner": "tt_nom",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 9.9999999999997e-07,
+     "resolution": null,
+     "tolerance": 9.9999999999997e-07
+    },
+    {
+     "metric": "setup_slack",
+     "unit": "ns",
+     "corner": "ff_nom",
+     "mode": "func",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 0.007250200645062321,
+     "resolution": 0.001,
+     "tolerance": 0.007250200645062321
+    },
+    {
+     "metric": "setup_slack",
+     "unit": "ns",
+     "corner": "ss_nom",
+     "mode": "func",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 0.02951150518601864,
+     "resolution": 0.001,
+     "tolerance": 0.02951150518601864
+    },
+    {
+     "metric": "setup_slack",
+     "unit": "ns",
+     "corner": "tt_nom",
+     "mode": "func",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 0.0185202969313778,
+     "resolution": 0.001,
+     "tolerance": 0.0185202969313778
+    },
+    {
+     "metric": "tool_seconds",
+     "unit": "s",
+     "calibrated": true,
+     "repeat_range": 3.8999999999999986,
+     "seed_range": 6.18,
+     "resolution": null,
+     "tolerance": 6.18
+    },
+    {
+     "metric": "utilization",
+     "unit": "ratio",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 0.0,
+     "resolution": null,
+     "tolerance": 0.0
+    },
+    {
+     "metric": "wirelength_hpwl",
+     "unit": "um",
+     "calibrated": true,
+     "repeat_range": 0.0,
+     "seed_range": 39.74399999999969,
+     "resolution": 0.1,
+     "tolerance": 39.74399999999969
+    }
+   ],
+   "log_gain": {
+    "calibrated": true,
+    "repeat_range": 0.0,
+    "seed_range": 0.007508236884904207,
+    "resolution": 2.1371281453879303e-05,
+    "tolerance": 0.007508236884904207
+   }
+  }
+ ],
+ "between_profiles": [
+  {
+   "threads": 6,
+   "against": 12,
+   "log_gain": 0.0
+  }
+ ],
+ "gating": [
+  {
+   "threads": 12,
+   "log_gain": 0.007508236884904207
+  },
+  {
+   "threads": 6,
+   "log_gain": 0.007508236884904207
+  }
+ ]
+}

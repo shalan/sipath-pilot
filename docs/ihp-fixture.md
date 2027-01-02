@@ -24,7 +24,7 @@ $SIPATH -m sipath install-pdk ihp-sg13g2
 python benchmarks/ihp.py add8 --sipath-python $SIPATH --threads 12 --out build/ihp-add8
 ```
 
-Calibrating it and running a campaign on it take the commands of [GCD8](../benchmarks/README.md#gcd8) with these two files. Neither has been run on this fixture yet; see the limitations.
+Calibrating it and running a campaign on it take the commands of [GCD8](../benchmarks/README.md#gcd8) with these two files. Both were done, and the campaign was graded, exported and verified: see [what was measured](#measured) and [the records](../benchmarks/evidence/README.md#ihp-add8).
 
 `benchmarks/ihp.py` and `benchmarks/sky130.py` are two tables over one builder, `benchmarks/manifests.py`. A platform table names the PDK tree, the library files the flow reads, the corners, the extraction rules and the decks. A fixture table names the design's sources, interface, clock, checks and objective. Everything that is a digest is read from the installation, as for SKY130.
 
@@ -71,6 +71,23 @@ One baseline job, through signoff, on the machine the A3 runs were recorded on (
 
 The two values of the objective were the same in both runs. The manifest built twice on that machine had the same digest.
 
+### Noise floor and a campaign
+
+Recorded under contract revision 7 at 12 threads ([records](../benchmarks/evidence/README.md#ihp-add8)).
+
+| | |
+| --- | --- |
+| Calibration | 18 runs: five at seed 1 and one at each of seeds 2 to 5, at 12 threads and again at 6. All usable. |
+| Repeat range | 0: the same seed gave the same two costs every time, in both profiles |
+| Between thread profiles | 0 |
+| Seed range of the log gain | 0.00751, which is the gating tolerance. The cell area did not move with the seed; the wirelength did |
+| Campaign | Baseline and three placement densities (0.45, 0.65, 0.85), four jobs, 239 s of job time |
+| Result | All three candidates neutral: log gains 0.0045, -0.0008 and -0.0036, inside the tolerance. The baseline was nominated |
+| Final grade | L0, eligible; every one of the eleven checks passed as stored; `--level L1` refused with SiPath's reason |
+| Bundle | 29 events, 50 files, 3.6 MB; integrity, anchor and evidence `ok`, a full audit with nothing withheld |
+
+So the knob does not move this objective beyond the noise: the area is fixed by the netlist and the wirelength changes by less than a seed changes it. That is what a portability fixture is for. It shows the harness, the worker, calibration, grading and the bundle working on a second PDK, and it is not a design the search can improve.
+
 ## Tests
 
 `tests/test_benchmarks.py` builds the manifest from a pretend IHP tree and runs its baseline against the stand-in server, which serves another PDK name, the three corners, the flow without synthesis and a signoff without `equivalence`. The last test of `tests/test_sipath_live.py` does the same on real SiPath and prints what it measured. It is skipped unless `PILOT_SIPATH_PYTHON` is set.
@@ -79,8 +96,7 @@ The two values of the objective were the same in both runs. The manifest built t
 
 - **The tool image is qualified for SKY130 only.** SiPath's qualification record of its image lists the two SKY130 variants. IHP is locked as a PDK release and is not in that suite. The run's provenance states the release and that it matches the lock, and that is all that is claimed.
 - **No clock period** for a fixture without synthesis, as above. A campaign that declared `effective_period` as a cost on this fixture would find no such measurement, and its baseline would not qualify.
-- **Not calibrated.** One run was made. The noise floor of the two costs is not measured, so the task cites no tolerance report and its results cannot be ranked yet. A calibration and a campaign with a policy are part of the recorded runs PR A4 still owes.
-- **Whether the knob moves the objective is not known.** The task allows `place.density`, as on SKY130. On a design of 698 cells at a utilization of 0.23 its effect on area and wirelength may be below the noise floor, in which case every proposal is neutral. That is acceptable for a portability fixture and will be stated with the runs.
+- **The search has nothing to find here.** The calibration and the campaign above show the one knob moving the objective by less than the noise floor. Every proposal is neutral and the baseline is nominated.
 - **The platform profile is held to the run in what it states.** The worker's probe compares the profile's PDK, release, decks and the named library and rule files with what SiPath resolved, on either platform ([`docs/sipath-worker.md`](sipath-worker.md#the-platform-is-the-manifests)). An IHP design under a SKY130 profile is refused before a campaign directory exists, and the reverse. The four rule decks the two IHP decks include are inputs of the run and are held from job to job; the profile states the two top-level decks.
 - **The final grade is an L0 grade.** SiPath refuses to fork a run of this design, which is how the checks are run again on the stored layout: every run on this PDK records four rule deck files as inputs it could not verify. `pilot grade` therefore grades an IHP campaign from its stored reports, says why it did not ask higher, and refuses `--level L1` with that reason before anything is written ([`docs/grader.md`](grader.md#which-level-is-asked)). Running the whole flow again is not offered as a regrade: it would be another run.
 
