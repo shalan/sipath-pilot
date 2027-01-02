@@ -12,6 +12,7 @@ import json
 import os
 import re
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
 from importlib import resources
@@ -126,6 +127,33 @@ def contract_revision(version: str = "v1") -> int:
 def contract_identity(version: str = "v1") -> dict[str, Any]:
     """The ``contracts`` member a persisted record carries: revision and digest."""
     return {"revision": contract_revision(version), "digest": contract_digest(version)}
+
+
+def written_elsewhere(events: Sequence[Mapping[str, Any]]) -> str | None:
+    """Why this build does not extend a ledger, or None if it was frozen under this revision.
+
+    A ledger is continued under the revision and the digest it was frozen
+    under and no other (``docs/engine.md``). Whoever appends to one asks this
+    first, before the ledger is replayed: replay holds a history to the rules
+    of this build, and a ledger of another revision is to be refused for
+    being that.
+    """
+    if not events or events[0].get("kind") != "campaign_frozen":
+        return None
+    ours = contract_identity()
+    written = events[0].get("payload", {}).get("contracts")
+    if written == ours:
+        return None
+    if not isinstance(written, Mapping) or not {"revision", "digest"} <= set(written):
+        return (
+            "the ledger does not say which contract revision it was written under; this "
+            f"build implements revision {ours['revision']} and will not extend it"
+        )
+    return (
+        f"the ledger was written under contract revision {written['revision']} "
+        f"({written['digest']}); this build implements revision {ours['revision']} "
+        f"({ours['digest']}) and will not extend it"
+    )
 
 
 def revision_fault(version: str = "v1") -> str | None:

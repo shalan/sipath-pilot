@@ -64,10 +64,12 @@ from pilot.bundle import (
 )
 from pilot.canonical import FormatError, canonical_bytes, digest, digest_bytes, strict_loads
 from pilot.contracts.evidence import GENESIS, anchor_mismatch, inventory_digest
+from pilot.contracts.registry import written_elsewhere
 from pilot.controller.clock import stamp
 from pilot.controller.hold import held
 from pilot.controller.state import LedgerError, replay
 from pilot.controller.store import CampaignStore, StoreError
+from pilot.workers.base import WorkerError
 
 Source = Callable[[str], bytes | None]
 """The bytes of an artifact by its digest, or None from a worker that keeps none."""
@@ -257,6 +259,11 @@ class _Plan:
 
 def _plan(store: CampaignStore, artifact: Source, withhold: list[str]) -> _Plan:
     events = store.events()
+    # Before the ledger is replayed and before anything is written, as the engine does:
+    # an export appends an event, and a ledger is extended under its own revision only.
+    elsewhere = written_elsewhere(events)
+    if elsewhere is not None:
+        raise ExportError(f"{elsewhere}. Nothing was written")
     try:
         state = replay(events)
     except LedgerError as exc:
@@ -373,12 +380,26 @@ def _entries(
             "content": content,
         }
 
+    def asked(name: str) -> bytes | None:
+        """The worker's bytes of an artifact, or None if it keeps none.
+
+        A file that could not be read is not a file that is not kept: a
+        bundle that declared it withheld would say so for good.
+        """
+        try:
+            return artifact(name)
+        except (WorkerError, OSError) as exc:
+            raise ExportError(
+                f"an artifact could not be read, which says nothing of whether it is kept: "
+                f"{exc}. Nothing was written; run the command again"
+            ) from exc
+
     def named(item: Mapping[str, Any]) -> None:
         """An artifact a report or a verdict names with its role and length."""
         name = item["digest"]
         if name in entries:
             return
-        content = artifact(name)
+        content = asked(name)
         if content is None:
             entries[name] = {
                 "role": item["role"],
@@ -413,7 +434,7 @@ def _entries(
                 if store.has_object(name):
                     include("evidence", name, store.get_bytes(name))
                     continue
-                content = artifact(name)
+                content = asked(name)
                 if content is None or digest_bytes(content) != name:
                     raise ExportError(
                         f"verdict {verdict['verdict']} cites evidence the campaign does not "

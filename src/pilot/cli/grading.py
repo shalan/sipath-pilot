@@ -11,7 +11,7 @@ from typing import Any
 from pilot.cli import campaign
 from pilot.controller.hold import Unheld
 from pilot.controller.store import CampaignStore, StoreError
-from pilot.evaluation.grader import LEVEL, RERUN, Graded, GradeError, grade, scopes
+from pilot.evaluation.grader import LEVEL, RERUN, Graded, GradeError, grade_scopes, scopes
 
 EXIT_OK = 0
 EXIT_INVALID = 1
@@ -99,17 +99,23 @@ def _grade(args: argparse.Namespace) -> int:
         wanted = scopes(store) if args.scope is None else [args.scope]
         # A worker that can run checks again says so by having the capability.
         again = worker if callable(getattr(worker, "regrade", None)) else None
-        for scope in wanted:
-            try:
-                done = grade(store, worker.artifact, scope, level=args.level, regrader=again)
-            except GradeError as exc:
-                return _fail(f"{args.dir}: {exc}", EXIT_USAGE if exc.usage else EXIT_INVALID)
-            except Unheld as exc:
-                return _fail(
-                    f"stopped: {exc}\nrun the same command again when the other one has ended",
-                    EXIT_STOPPED,
-                )
-            _say(store, done)
+        # One hold for the whole command, whichever scopes it grades.
+        try:
+            grade_scopes(
+                store,
+                worker.artifact,
+                wanted,
+                level=args.level,
+                regrader=again,
+                each=lambda done: _say(store, done),
+            )
+        except GradeError as exc:
+            return _fail(f"{args.dir}: {exc}", EXIT_USAGE if exc.usage else EXIT_INVALID)
+        except Unheld as exc:
+            return _fail(
+                f"stopped: {exc}\nrun the same command again when the other one has ended",
+                EXIT_STOPPED,
+            )
     finally:
         store.close()
     return EXIT_OK

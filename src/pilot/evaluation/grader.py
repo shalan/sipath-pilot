@@ -71,7 +71,7 @@ that the objects they describe are the ones kept.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -79,6 +79,7 @@ from typing import Any
 from pilot import __version__
 from pilot.canonical import digest_bytes
 from pilot.contracts import qualify_verdict
+from pilot.contracts.registry import written_elsewhere
 from pilot.contracts.semantic import log_ratio
 from pilot.controller.clock import stamp
 from pilot.controller.grade import cost
@@ -162,10 +163,37 @@ def grade(
     from before the ledger is read until the event is written, and a second
     call is refused at once (``pilot.controller.hold``).
     """
+    (done,) = grade_scopes(store, artifact, [scope], at, level, regrader)
+    return done
+
+
+def grade_scopes(
+    store: CampaignStore,
+    artifact: Source,
+    wanted: Sequence[str],
+    at: str | None = None,
+    level: str | None = None,
+    regrader: Regrader | None = None,
+    each: Callable[[Graded], None] | None = None,
+) -> list[Graded]:
+    """Grade the nomination in each scope of ``wanted``, as one command on the campaign.
+
+    The campaign directory is held once, from before the ledger is read for
+    the first scope until the event of the last is written, so a second grade
+    or export is refused on entry for as long as this one is at work, and not
+    only while one scope is written. ``each`` is called with every grade as
+    it is made. A scope that cannot be graded ends the call; the scopes
+    before it stay graded.
+    """
     if level not in (None, LEVEL, RERUN):
         raise GradeError(f"no grade is made at {level}: the levels are {LEVEL} and {RERUN}", True)
+    done = []
     with held(store.root):
-        return _grade(store, artifact, scope, at, level, regrader)
+        for scope in wanted:
+            done.append(_grade(store, artifact, scope, at, level, regrader))
+            if each is not None:
+                each(done[-1])
+    return done
 
 
 def _grade(
@@ -177,6 +205,10 @@ def _grade(
     regrader: Regrader | None,
 ) -> Graded:
     events = store.events()
+    # Before the ledger is replayed and before anything is written, as the engine does.
+    elsewhere = written_elsewhere(events)
+    if elsewhere is not None:
+        raise GradeError(f"{elsewhere}. Nothing was written")
     try:
         state = replay(events)
     except LedgerError as exc:
@@ -221,7 +253,7 @@ def _grade(
             f"{first.code} at {first.pointer or '/'}"
         )
     payload = {
-        "verdict": store.put_record(verdict),
+        "verdict": _write(scope, "the verdict", store.put_record, verdict),
         "scope": scope,
         "level": verdict["level"],
         "eligible": verdict["eligible"],
@@ -294,7 +326,7 @@ def _verdict(
         )
     unusable = tuple(
         problem
-        for problem in (_unidentified(item, artifact) for item in report["artifacts"])
+        for problem in (_unidentified(item, artifact, scope) for item in report["artifacts"])
         if problem is not None
     )
 
@@ -305,8 +337,11 @@ def _verdict(
     if asked != LEVEL and not unusable:
         assert regrader is not None
         again = _rerun(regrader, nominated, report, asked)
-        rerun = store.put_record(dict(again.report))
-        kept = {key: store.put_bytes(content) for key, content in again.objects.items()}
+        rerun = _write(scope, "the report of the rerun", store.put_record, dict(again.report))
+        kept = {
+            key: _write(scope, "the evidence of the rerun", store.put_bytes, content)
+            for key, content in again.objects.items()
+        }
         unusable = tuple(again.unusable)
 
     task = store.manifest["task"]
@@ -484,9 +519,35 @@ def _stated(report: Mapping[str, Any], name: str) -> str:
     return "pass" if statuses == {"pass"} else "inconclusive"
 
 
-def _unidentified(item: Mapping[str, Any], artifact: Source) -> str | None:
-    """Why an artifact a report names cannot be taken for that object. None if it can."""
-    content = artifact(item["digest"])
+def _write(scope: str, what: str, put: Callable[[Any], str], content: Any) -> str:
+    """Write one object of a grade into the campaign's store, or say which could not be."""
+    try:
+        return put(content)
+    except (OSError, StoreError) as exc:
+        reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
+        raise GradeError(
+            f"{what} of the {scope} scope could not be written to the campaign's store "
+            f"({reason}); the scope is not graded, and the command can be run again"
+        ) from exc
+
+
+def _unidentified(item: Mapping[str, Any], artifact: Source, scope: str) -> str | None:
+    """Why an artifact a report names cannot be taken for that object. None if it can.
+
+    An artifact the worker does not hold is one thing: the grade says so, and
+    is recorded. One the worker could not read just now is another: nothing
+    is known of it, the next read may give it, and a grade made now would
+    stand for good. So that is a failure of the command, and the scope stays
+    ungraded.
+    """
+    try:
+        content = artifact(item["digest"])
+    except (WorkerError, OSError) as exc:
+        raise GradeError(
+            f"the {item['role']} artifact of the nomination could not be read, which says "
+            f"nothing of whether it is kept: {exc}. The {scope} scope is not graded; run the "
+            "command again"
+        ) from exc
     if content is None:
         return f"{item['role']} {item['digest']}: the worker holds no such file"
     if len(content) != item["bytes"] or digest_bytes(content) != item["digest"]:

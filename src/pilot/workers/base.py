@@ -360,7 +360,10 @@ class Worker(Protocol):
     def artifact(self, digest: str) -> bytes | None:
         """The bytes of an artifact one of this worker's job reports names.
 
-        None from a worker that keeps no such file. The exporter asks, and
-        checks what it is given against the digest.
+        None from a worker that keeps no such file, and only then. A file
+        that is kept and could not be read just now is a ``WorkerError``
+        (transient): absence is a fact about the artifact, a failed read is
+        not. The grader and the exporter ask, and check what they are given
+        against the digest.
         """
         ...
