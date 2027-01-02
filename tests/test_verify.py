@@ -29,6 +29,7 @@ from pilot.bundle.verify import FAILED, OK, UNCHECKED, verify
 from pilot.canonical import canonical_bytes, digest, strict_loads
 from pilot.cli.main import EXIT_INVALID, EXIT_OK, EXIT_USAGE, main
 from pilot.contracts.evidence import inventory_digest, seal
+from pilot.controller.state import replay
 from support.graded import grade_campaign
 from support.harness import GRID, Campaign, manifest, scripted, variant
 from support.sipath import Fake
@@ -295,6 +296,51 @@ def test_an_unresolved_reference_of_an_event_is_named(bundle):
     failed(report, "evidence", f"{where} /payload/observation", "does not list")
 
 
+# Early look at 5fb77d3, point E5: any record that names artifacts passed for
+# the report of a completion.
+def test_a_result_in_the_place_of_a_job_report_is_named(bundle):
+    events = bundle.events
+    state = replay(events)
+    apart = (state.baseline, state.nomination["attempt"])
+    # The completion of an attempt whose costs no final grade states.
+    event = next(
+        e
+        for e in events
+        if e["kind"] == "completion" and "report" in e["payload"] and e["attempt"] not in apart
+    )
+    result = bundle.entry("result")
+    assert strict_loads((bundle.bundle / result["path"]).read_bytes())["schema"] == (
+        "pilot.result/v1"
+    )
+    start = event["sequence"]
+    events[start] = {**event, "payload": {**event["payload"], "report": result["digest"]}}
+    events = rechained(events, start)
+    bundle.write_events(events)
+    bundle.reindex(lambda index: index["ledger"].update(head=events[-1]["digest"]))
+
+    report = bundle.check(anchored=False)
+    assert report.integrity.status == OK
+    where = f"ledger.ndjson line {start + 1} (event {start}) /payload/report"
+    failed(report, "evidence", where, f"cites {result['path']}, which is not a job report")
+    # The record kept outside the bundle shows the rewrite as well.
+    failed(bundle.check(), "anchor", "review record /ledger/head", "rewritten or cut")
+
+
+@pytest.mark.parametrize("member", ["observation", "execution"])
+def test_a_record_of_another_kind_than_its_member_cites_is_named(bundle, member):
+    events = bundle.events
+    event = next(e for e in events if isinstance(e["payload"].get(member), str))
+    other = bundle.entry("result")
+    start = event["sequence"]
+    events[start] = {**event, "payload": {**event["payload"], member: other["digest"]}}
+    events = rechained(events, start)
+    bundle.write_events(events)
+    bundle.reindex(lambda index: index["ledger"].update(head=events[-1]["digest"]))
+    report = bundle.check(anchored=False)
+    where = f"ledger.ndjson line {start + 1} (event {start}) /payload/{member}"
+    failed(report, "evidence", where, f"cites {other['path']}, which is not a")
+
+
 def test_an_unresolved_reference_of_a_report_is_named(physical, tmp_path):
     bundle = physical["full"].copy(tmp_path)
     entry = bundle.entry("netlist")
@@ -537,6 +583,31 @@ def test_a_path_that_leaves_the_bundle_is_named(bundle, tmp_path):
     path.unlink()
     path.symlink_to(outside)
     failed(bundle.check(), "integrity", entry["path"], "leads outside the bundle")
+
+
+# Point E6: a link that leads to itself raised out of the check.
+@pytest.mark.parametrize("path", [MANIFEST, LEDGER, "an object", "a verdict"])
+def test_a_link_that_leads_to_itself_is_named(bundle, path, capsys):
+    if path == "an object":
+        path = bundle.entry("proposal")["path"]
+    elif path == "a verdict":
+        path = bundle.index["verdicts"][0]["path"]
+    (bundle.bundle / path).unlink()
+    (bundle.bundle / path).symlink_to(bundle.bundle / path)
+    failed(bundle.check(), "integrity", path, "a link that leads nowhere")
+
+    argv = ["verify", str(bundle.bundle), "--review", str(bundle.review), "--format", "json"]
+    assert main(argv) == EXIT_INVALID
+    report = json.loads(capsys.readouterr().out)
+    assert report["verified"] is False and report["integrity"]["where"] == path
+
+
+def test_an_index_that_is_a_link_to_itself_is_no_bundle(bundle, capsys):
+    (bundle.bundle / INDEX).unlink()
+    (bundle.bundle / INDEX).symlink_to(bundle.bundle / INDEX)
+    failed(bundle.check(), "integrity", INDEX, "is missing")
+    assert main(["verify", str(bundle.bundle), "--format", "json"]) == EXIT_INVALID
+    assert json.loads(capsys.readouterr().out)["verified"] is False
 
 
 def test_a_bundle_of_another_contract_revision_is_named(bundle):

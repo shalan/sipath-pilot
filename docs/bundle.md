@@ -147,7 +147,7 @@ Checked in this order, stopping at the first fault:
 | The events are a history a controller writes: they replay. | the event that cannot follow the ones before it |
 | The candidate is the attempt the ledger nominates, with its lineage. | `bundle.json /candidate/...` |
 | Each verdict has the digest the index names, qualifies against the manifest, grades the candidate and is cited by a final grade. The grade states the scope, level and eligibility the verdict states. | the verdict's path, `bundle.json /verdicts/N`, or the event's `/payload/level` |
-| Every included file is there, inside the bundle, with the length and the SHA-256 the index states. | the file's path |
+| Every included file is there, inside the bundle, with the length and the SHA-256 the index states. A link that leads outside the bundle, to itself or nowhere is a fault like any other. | the file's path |
 | Each cost a final grade at level L0 states is the one the carried job reports of the baseline and of the candidate give for it. A grade may leave a cost out. Where one of the two reports is withheld, the costs are not compared. | the event's `/payload/costs/N` |
 | The directory holds no file the index does not list. | the file's path |
 
@@ -167,7 +167,7 @@ Checked only when integrity holds.
 
 | Reference | Resolves when | A fault is named as |
 | --- | --- | --- |
-| An object an event cites (the members in the table above). | The index lists it, included or withheld. | `ledger.ndjson line N (event S) /payload/<member>` |
+| An object an event cites (the members in the table above). | The index lists it, included or withheld. Where it is included, it is a valid record of the kind that member cites: a job report for `report`, a result for `result`, and so for `execution`, `observation`, `proposal` and `redaction`. A `reply` and a `content` are bytes as they came and have no form to hold them to. | `ledger.ndjson line N (event S) /payload/<member>` |
 | The verdict a `final_grade` cites. | The bundle carries it. | `... /payload/verdict` |
 | An artifact a carried job report or result names. | The index lists it with that length. | the record's path and `/artifacts/N` |
 | An artifact a verdict graded, and the evidence each of its checks cites. | The index lists it. | the verdict's path and the pointer into it |
@@ -207,7 +207,7 @@ The round trip is there as well: a campaign is run, graded and exported through 
 - **One contract revision.** A bundle is verified by a build that holds the revision it was written under. While v1 is provisional, a bundle of another revision is refused at `bundle.json /contracts`.
 - **Full intervals only.** The contract allows a `segment`; the exporter writes none and the verifier refuses one.
 - **A replaced field is not checked.** A redaction record with a `field` entry fails the anchor. Nothing writes one.
-- **Cited records are checked by digest, not all by schema.** Job reports and results are held to their contract before their artifact lists are read. An observation, a proposal or a reply is the bytes the chain cites and no more.
+- **A reply and a read are checked by digest only.** Every other record an event cites is held to the contract of the member that cites it. That a record of the right kind says the right thing is not checked here, beyond the costs of an L0 grade.
 
 - **The grade a bundle carries is an L0 grade.** An export needs a `final_grade` event and the verdict it cites, which `pilot grade` writes ([`docs/grader.md`](grader.md)). Verification recomputes the costs of such a grade from the carried reports. It does not decide the checks again: that a verdict's statuses follow from its evidence is the grader's statement.
 - **Only artifacts are withheld.** A restricted export replaces no field of a record. The redaction contract allows field entries; nothing writes one.

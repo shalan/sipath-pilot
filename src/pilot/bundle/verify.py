@@ -32,7 +32,9 @@ Three things are reported separately.
 
 ``evidence``
     Every reference resolves. An object an event cites is listed in the
-    index, a verdict a final grade cites is carried, and every artifact a
+    index and, where it is carried, is a record of the kind that member
+    cites: a completion's report is a job report and not a result. A verdict
+    a final grade cites is carried, and every artifact a
     carried job report, result or verdict names is listed with that length.
     An object listed as withheld resolves and is counted: it is declared, it
     is unverified, and a bundle with one is not a full offline audit.
@@ -64,7 +66,19 @@ OK = "ok"
 FAILED = "failed"
 UNCHECKED = "not checked"
 
-_CITING_RECORDS = ("pilot.job-report/v1", "pilot.result/v1")
+_RECORDS = {
+    "execution": ("pilot.execution/v1", "an execution record"),
+    "report": ("pilot.job-report/v1", "a job report"),
+    "result": ("pilot.result/v1", "a result"),
+    "observation": ("pilot.observation/v1", "an observation"),
+    "proposal": ("pilot.proposal/v1", "a proposal"),
+    "redaction": ("pilot.redaction/v1", "a redaction record"),
+}
+"""The record each member of a payload cites, where it cites a record of one kind.
+
+A ``reply`` is the line a policy sent and a ``content`` is what a read
+returned, as they came: neither has a form of its own.
+"""
 _CHAIN = {
     "sequence": "is out of order: its sequence number is not the one this place in the ledger has",
     "campaign": "belongs to another campaign than the events before it",
@@ -220,7 +234,13 @@ def verify(
 def _file(root: Path, path: str) -> Path:
     """A regular file of the bundle. The index cannot lead anywhere else."""
     target = root / path
-    if not target.resolve().is_relative_to(root.resolve()):
+    try:
+        inside = target.resolve().is_relative_to(root.resolve())
+    except (OSError, RuntimeError):
+        # A link that leads to itself: an error of the system up to Python 3.12's
+        # RuntimeError, and the same fault either way.
+        raise _Bad(path, "cannot be followed to a file: it is a link that leads nowhere") from None
+    if not inside:
         raise _Bad(path, "leads outside the bundle")
     if target.is_symlink() or not target.is_file():
         raise _Bad(path, "is listed in the index and is not a file of the bundle")
@@ -514,9 +534,23 @@ def _evidence(held: _Held) -> None:
             entry = listed.get(name)
             if entry is None:
                 raise _Bad(f"{where} /payload/{member}", "cites an object the bundle does not list")
-            if member in CITING and "path" in entry:
+            if member not in _RECORDS or "path" not in entry:
+                continue
+            schema, kind = _RECORDS[member]
+            try:
                 record = _parse(_read(held.root, entry["path"]), entry["path"])
-                _first(check_record(record, _CITING_RECORDS), entry["path"])
+            except _Bad as bad:
+                record = None
+                reason = bad.reason
+            if record is not None:
+                issues = check_record(record, schema)
+                reason = f"{issues[0].code} at {issues[0].pointer or '/'}" if issues else None
+            if reason is not None:
+                raise _Bad(
+                    f"{where} /payload/{member}",
+                    f"cites {entry['path']}, which is not {kind}: {reason}",
+                )
+            if member in CITING:
                 for number, item in enumerate(record.get("artifacts", [])):
                     named(item, f"{entry['path']} /artifacts/{number}")
     for path, verdict in held.verdicts.values():
