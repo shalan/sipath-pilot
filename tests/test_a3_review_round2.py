@@ -573,9 +573,14 @@ def test_r2_09_the_guide_gives_one_rule_for_a_held_pull_request_and_one_for_stop
     assert "does nothing on a pull request labelled `needs-owner`" not in guide
     assert "After that neither agent posts on the held pull request" in guide
     assert "neither agent reviews, changes, comments on or merges it" in guide
-    # Stopping: the same two conditions wherever it is stated.
+    # Stopping: the same conditions wherever it is stated. Since the owner's
+    # rules of 2027-01-02 there are three, and only a P1 found after a merge
+    # holds the loop.
     assert "no pull request is open and no issue" not in guide
-    stop = (
-        "the last approved increment is merged and no issue labelled `post-merge-finding` is open"
-    )
-    assert guide.count(stop) == 2
+    for stop in (
+        "the last approved increment is merged",
+        "no merged pull request is still labelled `author:decided`",
+        "no P1 issue labelled `post-merge-finding` is open",
+    ):
+        assert guide.count(stop) == 2
+    assert "no issue labelled `post-merge-finding` is open" not in guide

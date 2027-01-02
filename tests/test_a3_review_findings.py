@@ -1205,10 +1205,13 @@ def test_r1_17_the_guide_keeps_both_agents_polling_until_the_work_is_over():
     # One pull request waiting for the owner holds that one only.
     assert "in which case it says so and waits for the owner" not in guide
     assert "is skipped, and only that one" in alive
-    # The end: the last increment merged and no finding after a merge left open.
+    # The end, as the owner's rules of 2027-01-02 state it: the last increment
+    # merged, every decision of the author checked, and no P1 found after a
+    # merge left open. Before those rules any open finding held the loop.
     for part in (alive, after):
         assert "the last approved increment is merged" in part
-        assert "no issue labelled `post-merge-finding` is open" in part
+        assert "no merged pull request is still labelled `author:decided`" in part
+        assert "no P1 issue labelled `post-merge-finding` is open" in part
     assert "When the last approved increment is merged, both agents stop." not in guide
 
 

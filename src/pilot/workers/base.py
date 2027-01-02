@@ -40,6 +40,15 @@ class WorkerError(Exception):
         self.transient = transient
 
 
+class SettingsError(ValueError):
+    """The worker's settings cannot be used.
+
+    Raised when a worker is made, before it creates or runs anything. It is
+    a fault of whoever wrote the settings, so it is not a ``WorkerError``:
+    asking again gives the same answer.
+    """
+
+
 class LeaseConflict(WorkerError):
     """The lease already holds a job with a different specification."""
 

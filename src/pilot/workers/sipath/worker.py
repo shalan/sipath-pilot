@@ -50,7 +50,14 @@ from pilot.canonical import digest
 from pilot.controller.clock import interval_problem
 from pilot.controller.engine import WAKE_GRACE
 from pilot.mcp import McpClient, McpError
-from pilot.workers.base import JobSpec, JobStatus, LeaseConflict, WorkerError, is_id
+from pilot.workers.base import (
+    JobSpec,
+    JobStatus,
+    LeaseConflict,
+    SettingsError,
+    WorkerError,
+    is_id,
+)
 from pilot.workers.sipath import flow as mapping
 from pilot.workers.sipath import jobs
 from pilot.workers.sipath.artifacts import read as read_artifact
@@ -99,10 +106,6 @@ RESULT_SETTINGS = (
 MAX_TIMEOUT_SECONDS = 86400.0
 """The longest any of the worker's own time limits may be: a day. A limit is
 waited for, so it must be a number a wait can take."""
-
-
-class SettingsError(ValueError):
-    """The worker's settings cannot be used."""
 
 
 def _settings(config: Mapping[str, Any]) -> dict[str, Any]:

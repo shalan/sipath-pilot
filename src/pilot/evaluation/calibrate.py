@@ -28,11 +28,14 @@ the raw runs and can be interrupted and started again.
 from __future__ import annotations
 
 import contextlib
+import errno
+import fcntl
 import json
 import os
+import re
 import tempfile
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +70,10 @@ floor of that run, so a report measured with any other settings binds to nothing
 
 class CalibrationError(Exception):
     """The calibration cannot be carried out or does not bind to a manifest."""
+
+
+class Busy(CalibrationError):
+    """Another calibration is at work in the directory. Nothing there was read or changed."""
 
 
 def schedule(repeated_seed: int, other_seeds: Sequence[int], repeats: int) -> list[tuple[int, int]]:
@@ -158,6 +165,50 @@ def _overran(status: Any, limit: float) -> bool:
     return isinstance(used, int | float) and not isinstance(used, bool) and used > limit
 
 
+@contextlib.contextmanager
+def reserved(directory: Path) -> Iterator[None]:
+    """Hold a calibration directory for one writer, or raise ``Busy`` if another has it.
+
+    The journal says what became of a lease only if one call at a time reads
+    it, starts jobs and writes it: two calls that both find a lease empty
+    would both take the job that one of them started for their own, and the
+    later one would time it from the wrong moment. So a call holds the
+    directory from before it reads the journal until it has returned, and a
+    second one is refused at once, before it has looked at anything.
+
+    The hold is an advisory lock (``flock``) on the directory itself. It is
+    the operating system's: it ends with the process that has it, however
+    that ends, so nothing is left to clear after a crash, and there is no
+    lock file that could be removed and made again under a holder. It is not
+    handed to the processes a worker starts. Two threads of one process
+    exclude each other as two processes do.
+    """
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        handle = os.open(directory, os.O_RDONLY)
+    except OSError as exc:
+        raise CalibrationError(
+            f"{directory.name}: the directory cannot be reserved for this calibration "
+            f"({exc.strerror or type(exc).__name__}); nothing is started"
+        ) from None
+    try:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            if exc.errno in (errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES):
+                raise Busy(
+                    f"{directory.name}: another calibration is at work in this directory; "
+                    "nothing in it was read or changed, and nothing is started"
+                ) from None
+            raise CalibrationError(
+                f"{directory.name}: the directory cannot be reserved for this calibration "
+                f"({exc.strerror or type(exc).__name__}); nothing is started"
+            ) from None
+        yield
+    finally:
+        os.close(handle)
+
+
 LEASES_FILE = "calibration.leases"
 """Kept in the worker's own directory, beside its jobs: what became of every
 lease a calibration started a job under. The name does not end in ``.json`` on
@@ -169,6 +220,21 @@ OPEN, SETTLED, EXCLUDED, STOPPED = "open", "settled", "excluded", "stopped"
 ``open``: a job is about to be started under it, or was. ``settled``: this
 code watched that job end within the step limit. ``excluded``: the job is
 never a sample. ``stopped``: excluded, and seen to have ended."""
+
+_LEASE = re.compile(r"cal-[0-9a-f]{12}-t[0-9]+-s-?[0-9]+-r[0-9]+(-a[0-9]+)?")
+"""The names ``measure`` gives its leases. The journal holds no other."""
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+
+_FROM: Mapping[str, tuple[str | None, ...]] = {
+    OPEN: (None,),
+    SETTLED: (OPEN,),
+    EXCLUDED: (None, OPEN, SETTLED, EXCLUDED),
+    STOPPED: (EXCLUDED, STOPPED),
+}
+"""What a lease may have been before it becomes each state. A lease is
+opened once, so a lease name never stands for a second job; it is settled
+only from open; and nothing that was excluded is ever anything else again
+but stopped."""
 
 
 class _Leases:
@@ -194,6 +260,12 @@ class _Leases:
     A write that fails therefore never makes a sample: the lease just stays
     as it was. Each state is one atomic replacement of the file.
 
+    The journal is read and written by the one call that holds the directory
+    (``reserved``). Two things are checked all the same at every write,
+    because a sample depends on them: the file is still the one this call
+    last read or wrote, and the lease is in a state the new one can follow
+    (``_FROM``). A lease is settled only by the call that opened it.
+
     A worker without a directory of its own has nothing that outlasts a
     call, so its journal lasts for the call only and nothing it finds from
     before is used.
@@ -203,32 +275,52 @@ class _Leases:
         root = getattr(worker, "root", None)
         self.path = Path(root) / LEASES_FILE if isinstance(root, str | Path) else None
         self.entries: dict[str, dict[str, str]] = {}
+        self.saved: bytes | None = None  # the file as this call last read or wrote it
+        self.opened: set[str] = set()  # the leases this call opened
         if self.path is None:
             return
         try:
-            kept = strict_loads(self.path.read_bytes())
-        except FileNotFoundError:
-            return
+            self.saved = self._kept()
+            kept = strict_loads(self.saved) if self.saved is not None else {}
         except (OSError, FormatError):
             kept = None
-        if not isinstance(kept, dict) or not all(self._entry(entry) for entry in kept.values()):
+        if not isinstance(kept, dict) or not all(self._entry(*item) for item in kept.items()):
             raise CalibrationError(
                 f"{self.path.name} in the worker's directory cannot be read, so which runs "
                 "ended within their time limit is not known; nothing is started"
             )
         self.entries = kept
 
+    def _kept(self) -> bytes | None:
+        """The journal as it is in the directory now, or None if there is none."""
+        assert self.path is not None
+        try:
+            return self.path.read_bytes()
+        except FileNotFoundError:
+            return None
+
     @staticmethod
-    def _entry(entry: Any) -> bool:
+    def _entry(lease: Any, entry: Any) -> bool:
+        """Whether a member of the file is one this code writes: a lease of a
+        calibration, one of the four states, and the digest of a specification."""
         return (
-            isinstance(entry, dict)
+            isinstance(lease, str)
+            and len(lease) <= 128
+            and _LEASE.fullmatch(lease) is not None
+            and isinstance(entry, dict)
             and set(entry) == {"state", "spec"}
+            and isinstance(entry["state"], str)
             and entry["state"] in (OPEN, SETTLED, EXCLUDED, STOPPED)
             and isinstance(entry["spec"], str)
+            and _DIGEST.fullmatch(entry["spec"]) is not None
         )
 
     def state(self, lease: str) -> str | None:
         return self.entries[lease]["state"] if lease in self.entries else None
+
+    def spec(self, lease: str) -> str | None:
+        """The specification the lease was recorded with, or None for a lease not recorded."""
+        return self.entries[lease]["spec"] if lease in self.entries else None
 
     def unsettled(self) -> list[tuple[str, str, str]]:
         """The leases whose jobs are not known to have ended: lease, state and specification."""
@@ -239,20 +331,36 @@ class _Leases:
         ]
 
     def mark(self, lease: str, state: str, spec: str) -> str | None:
-        """Record the state of a lease. Returns why it could not be written, or None.
+        """Record the state of a lease. Returns why it was not recorded, or None.
 
-        What is held in memory changes either way, so the call that could
-        not write goes on by what it knows.
+        A state the lease cannot take from the one it has is not recorded
+        anywhere: a lease that is excluded or stopped stays so, a lease is
+        opened once, and it is settled only from open, by the call that
+        opened it and with the specification it was opened with.
+
+        Otherwise what is held in memory changes whether or not the file can
+        be written, so the call that could not write goes on by what it
+        knows. The file is written only if it is still as this call last
+        read or wrote it.
         """
+        held = self.state(lease)
+        ours = state != SETTLED or (lease in self.opened and self.spec(lease) == spec)
+        if held not in _FROM[state] or not ours:
+            return f"the lease is {held or 'not recorded'}, and that does not become {state}"
         self.entries[lease] = {"state": state, "spec": spec}
+        if state == OPEN:
+            self.opened.add(lease)
         if self.path is None:
             return None
         try:
+            if self._kept() != self.saved:
+                return "the journal was changed by something else while this call was at work"
+            content = json.dumps(self.entries).encode("utf-8")
             self.path.parent.mkdir(parents=True, exist_ok=True)
             handle, name = tempfile.mkstemp(dir=self.path.parent, prefix=f".{self.path.name}.")
             try:
-                with os.fdopen(handle, "w", encoding="utf-8") as out:
-                    json.dump(self.entries, out)
+                with os.fdopen(handle, "wb") as out:
+                    out.write(content)
                     out.flush()
                     os.fsync(out.fileno())
                 os.replace(name, self.path)
@@ -262,6 +370,7 @@ class _Leases:
                 raise
         except OSError as exc:
             return exc.strerror or type(exc).__name__
+        self.saved = content
         return None
 
     def exclude(self, lease: str, spec: str, why: str) -> None:
@@ -293,6 +402,35 @@ def _settle_earlier(
         progress(f"{lease}: left unfinished by an earlier call; making sure it has stopped")
         _confirm_stopped(worker, lease, spec, poll_seconds, sleep, clock)
         leases.mark(lease, STOPPED, spec)  # only saves the next call the asking
+
+
+def _as_recorded(leases: _Leases, lease: str, wanted: str, found: Any) -> bool:
+    """Whether a job found under a lease is the sample the journal records there.
+
+    It is if the journal holds the lease as settled, for the specification
+    this run is scheduled with, and the job has ended. The job's own
+    specification is held to the same one where its status is read.
+    """
+    return (
+        leases.state(lease) == SETTLED
+        and leases.spec(lease) == wanted
+        and getattr(found, "state", None) in FINAL
+    )
+
+
+def _retire(
+    worker: Any,
+    leases: _Leases,
+    lease: str,
+    wanted: str,
+    poll_seconds: float,
+    sleep: Any,
+    clock: Any,
+) -> None:
+    """Take a lease out of use for good: its job is never a sample and no longer runs."""
+    leases.exclude(lease, wanted, "what is found under it is not a run recorded as ended in time")
+    _confirm_stopped(worker, lease, wanted, poll_seconds, sleep, clock)
+    leases.mark(lease, STOPPED, wanted)  # only saves the next call the asking
 
 
 def _confirm_stopped(
@@ -648,11 +786,24 @@ def measure(
     it: it is overdue by its own account. Calling again makes such a run
     anew, and an overdue run is never a sample in any later call. A job that
     does not stop within ``STOP_SECONDS`` ends the call: nothing is started
-    while it may still run. A run found already running is timed from the
-    moment it was found, as the engine times an adopted job.
+    while it may still run.
 
-    One call therefore takes at most the number of runs, times one more
-    than ``RETRIES``, times the step limit plus ``STOP_SECONDS``.
+    A job is a sample only if the call that started it watched it end within
+    the limit and recorded that (``_Leases``). A job an earlier call left
+    running is never adopted and never timed: it is stopped and its run is
+    made anew under a lease of its own, as is a job found under one of this
+    schedule's leases that nothing records. All of that is done first, in
+    every profile, before any job is started in any of them; a job that
+    cannot be seen to have stopped ends the call with nothing started.
+
+    One call holds the directory of every profile's worker for itself from
+    before it reads a journal until it returns (``reserved``). A second call
+    on one of them is refused at once and changes nothing.
+
+    One call therefore waits at most ``STOP_SECONDS`` for every job that
+    earlier calls left unfinished, and then at most the number of runs,
+    times one more than ``RETRIES``, times the step limit plus
+    ``STOP_SECONDS``.
 
     A run lost to a transient fault of the infrastructure is made again under
     a lease of its own, up to ``RETRIES`` times in one call. Calling again
@@ -665,18 +816,50 @@ def measure(
     unusable = interval_problem(poll_seconds)
     if unusable is not None:
         raise CalibrationError(f"the poll interval {unusable}")
-    config = dict(config or {})
+    made = [(threads, workers(threads)) for threads in plan["threads"]]
+    roots: dict[str, Path] = {}
+    for _, worker in made:
+        root = getattr(worker, "root", None)
+        if isinstance(root, str | Path):
+            roots.setdefault(os.path.realpath(root), Path(root))
+    with contextlib.ExitStack() as held:
+        # Every directory, in one order whatever the order of the profiles,
+        # before a journal is read. Nothing is read in a directory that
+        # another call holds.
+        for place in sorted(roots):
+            held.enter_context(reserved(roots[place]))
+        return _measure(
+            manifest, plan, made, dict(config or {}), poll_seconds, progress, sleep, setup, clock
+        )
+
+
+def _measure(
+    manifest: Mapping[str, Any],
+    plan: Mapping[str, Any],
+    pairs: Sequence[tuple[int, Any]],
+    config: Mapping[str, Any],
+    poll_seconds: float,
+    progress: Callable[[str], None],
+    sleep: Callable[[float], None],
+    setup: Any,
+    clock: Callable[[], float],
+) -> list[dict[str, Any]]:
+    """``measure``, for a caller that holds the directory of every worker."""
     identity = digest(manifest)
     limit = float(manifest["measurement"]["timeouts"]["step_seconds"])
     # Before anything is started, in any profile: what earlier calls left
-    # unfinished is excluded and seen to have stopped.
+    # unfinished is excluded and seen to have stopped. Workers that share a
+    # directory share its journal.
+    journals: dict[Any, _Leases] = {}
     made_workers = []
-    for threads in plan["threads"]:
-        worker = workers(threads)
-        leases = _Leases(worker)
-        _settle_earlier(worker, leases, poll_seconds, sleep, clock, progress)
-        made_workers.append((threads, worker, leases))
-    profiles = []
+    for threads, worker in pairs:
+        root = getattr(worker, "root", None)
+        place = os.path.realpath(root) if isinstance(root, str | Path) else id(worker)
+        if place not in journals:
+            journals[place] = _Leases(worker)
+            _settle_earlier(worker, journals[place], poll_seconds, sleep, clock, progress)
+        made_workers.append((threads, worker, journals[place]))
+    prepared = []
     for threads, worker, leases in made_workers:
         if getattr(worker, "seeded", True) is False:
             raise CalibrationError(
@@ -708,22 +891,31 @@ def measure(
             stem = f"cal-{tag}-t{threads}-s{seed}-r{repeat}"
             chain = [stem + (f"-a{again}" if again else "") for again in range(LEASES)]
             planned.append((index, seed, repeat, spec, wanted, chain))
-        # A job under one of these leases that the journal does not know was
-        # started by nobody this calibration can vouch for. All of them are
-        # found, excluded and stopped before the first run of the profile.
+        prepared.append((threads, worker, leases, execution, stated, details, planned))
+    # Still before anything is started, and again in every profile: each
+    # lease a run of this schedule may use is looked at, all of them, because
+    # a call that ended between recording a lease and starting its job left a
+    # gap, and the job of a later lease may be running behind it. A job the
+    # journal does not record, and a recorded one that is not what was
+    # recorded, was started by nobody this calibration can vouch for: it is
+    # excluded and seen to have stopped.
+    for _, worker, leases, _, _, _, planned in prepared:
         for _, _, _, _, wanted, chain in planned:
             for lease in chain:
-                if leases.state(lease) is not None:
-                    continue
+                if leases.state(lease) in (EXCLUDED, STOPPED):
+                    continue  # never a sample, and seen to have stopped above
                 try:
-                    unknown = worker.lookup(lease)
+                    found = worker.lookup(lease)
                 except WorkerError as exc:
                     raise CalibrationError(f"{lease}: {exc}") from None
-                if unknown is None:
-                    break  # where this run's leases end
-                leases.exclude(lease, wanted, "nothing records that its job ended in time")
-                _confirm_stopped(worker, lease, wanted, poll_seconds, sleep, clock)
-                leases.mark(lease, STOPPED, wanted)
+                if found is not None and not _as_recorded(leases, lease, wanted, found):
+                    progress(
+                        f"{lease}: holds a job that nothing records as ended in time; "
+                        "making sure it has stopped"
+                    )
+                    _retire(worker, leases, lease, wanted, poll_seconds, sleep, clock)
+    profiles = []
+    for threads, worker, leases, execution, stated, details, planned in prepared:
         runs = []
         for index, seed, repeat, spec, wanted, chain in planned:
             label = f"threads={threads} seed={seed} repeat={repeat}"
@@ -742,17 +934,20 @@ def measure(
                     continue
                 try:
                     held = worker.lookup(lease)
-                    if held is not None and (state is None or held.state not in FINAL):
-                        # A job the journal does not know, or one it holds as
-                        # ended that has not: not what was recorded.
-                        leases.exclude(lease, wanted, "its job is not the one recorded as ended")
-                        _confirm_stopped(worker, lease, wanted, poll_seconds, sleep, clock)
+                    if state == SETTLED and held is None:
+                        # Recorded as ended in time, and the worker holds
+                        # nothing. The lease is not used for another job.
+                        _retire(worker, leases, lease, wanted, poll_seconds, sleep, clock)
+                        continue
+                    if held is not None and not _as_recorded(leases, lease, wanted, held):
+                        # A job the journal does not know, one it holds as
+                        # ended that has not, or one recorded for another
+                        # specification: not what was recorded.
+                        _retire(worker, leases, lease, wanted, poll_seconds, sleep, clock)
                         continue
                     if held is None:
                         if made > RETRIES:
                             break  # enough new runs for one call; the last lost one stands
-                        made += 1
-                        fresh = True
                         # Written down before the job exists. Whatever ends
                         # this call from here on, a later one knows that the
                         # job was started and that nobody saw it end in time.
@@ -762,6 +957,14 @@ def measure(
                                 f"{lease}: the run could not be recorded as started "
                                 f"({unrecorded}); it was not started"
                             )
+                        if worker.lookup(lease) is not None:
+                            # Looked at once more now that the lease is
+                            # recorded: submitting would hand back whatever
+                            # job is there, and this call did not start it.
+                            _retire(worker, leases, lease, wanted, poll_seconds, sleep, clock)
+                            continue
+                        made += 1
+                        fresh = True
                         held = worker.submit(lease, spec)
                     problem = identity_problem(held, lease, wanted, None)
                     if problem is None:

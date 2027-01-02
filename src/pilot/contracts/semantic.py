@@ -366,12 +366,15 @@ def _underflows(mean: float, ratios: Sequence[Fraction]) -> bool:
     """Whether the gain of these cost ratios is too small for any positive double.
 
     The smallest positive double is one step. It is the nearest double of
-    every gain from half a step up, and of exactly half a step together
-    with zero, which is no gain. So a gain underflows when it lies below the
-    least gain for which one step is accepted, and that is decided on the
-    ratios, as the comparison itself is. ``math.exp`` cannot decide it: it
-    rounds the mean logarithm first, and returns zero for gains that are
-    above half a step.
+    the gains in the first rounding interval, from half a step to one and a
+    half steps, and of exactly half a step together with zero, which is no
+    gain. Above one and a half steps the nearest double is a larger one, and
+    ``_close_gain`` decides which statements pass. So a gain underflows when
+    it lies below the least gain for which one step is accepted: half a
+    step, less the allowance ``_ARITHMETIC`` that every midpoint carries.
+    That is decided on the ratios, as the comparison itself is.
+    ``math.exp`` cannot decide it: it rounds the mean logarithm first, and
+    returns zero for gains that are above half a step.
     """
     if math.exp(mean) >= _SMALLEST_NORMAL:
         return False  # nowhere near: no rounding of the mean reaches from here to the bottom
