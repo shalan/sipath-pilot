@@ -12,6 +12,7 @@ import copy
 import dataclasses
 import json
 import math
+import os
 from pathlib import Path
 
 import pytest
@@ -280,6 +281,26 @@ def test_r3_02_a_list_that_cannot_be_read_starts_nothing(tmp_path, content):
     with pytest.raises(calibrate.CalibrationError, match="cannot be read"):
         calibrate.measure(m, p, lambda _: w, poll_seconds=0.25)
     assert w.submissions == []
+
+
+def test_r3_02_an_exclusion_that_cannot_be_written_ends_the_call_after_the_stop(
+    tmp_path, monkeypatch
+):
+    real = os.replace
+
+    def refuse(source, target, **more):
+        if str(target).endswith(calibrate.EXCLUDED_FILE):
+            raise OSError(28, "No space left on device")
+        return real(source, target, **more)
+
+    monkeypatch.setattr(os, "replace", refuse)
+    m, p = short_step()
+    w, c = Counting(tmp_path, m, {"duration_polls": 1000, "wall_seconds": 0.5}), Clock()
+    with pytest.raises(calibrate.CalibrationError, match="could not be recorded"):
+        calibrate.measure(m, p, lambda _: w, poll_seconds=30, sleep=c.sleep, clock=c)
+    assert len(w.cancelled) == 1  # asked to stop all the same
+    assert len(w.submissions) == 1  # and nothing more was started
+    assert not list(tmp_path.glob(f".{calibrate.EXCLUDED_FILE}.*"))  # nothing half written
 
 
 def test_r3_02_a_stopped_job_that_will_not_stop_ends_the_next_call(tmp_path):
