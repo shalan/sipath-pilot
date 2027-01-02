@@ -18,6 +18,8 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
+from pilot.canonical import same_json
+
 # SiPath's verdict for a check -> the status a job report states.
 VERDICTS = {"passed": "pass", "failed": "fail"}
 
@@ -262,35 +264,6 @@ def _stored_problem(chain: Sequence[Mapping[str, Any]], graph: Mapping[str, Any]
         if not isinstance(chosen, Mapping) or not same_json(chosen.get("selected"), identifier):
             return f"step '{name}': the stored graph does not name this attempt as selected"
     return None
-
-
-def same_json(one: Any, other: Any) -> bool:
-    """Whether two values read from JSON are the same JSON value.
-
-    Python's own equality is not that: it takes ``True`` for 1 and ``False``
-    for 0, so a graph that records a seed as ``true`` would equal a report
-    of seed 1. Here true, false and null equal only themselves, a string
-    only a string, and a number only a number of the same value, in
-    whichever spelling (1 and 1.0 are one number). Objects are the same when
-    they have the same keys with the same values, arrays when they have the
-    same values in the same order. Anything that is not JSON equals nothing.
-    """
-    if one is None or other is None or isinstance(one, bool) or isinstance(other, bool):
-        return one is other
-    if isinstance(one, str) or isinstance(other, str):
-        return isinstance(one, str) and isinstance(other, str) and one == other
-    if isinstance(one, int | float) or isinstance(other, int | float):
-        return isinstance(one, int | float) and isinstance(other, int | float) and one == other
-    if isinstance(one, Mapping) or isinstance(other, Mapping):
-        return (
-            isinstance(one, Mapping)
-            and isinstance(other, Mapping)
-            and len(one) == len(other)
-            and all(key in other and same_json(value, other[key]) for key, value in one.items())
-        )
-    if isinstance(one, list) and isinstance(other, list):
-        return len(one) == len(other) and all(map(same_json, one, other))
-    return False
 
 
 def promoted(chain: Sequence[Mapping[str, Any]], flow: Sequence[str]) -> bool:

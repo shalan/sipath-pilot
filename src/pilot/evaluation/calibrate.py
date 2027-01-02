@@ -36,7 +36,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from pilot.canonical import FormatError, digest, strict_loads
+from pilot.canonical import FormatError, digest, integral, same_json, strict_loads
 from pilot.contracts import noise
 from pilot.contracts.manifest import execution_mismatch
 from pilot.contracts.registry import contract_identity
@@ -146,36 +146,63 @@ def fixture_of(
     }
 
 
+def _code_of(status: Any) -> str | None:
+    """The failure code a status states, if it is one. None if it states none or something else."""
+    code = getattr(status, "code", None)
+    return code if isinstance(code, str) and is_id(code) else None
+
+
 def _overran(status: Any, limit: float) -> bool:
     """Whether a job says of itself that it has run longer than the step limit."""
     used = status.costs.get("wall_seconds")
     return isinstance(used, int | float) and not isinstance(used, bool) and used > limit
 
 
-EXCLUDED_FILE = "calibration.excluded"
-"""Kept in the worker's own directory, beside its jobs: the leases whose jobs
-ran past the step limit. The name does not end in ``.json`` on purpose, so that
-no worker takes it for one of its job files."""
+LEASES_FILE = "calibration.leases"
+"""Kept in the worker's own directory, beside its jobs: what became of every
+lease a calibration started a job under. The name does not end in ``.json`` on
+purpose, so that no worker takes it for one of its job files."""
+
+OPEN, SETTLED, EXCLUDED, STOPPED = "open", "settled", "excluded", "stopped"
+"""What the journal says of a lease.
+
+``open``: a job is about to be started under it, or was. ``settled``: this
+code watched that job end within the step limit. ``excluded``: the job is
+never a sample. ``stopped``: excluded, and seen to have ended."""
 
 
-class _Excluded:
-    """The leases of a worker whose jobs ran past their time limit, kept across calls.
+class _Leases:
+    """What became of every lease of a worker's calibration runs, kept across calls.
 
-    A run that is stopped for its time may answer the stop with a success
-    and a short wall time. Within one call that answer is discarded. A later
-    call finds the same lease, and without a record it would find a finished
-    job that looks like any other. So the lease is written down before the
-    stop is asked for, in the directory the worker keeps its jobs in, and
-    every call reads that list first.
+    A job is a sample only if this code watched it end within its limit. That
+    cannot be told from the job afterwards: a run that was stopped for its
+    time may answer the stop with a success and a short wall time, and a run
+    nobody was watching may have taken any time at all. So eligibility is
+    recorded as it is established, and never inferred:
+
+    * a lease is written down as ``open`` before a job is started under it;
+    * it becomes ``settled`` only when the job has ended in time, in the call
+      that watched it from its start;
+    * it becomes ``excluded`` when the job passes its limit, before the stop
+      is asked for.
+
+    A later call uses a job only if its lease is ``settled``. A lease still
+    ``open`` then belongs to a call that ended before its job did, or before
+    it could write the outcome down; a job under a lease that is not in the
+    journal at all was started by nobody this journal knows. Neither is a
+    sample: the job is stopped if it still runs and the run is made anew.
+    A write that fails therefore never makes a sample: the lease just stays
+    as it was. Each state is one atomic replacement of the file.
 
     A worker without a directory of its own has nothing that outlasts a
-    call, so the list is kept for the call only.
+    call, so its journal lasts for the call only and nothing it finds from
+    before is used.
     """
 
     def __init__(self, worker: Any) -> None:
         root = getattr(worker, "root", None)
-        self.path = Path(root) / EXCLUDED_FILE if isinstance(root, str | Path) else None
-        self.leases: list[str] = []
+        self.path = Path(root) / LEASES_FILE if isinstance(root, str | Path) else None
+        self.entries: dict[str, dict[str, str]] = {}
         if self.path is None:
             return
         try:
@@ -184,21 +211,40 @@ class _Excluded:
             return
         except (OSError, FormatError):
             kept = None
-        if not isinstance(kept, list) or not all(isinstance(lease, str) for lease in kept):
+        if not isinstance(kept, dict) or not all(self._entry(entry) for entry in kept.values()):
             raise CalibrationError(
                 f"{self.path.name} in the worker's directory cannot be read, so which runs "
-                "passed their time limit is not known; nothing is started"
+                "ended within their time limit is not known; nothing is started"
             )
-        self.leases = kept
+        self.entries = kept
 
-    def __contains__(self, lease: str) -> bool:
-        return lease in self.leases
+    @staticmethod
+    def _entry(entry: Any) -> bool:
+        return (
+            isinstance(entry, dict)
+            and set(entry) == {"state", "spec"}
+            and entry["state"] in (OPEN, SETTLED, EXCLUDED, STOPPED)
+            and isinstance(entry["spec"], str)
+        )
 
-    def add(self, lease: str) -> str | None:
-        """Record a lease. Returns why it could not be written, or None."""
-        if lease in self.leases:
-            return None
-        self.leases.append(lease)
+    def state(self, lease: str) -> str | None:
+        return self.entries[lease]["state"] if lease in self.entries else None
+
+    def unsettled(self) -> list[tuple[str, str, str]]:
+        """The leases whose jobs are not known to have ended: lease, state and specification."""
+        return [
+            (lease, entry["state"], entry["spec"])
+            for lease, entry in self.entries.items()
+            if entry["state"] in (OPEN, EXCLUDED)
+        ]
+
+    def mark(self, lease: str, state: str, spec: str) -> str | None:
+        """Record the state of a lease. Returns why it could not be written, or None.
+
+        What is held in memory changes either way, so the call that could
+        not write goes on by what it knows.
+        """
+        self.entries[lease] = {"state": state, "spec": spec}
         if self.path is None:
             return None
         try:
@@ -206,7 +252,7 @@ class _Excluded:
             handle, name = tempfile.mkstemp(dir=self.path.parent, prefix=f".{self.path.name}.")
             try:
                 with os.fdopen(handle, "w", encoding="utf-8") as out:
-                    json.dump(self.leases, out)
+                    json.dump(self.entries, out)
                     out.flush()
                     os.fsync(out.fileno())
                 os.replace(name, self.path)
@@ -217,6 +263,36 @@ class _Excluded:
         except OSError as exc:
             return exc.strerror or type(exc).__name__
         return None
+
+    def exclude(self, lease: str, spec: str, why: str) -> None:
+        """Record that a lease's job is never a sample, or end the call."""
+        unrecorded = self.mark(lease, EXCLUDED, spec)
+        if unrecorded:
+            raise CalibrationError(
+                f"{lease}: {why}, but that could not be recorded ({unrecorded}); "
+                "nothing more is started"
+            )
+
+
+def _settle_earlier(
+    worker: Any, leases: _Leases, poll_seconds: float, sleep: Any, clock: Any, progress: Any
+) -> None:
+    """Deal with what earlier calls left unfinished, before anything is started.
+
+    Every lease the journal holds as ``open`` was left by a call that ended
+    before it saw the job end. It is excluded. Then every excluded job is
+    seen to have stopped, and asked to stop if it still runs. This is done
+    for all of them before the caller starts a single job, so that no new
+    run is ever made beside an old one that may still be running.
+    """
+    pending = leases.unsettled()
+    for lease, state, spec in pending:
+        if state == OPEN:
+            leases.exclude(lease, spec, "an earlier call did not see its job end")
+    for lease, _, spec in pending:
+        progress(f"{lease}: left unfinished by an earlier call; making sure it has stopped")
+        _confirm_stopped(worker, lease, spec, poll_seconds, sleep, clock)
+        leases.mark(lease, STOPPED, spec)  # only saves the next call the asking
 
 
 def _confirm_stopped(
@@ -229,34 +305,37 @@ def _confirm_stopped(
     still runs, and waited for at most ``STOP_SECONDS``. Anything else ends
     the call: nothing is started beside a job that may still run.
     """
-    held = worker.lookup(lease)
-    if held is None:
-        return
-    asked: float | None = None
-    job: str | None = None
-    while True:
-        problem = identity_problem(held, lease, wanted, job)
-        if problem is not None:
-            raise CalibrationError(
-                f"{lease}: its job ran past the time limit earlier, and the worker's answer "
-                f"about it is not about that job ({problem}); nothing more is started while "
-                "it may still run"
-            )
-        job = held.job
-        if held.state in FINAL:
+    try:
+        held = worker.lookup(lease)
+        if held is None:
             return
-        now = clock()
-        if asked is None:
-            asked = now
-            held = worker.cancel(job)
-        elif now - asked >= STOP_SECONDS:
-            raise CalibrationError(
-                f"{lease}: the job passed its time limit and has not stopped; "
-                "nothing more is started while it may still run"
-            )
-        else:
-            sleep(min(poll_seconds, asked + STOP_SECONDS - now))
-            held = worker.poll(job)
+        asked: float | None = None
+        job: str | None = None
+        while True:
+            problem = identity_problem(held, lease, wanted, job)
+            if problem is not None:
+                raise CalibrationError(
+                    f"{lease}: its job is not to be used, and the worker's answer about it "
+                    f"is not about that job ({problem}); nothing more is started while it "
+                    "may still run"
+                )
+            job = held.job
+            if held.state in FINAL:
+                return
+            now = clock()
+            if asked is None:
+                asked = now
+                held = worker.cancel(job)
+            elif now - asked >= STOP_SECONDS:
+                raise CalibrationError(
+                    f"{lease}: its job is not to be used and has not stopped; "
+                    "nothing more is started while it may still run"
+                )
+            else:
+                sleep(min(poll_seconds, asked + STOP_SECONDS - now))
+                held = worker.poll(job)
+    except WorkerError as exc:
+        raise CalibrationError(f"{lease}: {exc}") from None
 
 
 def setup_of(worker: Any) -> Any:
@@ -281,12 +360,21 @@ def _usable(task: Mapping[str, Any], run: Mapping[str, Any], limit: float) -> bo
     report = run.get("report")
     return (
         run.get("state") == "succeeded"
-        and not run.get("code")
+        and run.get("code") is None
         and not _too_long(run.get("wall_seconds"), limit)
         and report_problem(report) is None
         and not failed_checks(task, report)
-        and run.get("applied_seed") == run["seed"]
+        and same_json(run.get("applied_seed"), run["seed"])
     )
+
+
+def _whole(value: Any) -> int | None:
+    """A whole number a worker told of a run, or None for anything else it said there.
+
+    ``True`` is not the seed 1 and not one thread. What is not a whole number
+    is not recorded as one, and a run whose seed is not known is not usable.
+    """
+    return None if isinstance(value, bool) else integral(value)
 
 
 def _too_long(wall: Any, limit: float) -> bool:
@@ -308,19 +396,24 @@ def _profile(
         entry = {
             "index": run["index"],
             "seed": run["seed"],
-            "applied_seed": run.get("applied_seed"),
+            "applied_seed": _whole(run.get("applied_seed")),
             "repeat": run["repeat"],
             "job": run["job"],
             "state": run["state"],
             "usable": usable,
             "run": report["run"] if usable else run.get("run"),
-            "threads": run.get("threads"),
+            "threads": _whole(run.get("threads")),
             "wall_seconds": run.get("wall_seconds"),
             "report": digest(report) if report_problem(report) is None else None,
             "measurements": list(report["measurements"]) if usable else [],
         }
-        if run.get("code"):
-            entry["code"] = run["code"]
+        code = run.get("code")
+        if code is not None:
+            # Whatever stands there says the run is not to be used. What is
+            # recorded is a code: the one given if it is one, else that of a
+            # tool that answered with something it should not have.
+            known = isinstance(code, str) and is_id(code)
+            entry["code"] = code if known else "infrastructure.tool_error"
         listed.append(entry)
     derived = noise.derive(costs, resolution, plan, listed)
     for entry, gain in zip(listed, derived["gains"], strict=True):
@@ -358,7 +451,7 @@ def summarize(
         raise CalibrationError("; ".join(problems))
     costs = manifest["measurement"]["objective"]["costs"]
     setups = [raw.get("setup") for raw in profiles]
-    if any(setup != setups[0] for setup in setups):
+    if not all(same_json(setup, setups[0]) for setup in setups):
         raise CalibrationError("the thread profiles were not measured with the same setup")
     built, references = [], []
     for raw in profiles:
@@ -395,12 +488,18 @@ def summarize(
 
 
 def _differing(stated: Any, found: Any, prefix: str = "") -> list[str]:
-    """The members in which two setups differ, by name and never by value."""
+    """The members in which two setups differ, by name and never by value.
+
+    Compared as JSON (``same_json``): ``true`` is not 1, a member that is
+    absent is not one that is null, and 1 and 1.0 are one number.
+    """
     if isinstance(stated, Mapping) and isinstance(found, Mapping):
         out: list[str] = []
         for key in sorted(set(stated) | set(found)):
-            if stated.get(key) != found.get(key):
-                out += _differing(stated.get(key), found.get(key), f"{prefix}{key}.")
+            if key not in stated or key not in found:
+                out.append(f"{prefix}{key}")
+            elif not same_json(stated[key], found[key]):
+                out += _differing(stated[key], found[key], f"{prefix}{key}.")
         return out
     return [prefix.rstrip(".") or "setup"]
 
@@ -433,7 +532,7 @@ def binding_problems(
     # another revision, or of other schemas under the same number, can still
     # be read and validated as a record; it cannot stand behind a campaign
     # that runs under these.
-    if report["contracts"] != contract_identity():
+    if not same_json(report["contracts"], contract_identity()):
         problems.append(
             "the report was written under other contracts than the ones this version runs under"
         )
@@ -456,34 +555,34 @@ def binding_problems(
         )
     seeds = list(measurement["seeds"])
     plan = report["plan"]
-    if [plan["repeated_seed"], *plan["other_seeds"]] != seeds:
+    if not same_json([plan["repeated_seed"], *plan["other_seeds"]], list(seeds)):
         problems.append("the report was measured over other seeds than the manifest's")
     # Everything the fixture says is held to the manifest, also what another
     # member already implies. A report that contradicts itself about what it
     # measured stands behind nothing, whichever of its statements is the true one.
     expected = fixture_of(manifest, fixture["worker"], BASELINE, fixture["setup"])
-    if fixture["task"] != expected["task"]:
+    if not same_json(fixture["task"], expected["task"]):
         problems.append("the report was measured for another task")
-    if fixture["source"] != expected["source"]:
+    if not same_json(fixture["source"], expected["source"]):
         problems.append("the report names another design source than the task's")
-    if fixture["platform"] != expected["platform"]:
+    if not same_json(fixture["platform"], expected["platform"]):
         problems.append("the report was measured on another platform profile")
-    if fixture["config"] != expected["config"]:
+    if not same_json(fixture["config"], expected["config"]):
         problems.append(
             "the report was measured on another baseline than the campaign's: "
             "the campaign's baseline runs with no knob set"
         )
-    if fixture["scorer"] != dict(measurement["scorer"]):
+    if not same_json(fixture["scorer"], dict(measurement["scorer"])):
         problems.append("the report was measured for another scorer or scorer revision")
     objective = measurement.get("objective")
     if objective is None:
         problems.append("the manifest states no objective for the report to stand behind")
         return problems
-    if report["objective"] != [dict(wanted) for wanted in objective["costs"]]:
+    if not same_json(report["objective"], [dict(wanted) for wanted in objective["costs"]]):
         problems.append("the report was measured for another objective")
-    if report["resolution"] != dict(measurement["resolution"]):
+    if not same_json(report["resolution"], dict(measurement["resolution"])):
         problems.append("the report was measured at another reporting resolution")
-    if setup is not UNSET and fixture["setup"] != setup:
+    if setup is not UNSET and not same_json(fixture["setup"], setup):
         problems.append(
             "the report was measured with another worker setup; differing: "
             + ", ".join(_differing(fixture["setup"], setup))
@@ -569,9 +668,16 @@ def measure(
     config = dict(config or {})
     identity = digest(manifest)
     limit = float(manifest["measurement"]["timeouts"]["step_seconds"])
-    profiles = []
+    # Before anything is started, in any profile: what earlier calls left
+    # unfinished is excluded and seen to have stopped.
+    made_workers = []
     for threads in plan["threads"]:
         worker = workers(threads)
+        leases = _Leases(worker)
+        _settle_earlier(worker, leases, poll_seconds, sleep, clock, progress)
+        made_workers.append((threads, worker, leases))
+    profiles = []
+    for threads, worker, leases in made_workers:
         if getattr(worker, "seeded", True) is False:
             raise CalibrationError(
                 "the worker sets no parameter from the seed, so runs at different seeds "
@@ -582,8 +688,7 @@ def measure(
             raise CalibrationError(f"the worker did not come up with {threads} threads")
         stated = setup_of(worker)
         details = getattr(worker, "details", None)
-        excluded = _Excluded(worker)
-        runs = []
+        planned = []
         order = schedule(plan["repeated_seed"], plan["other_seeds"], plan["repeats"])
         for index, (seed, repeat) in enumerate(order):
             spec = JobSpec(
@@ -600,6 +705,27 @@ def measure(
                 }
             )
             tag = made_with.rpartition(":")[2][:12]
+            stem = f"cal-{tag}-t{threads}-s{seed}-r{repeat}"
+            chain = [stem + (f"-a{again}" if again else "") for again in range(LEASES)]
+            planned.append((index, seed, repeat, spec, wanted, chain))
+        # A job under one of these leases that the journal does not know was
+        # started by nobody this calibration can vouch for. All of them are
+        # found, excluded and stopped before the first run of the profile.
+        for _, _, _, _, wanted, chain in planned:
+            for lease in chain:
+                if leases.state(lease) is not None:
+                    continue
+                try:
+                    unknown = worker.lookup(lease)
+                except WorkerError as exc:
+                    raise CalibrationError(f"{lease}: {exc}") from None
+                if unknown is None:
+                    break  # where this run's leases end
+                leases.exclude(lease, wanted, "nothing records that its job ended in time")
+                _confirm_stopped(worker, lease, wanted, poll_seconds, sleep, clock)
+                leases.mark(lease, STOPPED, wanted)
+        runs = []
+        for index, seed, repeat, spec, wanted, chain in planned:
             label = f"threads={threads} seed={seed} repeat={repeat}"
             status: Any = None
             job: str | None = None
@@ -607,22 +733,35 @@ def measure(
             timed_out = False
             made = 0
             lease = ""
-            for again in range(LEASES):
-                lease = f"cal-{tag}-t{threads}-s{seed}-r{repeat}" + (f"-a{again}" if again else "")
+            for lease in chain:
                 job, timed_out, fresh = None, False, False
+                state = leases.state(lease)
+                if state not in (None, SETTLED):
+                    # Its job is never a sample, whatever it says now. It was
+                    # seen to have stopped before this profile started.
+                    continue
                 try:
-                    if lease in excluded:
-                        # Its job ran past the limit, in this call or an earlier
-                        # one. Nothing of it is ever used, whatever it says now,
-                        # and nothing is made while it may still run.
+                    held = worker.lookup(lease)
+                    if held is not None and (state is None or held.state not in FINAL):
+                        # A job the journal does not know, or one it holds as
+                        # ended that has not: not what was recorded.
+                        leases.exclude(lease, wanted, "its job is not the one recorded as ended")
                         _confirm_stopped(worker, lease, wanted, poll_seconds, sleep, clock)
                         continue
-                    held = worker.lookup(lease)
                     if held is None:
                         if made > RETRIES:
                             break  # enough new runs for one call; the last lost one stands
                         made += 1
                         fresh = True
+                        # Written down before the job exists. Whatever ends
+                        # this call from here on, a later one knows that the
+                        # job was started and that nobody saw it end in time.
+                        unrecorded = leases.mark(lease, OPEN, wanted)
+                        if unrecorded:
+                            raise CalibrationError(
+                                f"{lease}: the run could not be recorded as started "
+                                f"({unrecorded}); it was not started"
+                            )
                         held = worker.submit(lease, spec)
                     problem = identity_problem(held, lease, wanted, None)
                     if problem is None:
@@ -641,11 +780,11 @@ def measure(
                             last or _overran(held, limit) or now > deadline + WAKE_GRACE
                         ):
                             timed_out, asked = True, now
-                            progress(f"{label}: passed the step limit of {limit:g} s; stopping it")
-                            # Recorded before the stop is asked for: whatever the
-                            # stop finds, and whenever this process ends, the
-                            # lease stays excluded.
-                            unrecorded = excluded.add(lease)
+                            # Recorded first, then stopped, then said. Whatever
+                            # the stop finds, and whatever becomes of saying it,
+                            # the lease is excluded; and if it cannot be written
+                            # the lease stays open, which is no sample either.
+                            unrecorded = leases.mark(lease, EXCLUDED, wanted)
                             held = worker.cancel(job)
                             if unrecorded:
                                 raise CalibrationError(
@@ -653,6 +792,7 @@ def measure(
                                     f"stop, but that could not be recorded ({unrecorded}); "
                                     "nothing more is started"
                                 )
+                            progress(f"{label}: passed the step limit of {limit:g} s; stopped it")
                         elif asked is not None and now - asked >= STOP_SECONDS:
                             raise CalibrationError(
                                 f"{lease}: the job passed its time limit and has not stopped; "
@@ -678,33 +818,34 @@ def measure(
                 if problem is not None or timed_out:
                     break
                 if _overran(status, limit):
-                    # It ended, and by its own account after the limit. It was
-                    # not stopped in this call, so it is one of two things: a
-                    # run an earlier call stopped too late, which is made anew
-                    # like any stopped run, or one made just now, which stands.
+                    # It ended, and by its own account after the limit.
                     timed_out = True
-                    unrecorded = excluded.add(lease)
-                    if unrecorded:
-                        raise CalibrationError(
-                            f"{lease}: the job ran past its time limit, but that could not "
-                            f"be recorded ({unrecorded}); nothing more is started"
-                        )
+                    leases.exclude(lease, wanted, "the job ran past its time limit")
                     if fresh:
                         break
                     progress(f"{label}: ran past the step limit earlier; making it again")
                     continue
+                if fresh:
+                    # Watched from its start to its end, within the limit. Only
+                    # now may a later call use it, and only if this is written.
+                    unrecorded = leases.mark(lease, SETTLED, wanted)
+                    if unrecorded:
+                        raise CalibrationError(
+                            f"{lease}: the job ended in time, but that could not be recorded "
+                            f"({unrecorded}); nothing more is started"
+                        )
                 if status.state == "failed" and status.transient:
-                    progress(f"{label}: lost ({status.code})")
+                    progress(f"{label}: lost ({_code_of(status) or 'no code'})")
                     continue
                 if status.state == "cancelled":
-                    # Stopped by an earlier call at its limit, or by someone else. Made anew.
+                    # Stopped by someone else. Made anew.
                     progress(f"{label}: was stopped earlier; making it again")
                     continue
                 break
             if status is None:
                 raise CalibrationError(
-                    f"{label}: every lease of this run holds a job that ran past the time "
-                    "limit; nothing more is made for it"
+                    f"{label}: every lease of this run holds a job that is not to be used; "
+                    "nothing more is made for it"
                 )
             run: dict[str, Any] = {"index": index, "seed": seed, "repeat": repeat}
             if problem is not None:
@@ -716,6 +857,11 @@ def measure(
                 state, code, report = status.state, status.code, status.report
                 if state == "succeeded" and exit_kind(status.exit_code) not in ("absent", "clean"):
                     state, code, report = "failed", "infrastructure.tool_error", None
+                if code is not None and _code_of(status) is None:
+                    # A code that is not one. What it was meant to say is not
+                    # known, so the run is not a sample and nothing of it is kept.
+                    code, report = "infrastructure.tool_error", None
+                    state = "failed" if state == "succeeded" else state
                 if timed_out:
                     # Overdue, however it ended. A run that finished after its
                     # limit is not a sample: nothing of it is kept.
@@ -726,7 +872,7 @@ def measure(
                 run.update(
                     job=status.job,
                     state=state,
-                    code=code if isinstance(code, str) and is_id(code) else None,
+                    code=code,
                     run=told.get("run"),
                     threads=told.get("threads"),
                     wall_seconds=wall if isinstance(wall, int | float) else None,
