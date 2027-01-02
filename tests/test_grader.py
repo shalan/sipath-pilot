@@ -433,6 +433,23 @@ def test_a_second_grade_changes_nothing(run, store):
     assert store.count == count and objects(run) == before
 
 
+def test_a_grade_is_refused_when_another_command_wrote_to_the_ledger_meanwhile(run):
+    first, second = run.store(), run.store()
+    try:
+        source = simulated_artifacts(first)
+        grade(first, source, "development", at=AT)
+        count = first.count
+        with pytest.raises(GradeError, match="extended by another writer; run the") as refused:
+            grade(second, source, "final", at=LATER)
+        assert not refused.value.usage
+        assert len(first.events()) == count and list(replay(first.events()).final_grades) == [
+            "development"
+        ]
+    finally:
+        first.close()
+        second.close()
+
+
 def test_a_grade_interrupted_before_its_event_is_finished_by_the_same_call(
     run, store, monkeypatch, tmp_path
 ):
@@ -492,7 +509,12 @@ def test_the_command_grades_every_scope_once(tmp_path, capsys):
     assert "cost " in text and "already recorded" not in text
 
     assert main(["grade", str(root)]) == EXIT_OK
-    assert capsys.readouterr().out.count("already recorded; nothing was written") == 2
+    again = capsys.readouterr().out
+    assert again.count("already recorded; nothing was written") == 2
+    # A grade found recorded is printed as it was when it was made.
+    assert [line for line in again.splitlines() if line.startswith("cost")] == [
+        line for line in text.splitlines() if line.startswith("cost")
+    ]
     assert main(["grade", str(root), "--scope", "final"]) == EXIT_OK
     assert capsys.readouterr().out.count("already recorded") == 1
     store = CampaignStore.open(root)

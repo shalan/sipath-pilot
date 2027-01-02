@@ -37,8 +37,8 @@ def _say(store: CampaignStore, done: Graded) -> None:
         where = ", ".join(cost[m] for m in ("corner", "mode", "workload") if m in cost)
         name = f"{cost['metric']} ({where})" if where else cost["metric"]
         print(
-            f"{'cost':<10} {name}: baseline {cost['baseline']}, candidate {cost['candidate']} "
-            f"{cost['unit']}"
+            f"{'cost':<10} {name}: baseline {float(cost['baseline'])}, candidate "
+            f"{float(cost['candidate'])} {cost['unit']}"
         )
     for problem in done.unusable:
         print(f"{'missing':<10} {problem}")
