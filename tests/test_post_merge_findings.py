@@ -4655,19 +4655,33 @@ def test_42_the_worker_never_acts_on_a_saved_fault_it_would_refuse(tmp_path, fau
 
 
 @pytest.mark.parametrize(
-    ("state", "members"),
+    ("state", "fault", "members"),
     [
-        ("failed", {"code": "infrastructure.timeout", "transient": True, "exit_code": 7}),
-        ("cancelled", {"cancel_requested": True}),
+        # As an older version left them (review round 4 of pull request 41 holds a file to
+        # that): it failed a job only under a "fail" fault, with the outcome that fault
+        # names, and it cancelled a job under any fault, with no outcome.
+        (
+            "failed",
+            {
+                "kind": "fail",
+                "code": "infrastructure.timeout",
+                "transient": True,
+                "exit_code": 7,
+                "nonsense": 1,
+            },
+            {"polls": 1, "code": "infrastructure.timeout", "transient": True, "exit_code": 7},
+        ),
+        ("cancelled", {"kind": "check_fail"}, {"cancel_requested": True}),
     ],
 )
 def test_42_a_job_that_had_already_ended_badly_is_answered_as_it_was_saved(
-    tmp_path, state, members
+    tmp_path, state, fault, members
 ):
     worker = SimWorker(tmp_path / "worker", manifest(), {})
     _spec, status = a_job(worker)
     saved = json.loads(job_file(worker).read_text(encoding="utf-8"))
-    saved.update(state=state, fault={"kind": "check_fail", "attempt": "var.1"}, **members)
+    saved.update(state=state, fault={**fault, "attempt": "var.1"}, **members)
+    assert simulated._fault_problem(saved["fault"]) is not None
     job_file(worker).write_text(json.dumps(saved), encoding="utf-8")
     found = job_file(worker).read_bytes()
     answer = worker.poll(status.job)
@@ -4832,7 +4846,7 @@ def test_42_the_saved_fault_is_held_to_the_rule_for_a_supplied_one(tmp_path):
         assert not SimWorker._usable({**saved, "fault": entry}), fault
     assert SimWorker._usable({**saved, "fault": None})
     forget = {"kind": "forget", "attempt": "var.1"}
-    assert SimWorker._usable({**saved, "polls": 3, "state": "succeeded", "fault": forget})
+    assert SimWorker._usable({**saved, "polls": 3, "fault": forget})  # it only counts calls
 
 
 def test_42_the_engine_document_tells_the_two_repairs_apart():

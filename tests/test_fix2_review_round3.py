@@ -290,35 +290,40 @@ def test_r3_01_the_ordinary_failure_and_the_transient_one_are_as_they_were(tmp_p
 
 
 LEGACY = [
-    {"kind": "fail", "attempt": "base.0", "transient": True, "nonsense": 1},
-    {"kind": "measure", "attempt": "base.0", "metric": "cell_area"},  # without its value
-    {"kind": "check_fail", "attempt": "base.0"},  # without its check: #42
-    {"kind": "unmetered", "attempt": "base.0", "times": None},
+    # What a "fail" fault stated beside its members, which this version refuses. An older
+    # version read the members it knew and ended the job as they say (review round 4: the
+    # outcome a file states is the one its fault gives, so "transient" is stated there).
+    {"nonsense": 1},
+    {"hang": 0},  # not true or false, and not set either
+    {"check": "sta.setup"},  # a member of another kind
+    {"times": None},
 ]
 
 
-@pytest.mark.parametrize("fault", LEGACY, ids=lambda fault: str(sorted(fault))[:40])
+@pytest.mark.parametrize("more", LEGACY, ids=lambda more: str(sorted(more)))
 @pytest.mark.parametrize("transient", [True, False])
 def test_r3_01_an_unambiguous_failure_of_an_older_version_stays_as_it_was_saved(
-    tmp_path, fault, transient
+    tmp_path, more, transient
 ):
     """Its fault is one this version refuses, and the file is the job's own in all else."""
-    assert simulated._fault_problem(fault) is not None
     root = in_flight_on_disk(tmp_path)
     path, job = saved_job(root)
-    job = {**as_failed(job, transient), "transient": transient, "fault": fault}
+    job = {**as_failed(job, transient), "transient": transient}
+    job["fault"] = {**job["fault"], **more}
+    assert simulated._fault_problem(job["fault"]) is not None
     assert not SimWorker._usable(job)
     ledger = resumed(root, path, json.dumps(job))["events"]
     assert outcome(ledger) == ("failed", "infrastructure.tool_error", transient)
     assert ("base.0.r1" in dispatched(ledger)) is transient
 
 
-@pytest.mark.parametrize("fault", LEGACY[:2], ids=["a member more", "a member less"])
-def test_r3_01_and_that_failure_too_once_its_file_states_a_member_twice(tmp_path, fault):
+@pytest.mark.parametrize("more", LEGACY[:2], ids=["a member more", "a member mistyped"])
+def test_r3_01_and_that_failure_too_once_its_file_states_a_member_twice(tmp_path, more):
     """The exception is for a file that is otherwise the job's own. This one is not."""
     root = in_flight_on_disk(tmp_path)
     path, job = saved_job(root)
-    job = {**as_failed(job, True), "fault": fault}
+    job = as_failed(job, True)
+    job["fault"] = {**job["fault"], **more}
     ledger = resumed(root, path, appended(job, "false", "true"))["events"]
     one_tool_failure(ledger)
 
@@ -413,17 +418,28 @@ def test_r3_01_a_failure_that_is_the_job_s_own_is_answered_as_saved(tmp_path, tr
     """The direct controls: the ordinary failure, the transient one and the older version's."""
     _worker, spec, status, path, job = a_saved_failure(tmp_path, transient)
     older = {**job, "fault": {**job["fault"], "nonsense": 1}}
-    cancelled = {**job, "state": "cancelled", "cancel_requested": True}
-    for saved in (job, older, cancelled):
+    for saved in (job, older):
         path.write_text(json.dumps(saved), encoding="utf-8")
         given = answers(tmp_path, spec, status)
         assert all(answer == given[0] for answer in given)
         assert (given[0].state, given[0].code, given[0].transient, given[0].exit_code) == (
-            saved["state"],
+            "failed",
             "infrastructure.tool_error",
             transient,
             1,
         )
+    # Cancelled while it ran: a job that was stopped states no outcome (review round 4).
+    stopped = {name: value for name, value in older.items() if name not in simulated.OUTCOME}
+    stopped.update(polls=0, state="cancelled", cancel_requested=True)
+    path.write_text(json.dumps(stopped), encoding="utf-8")
+    given = answers(tmp_path, spec, status)
+    assert all(answer == given[0] for answer in given)
+    assert (given[0].state, given[0].code, given[0].transient, given[0].exit_code) == (
+        "cancelled",
+        None,
+        False,
+        None,
+    )
 
 
 def test_r3_01_the_rule_is_one_function_of_the_saved_job(tmp_path):
