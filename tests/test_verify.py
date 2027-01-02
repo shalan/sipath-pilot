@@ -12,6 +12,7 @@ does to its copy what a holder of the bundle could do.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import shutil
@@ -450,6 +451,50 @@ def test_a_grade_that_differs_from_its_verdict_is_named(bundle):
     bundle.reindex(lambda index: index["ledger"].update(head=events[-1]["digest"]))
     where = f"ledger.ndjson line {graded + 1} (event {graded}) /payload/level"
     failed(bundle.check(False), "integrity", where, "differs from the verdict")
+
+
+def regraded(bundle, change) -> int:
+    """Change the costs the first final grade states and seal the chain again."""
+    events = bundle.events
+    graded = next(e["sequence"] for e in events if e["kind"] == "final_grade")
+    payload = copy.deepcopy(events[graded]["payload"])
+    change(payload["costs"])
+    events[graded] = {**events[graded], "payload": payload}
+    events = rechained(events, graded)
+    bundle.write_events(events)
+    bundle.reindex(lambda index: index["ledger"].update(head=events[-1]["digest"]))
+    return graded
+
+
+def test_a_cost_the_carried_reports_do_not_give_is_named(bundle):
+    def better(costs):
+        assert len(costs) > 1
+        costs[1]["candidate"] = costs[1]["candidate"] / 2
+
+    graded = regraded(bundle, better)
+    where = f"ledger.ndjson line {graded + 1} (event {graded}) /payload/costs/1"
+    failed(bundle.check(False), "integrity", where, "is not what the carried reports")
+
+
+def test_a_grade_may_leave_a_cost_out(bundle):
+    regraded(bundle, lambda costs: costs.pop(0))
+    assert bundle.check(False).integrity.status == OK
+
+
+def test_costs_are_not_compared_where_a_report_is_withheld(tmp_path):
+    run = Campaign(tmp_path, manifest(), scripted(tmp_path / "s", [variant(0.6), STOP]))
+    run.run()
+    store = run.store()
+    try:
+        grade_campaign(store)
+        kept = export(store, tmp_path / "bundle", run.worker.artifact, withhold=["job_report"])
+    finally:
+        store.close()
+    bundle = Exported(kept.out, kept.review, kept.redaction)
+    assert bundle.check().verified
+    regraded(bundle, lambda costs: costs[0].update(candidate=costs[0]["candidate"] / 2))
+    # Nothing the bundle carries says otherwise: the withheld reports are unverified.
+    assert bundle.check(False).integrity.status == OK
 
 
 def test_a_history_no_controller_writes_is_named(bundle):

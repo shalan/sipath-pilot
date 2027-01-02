@@ -18,6 +18,9 @@ Three things are reported separately.
     verdict qualifies against the manifest and says what the final grade
     that cites it says. Every included file has the length and the digest the
     index states, and the directory holds no file the index does not list.
+    Each cost a final grade at level L0 states is the one the carried job
+    reports of the baseline and of the candidate give; where one of the two
+    reports is withheld, the costs are not compared.
 
 ``anchor``
     The bundle is the one that was exported. A review record, kept where the
@@ -54,7 +57,8 @@ from pilot.canonical import DIGEST_PREFIX, FormatError, digest, strict_loads
 from pilot.contracts import Issue, check_record, qualify_verdict
 from pilot.contracts.evidence import anchor_mismatch, bundle_gaps, verify_chain
 from pilot.contracts.registry import contract_identity
-from pilot.controller.state import LedgerError, replay
+from pilot.controller.grade import cost
+from pilot.controller.state import LedgerError, State, replay
 
 OK = "ok"
 FAILED = "failed"
@@ -345,7 +349,53 @@ def _integrity(root: Path, index: dict[str, Any]) -> _Held:
         name = found.relative_to(root).as_posix()
         if name not in listed:
             raise _Bad(name, "is in the bundle and not listed in the index")
+    _costs(root, index, manifest, state, events, verdicts)
     return _Held(root, index, events, verdicts, len(listed))
+
+
+def _costs(
+    root: Path,
+    index: dict[str, Any],
+    manifest: dict[str, Any],
+    state: State,
+    events: list[dict[str, Any]],
+    verdicts: dict[str, tuple[str, dict[str, Any]]],
+) -> None:
+    """Hold the costs of each final grade at level L0 to the carried job reports.
+
+    An L0 grade recomputes from the stored reports, so the bundle holds all
+    it takes to compute its costs again. A grade may leave a cost out; one it
+    states must be the one the reports give. A grade whose checks were asked
+    above L0 took its costs from a rerun, which is not repeated here.
+    """
+    carried = {entry["digest"]: entry["path"] for entry in index["artifacts"] if "path" in entry}
+    for position, event in enumerate(events):
+        if event["kind"] != "final_grade" or event["payload"]["verdict"] not in verdicts:
+            continue
+        verdict = verdicts[event["payload"]["verdict"]][1]
+        if any(check["requested"] != "L0" for check in verdict["checks"]):
+            continue
+        reports = []
+        for attempt in (state.baseline, event["attempt"]):
+            path = carried.get(state.attempts[attempt].report)
+            if path is not None:
+                report = _parse(_read(root, path), path)
+                _first(check_record(report, "pilot.job-report/v1"), path)
+                reports.append(report)
+        if len(reports) != 2:
+            continue  # A report is withheld: declared, unverified, and counted as such.
+        given = []
+        for wanted in manifest["measurement"]["objective"]["costs"]:
+            before, after = cost(reports[0], wanted), cost(reports[1], wanted)
+            if before is not None and after is not None:
+                given.append({**wanted, "baseline": before, "candidate": after})
+        for number, stated in enumerate(event["payload"]["costs"]):
+            if stated not in given:
+                raise _Bad(
+                    f"{_event(index, position, event['sequence'])} /payload/costs/{number}",
+                    "is not what the carried reports of the baseline and of the candidate "
+                    "give for that cost",
+                )
 
 
 def _event(index: Mapping[str, Any], position: int, sequence: Any = None) -> str:

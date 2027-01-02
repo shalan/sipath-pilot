@@ -65,7 +65,7 @@ cost       effective_period (ss_100C_1v60, func): baseline 6.146, candidate 5.98
 cost       cell_area: baseline 1690.37, candidate 1702.1 um^2
 ```
 
-`pilot verify` holds a grade to its verdict afterwards, from the bundle alone: the grade states the scope, the level and the eligibility its verdict states ([`docs/bundle.md`](bundle.md)).
+`pilot verify` holds an L0 grade to this afterwards, from the bundle alone: the grade states what its verdict states, and each cost it states is the one the carried job reports give ([`docs/bundle.md`](bundle.md)).
 
 ## Once, and resumable
 

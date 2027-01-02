@@ -126,6 +126,7 @@ Checked in this order, stopping at the first fault:
 | The candidate is the attempt the ledger nominates, with its lineage. | `bundle.json /candidate/...` |
 | Each verdict has the digest the index names, qualifies against the manifest, grades the candidate and is cited by a final grade. The grade states the scope, level and eligibility the verdict states. | the verdict's path, `bundle.json /verdicts/N`, or the event's `/payload/level` |
 | Every included file is there, inside the bundle, with the length and the SHA-256 the index states. | the file's path |
+| Each cost a final grade at level L0 states is the one the carried job reports of the baseline and of the candidate give for it. A grade may leave a cost out. Where one of the two reports is withheld, the costs are not compared. | the event's `/payload/costs/N` |
 | The directory holds no file the index does not list. | the file's path |
 
 ### Anchor: the bundle is the one that was exported
@@ -186,7 +187,7 @@ The round trip is there as well: a campaign is run, graded and exported through 
 - **A replaced field is not checked.** A redaction record with a `field` entry fails the anchor. Nothing writes one.
 - **Cited records are checked by digest, not all by schema.** Job reports and results are held to their contract before their artifact lists are read. An observation, a proposal or a reply is the bytes the chain cites and no more.
 
-- **The grade a bundle carries is an L0 grade.** An export needs a `final_grade` event and the verdict it cites, which `pilot grade` writes ([`docs/grader.md`](grader.md)). Verification does not decide the checks again: that a verdict's statuses follow from its evidence is the grader's statement.
+- **The grade a bundle carries is an L0 grade.** An export needs a `final_grade` event and the verdict it cites, which `pilot grade` writes ([`docs/grader.md`](grader.md)). Verification recomputes the costs of such a grade from the carried reports. It does not decide the checks again: that a verdict's statuses follow from its evidence is the grader's statement.
 - **Only artifacts are withheld.** A restricted export replaces no field of a record. The redaction contract allows field entries; nothing writes one.
 - **One scope.** Every bundle has the scope `candidate`. `phase` and `release` bundles belong to later phases.
 - **Artifacts are read whole into memory.** That is adequate for the Phase A fixtures and not for a large layout.
