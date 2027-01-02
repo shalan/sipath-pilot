@@ -292,12 +292,13 @@ Phase A was approved as four increments and is finished that way. From Phase B o
 - **It is a draft while it is written**, from its first push. The reviewer's [early looks](#an-early-look-at-a-draft) are how the author hears of a problem before the handover; they stay advice.
 - **The handover is the `ready` comment**, posted with `review:requested` once the phase is complete and CI passes. It says what became of each early point. Round 1 is the review of the whole phase, and [the round limit](#the-round-limit-and-the-authors-decision) holds as for any pull request.
 - **While it is in review the author writes the next phase**, as [the next increment, started early](#the-next-increment-started-early): a draft cut from the head of the phase in review, one phase ahead and no more. Answering a verdict comes first.
+- **A phase the owner approves in part is handed over in those parts.** When the owner approves a phase without something its deliverable needs, such as Phase B without paid or model runs, the approved part is one pull request, complete for what was approved, and its description names what is deferred and why. What was deferred is a pull request of its own after the owner approves it. The author does not split a phase further on its own.
 - **This rule approves nothing.** It says how an approved phase is delivered. No phase starts without the owner's approval of that phase, early or not, and a paid run, endpoint access, a budget or a private design is approved separately, as the plan says. Where the plan makes part of a phase wait for a decision taken on the phase before it, that part waits for the decision; what does not depend on it may be written.
 - **A finding after the merge** is still fixed in its own pull request, and a workflow change still has its own.
 
 ## Contract changes
 
-The record contracts in `schemas/v1` are provisional until the Phase A acceptance report. A pull request that changes a schema also adds a revision entry, as [`docs/contracts.md`](docs/contracts.md#revisions-while-v1-is-provisional) describes, and lists the change in its description. CI fails if a schema changes without one.
+The record contracts in `schemas/v1` are provisional until the Phase B acceptance report: Phase B adds records, and the owner decided on 2027-01-02 not to freeze v1 before them. A pull request that changes a schema also adds a revision entry, as [`docs/contracts.md`](docs/contracts.md#revisions-while-v1-is-provisional) describes, and lists the change in its description. CI fails if a schema changes without one.
 
 ## Upstream gaps
 
