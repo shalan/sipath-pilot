@@ -114,14 +114,26 @@ def _settings(config: Mapping[str, Any]) -> dict[str, Any]:
             f"unknown settings: the worker reads only {', '.join(sorted(SETTINGS))}; "
             f"{unknown} other{'s were' if unknown > 1 else ' was'} given"
         )
+    # What no process can be started with is refused here, before anything
+    # is made: a word or an environment entry with a NUL character, an
+    # environment name that is empty or holds '=', a program that is not a
+    # file that can be run. Whether the program then speaks MCP is found out
+    # by starting it, and is a failure of the run, not of the settings.
     server = config.get("server")
     if not isinstance(server, list) or not server or not all(isinstance(s, str) for s in server):
         raise SettingsError("'server' must be the command that starts SiPath's MCP server")
+    if not server[0] or any("\0" in word for word in server):
+        raise SettingsError(
+            "'server' must be a command that can be started: its first word names the "
+            "program, and no word holds a NUL character"
+        )
     program = shutil.which(server[0]) if os.sep not in server[0] else os.path.abspath(server[0])
-    if program is None or not os.path.exists(program):
-        raise SettingsError("the program that 'server' names first was not found")
+    if program is None or not os.path.isfile(program) or not os.access(program, os.X_OK):
+        raise SettingsError(
+            "the program that 'server' names first was not found, or is not a file that can be run"
+        )
     design = config.get("design")
-    if not isinstance(design, str) or not design:
+    if not isinstance(design, str) or not design or "\0" in design:
         raise SettingsError("'design' must name a SiPath example or a design file")
     if os.sep in design or design.endswith((".yaml", ".yml", ".json")):
         design = os.path.abspath(design)
@@ -145,6 +157,11 @@ def _settings(config: Mapping[str, Any]) -> dict[str, Any]:
         isinstance(k, str) and isinstance(v, str) for k, v in extra.items()
     ):
         raise SettingsError("'env' must map names to strings")
+    if any(not name or "=" in name or "\0" in name + value for name, value in extra.items()):
+        raise SettingsError(
+            "'env' must hold entries a process can be started with: a name is not empty "
+            "and holds no '=', and neither a name nor a value holds a NUL character"
+        )
     coverage = config.get("min_activity_coverage", 1.0)
     if not isinstance(coverage, int | float) or isinstance(coverage, bool) or not 0 < coverage <= 1:
         raise SettingsError("'min_activity_coverage' must be above 0 and at most 1")
@@ -666,7 +683,9 @@ class SiPathWorker:
             listed = client.call("list_designs", {}, call)
             known = listed.get("designs") if isinstance(listed, Mapping) else None
             if not isinstance(known, Mapping) or design not in known:
-                raise WorkerError(f"SiPath lists no design '{design}'", transient=False)
+                raise WorkerError(
+                    "SiPath lists no design of the name that 'design' gives", transient=False
+                )
         opened = client.call("open_run", {"design": design, "workdir": str(run_dir)}, call)
         if not isinstance(opened, Mapping) or not isinstance(opened.get("run_id"), str):
             raise WorkerError("open_run returned no run", transient=False)
@@ -675,7 +694,9 @@ class SiPathWorker:
             raise WorkerError("the design has no flow", transient=False)
         through = settings["through"]
         if through is not None and through not in flow:
-            raise WorkerError(f"the flow has no step '{through}'", transient=False)
+            raise WorkerError(
+                "the design's flow has no step of the name that 'through' gives", transient=False
+            )
         steps = flow[: flow.index(through) + 1] if through else list(flow)
         schemas = client.call("describe_step", {}, call)
         problems = mapping.knob_problems(
