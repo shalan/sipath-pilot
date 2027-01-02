@@ -288,9 +288,22 @@ The report cannot cite the manifest that cites it. It records the digests of the
 
 An unknown setting is refused.
 
+## Running an attempt's checks again
+
+The final grade at level L1 asks the worker to run the nominated attempt's checks again ([`docs/grader.md`](grader.md#what-level-l1-means-here)). The worker interface has an optional capability for that, `Regrader` in `src/pilot/workers/base.py`: `regrade_refusal` says whether an attempt can be regraded and runs nothing, `regrade` does it and hands back a job report of the rerun, the level each check reached, the engine, and the files that are its evidence. A worker without the two methods is graded at L0. The SiPath worker's implementation is `src/pilot/workers/sipath/regrade.py`, a module of its own beside the worker: it starts its own server process and touches no job.
+
+| | |
+| --- | --- |
+| Where it runs | `<worker>/regrades/<job directory>-<random>/`, with `tail` for the fork of the attempt's run and `head` for the new run of the first step. The directory is removed when the regrade ends, however it ends. |
+| What it reads | The job directory of the attempt: `report.json`, `job.json` and the run. Nothing in it is written. |
+| What it needs of the server | The tools of a job and `fork_run`. |
+| Time | Each step that is run again is bounded by `timeouts.probe`, as the probe's step is. A step that does not end in time is asked to stop, the server and the containers of both runs are ended, and nothing is recorded. |
+| Containers | A regrade ends the tool containers of its two run directories and confirms that none is left. If that cannot be confirmed the regrade fails, and nothing is recorded. |
+| Paths | The files kept as evidence have the regrade's directory, the attempt's run, the worker's directory and the home directory replaced by `<regrade>`, `<run>`, `<worker>` and `<home>`. Paths of the SiPath installation and of the PDK stay as SiPath wrote them. |
+
 ## Tests
 
-The worker is tested without any EDA tool against `tests/support/fake_sipath.py`, a stand-in MCP server that speaks the same protocol with the answer shapes recorded from SiPath. It runs nothing, and it can misbehave on request: hang, ignore a cancellation, die mid-step, fail a step, refuse a tool, change its flow or its provenance, raise a density. That is what CI runs.
+The worker is tested without any EDA tool against `tests/support/fake_sipath.py`, a stand-in MCP server that speaks the same protocol with the answer shapes recorded from SiPath. It runs nothing, and it can misbehave on request: hang, ignore a cancellation, die mid-step, fail a step, refuse a tool, change its flow or its provenance, raise a density, write another layout the second time, record an input as not verified. It reopens and forks a recorded run as SiPath does, and refuses to fork one whose files changed. That is what CI runs.
 
 The worker lists and stops tool containers through the Docker CLI. Every test except the live ones runs with a stand-in `docker` first on `PATH` (`tests/conftest.py`), which lists nothing unless a test says otherwise. The tests need no Docker daemon, cannot stop a real container, and can script a listing or a stop that fails.
 
@@ -346,6 +359,10 @@ None of these blocks Phase A. Each is recorded as an issue labelled `upstream-ga
 | SiPath adjusts a parameter it cannot honour without reporting it as such. | The worker compares asked, recorded and used values for the parameters it knows an echo metric for. Only `place.density` has one. | #28 |
 | No CPU time per attempt. | `cpu_seconds` is unreported, and a CPU-time budget is refused. | #29 |
 | The MCP server goes on running a step after its client disconnects. | The runner ends the server's process group and the run's containers itself. | #29 |
+| `fork_run` refuses a run that records an input SiPath could not verify, and every run on IHP SG13G2 records four rule deck files so. | No L1 grade on IHP: the checks cannot be run again on the stored layout. | not filed yet |
+| No tool runs the equivalence check again on a stored netlist; it is part of the synthesis step. | A regrade runs synthesis again from the frozen inputs and holds its netlist to the digest the run recorded. | not filed yet |
+| The GDS writer stamps the time into the stream. | Two streams of one layout differ, so a regrade compares the DEF and the netlist and not the GDS. | not filed yet |
+| An attempt graph records absolute paths, and a run that was copied cannot be forked. | An L1 grade needs the run where it was made; it cannot be made from a bundle. | not filed yet |
 
 ## Known limitations
 
@@ -370,5 +387,6 @@ None of these blocks Phase A. Each is recorded as an issue labelled `upstream-ga
 - **The other corroboration is by name and content, not by role.** The worker shows that files with the task's digests were among the run's inputs. SiPath does not say which input was the RTL and which the constraints.
 - **Job directories are kept.** About 26 MB per GCD8 job. Nothing is cleaned up, because a campaign's evidence must not depend on a cleanup having been correct.
 - **Readable reports are filtered by location only.** Paths of this machine are replaced. Nothing else in a tool report is redacted. Phase A runs public designs.
-- **No independent regrade.** The checks are SiPath's own verdict. Regrading them independently is PR A4.
+- **The regrade uses SiPath's own engines.** `pilot grade` runs the nominated attempt's checks again in a new server process on the stored layout (L1), on SKY130. It is the same tools deciding again, not a second engine, and it is not available on IHP SG13G2 (the upstream gap above).
+- **A regrade's evidence still names where SiPath and the PDK are installed.** Only the paths of the campaign, the worker and the home directory are replaced.
 - **A restarted policy still loses its search position**, as described for the engine.

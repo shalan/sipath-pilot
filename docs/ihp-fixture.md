@@ -82,7 +82,7 @@ The two values of the objective were the same in both runs. The manifest built t
 - **Not calibrated.** One run was made. The noise floor of the two costs is not measured, so the task cites no tolerance report and its results cannot be ranked yet. A calibration and a campaign with a policy are part of the recorded runs PR A4 still owes.
 - **Whether the knob moves the objective is not known.** The task allows `place.density`, as on SKY130. On a design of 698 cells at a utilization of 0.23 its effect on area and wirelength may be below the noise floor, in which case every proposal is neutral. That is acceptable for a portability fixture and will be stated with the runs.
 - **The platform profile is held to the run in what it states.** The worker's probe compares the profile's PDK, release, decks and the named library and rule files with what SiPath resolved, on either platform ([`docs/sipath-worker.md`](sipath-worker.md#the-platform-is-the-manifests)). An IHP design under a SKY130 profile is refused before a campaign directory exists, and the reverse. The four rule decks the two IHP decks include are inputs of the run and are held from job to job; the profile states the two top-level decks.
-- **An independent regrade is not yet possible in place.** SiPath refuses to fork a run of this design, which is how a signoff would be repeated on the stored layout. How the fixture is graded above L0 is decided with the grader.
+- **The final grade is an L0 grade.** SiPath refuses to fork a run of this design, which is how the checks are run again on the stored layout: every run on this PDK records four rule deck files as inputs it could not verify. `pilot grade` therefore grades an IHP campaign from its stored reports, says why it did not ask higher, and refuses `--level L1` with that reason before anything is written ([`docs/grader.md`](grader.md#which-level-is-asked)). Running the whole flow again is not offered as a regrade: it would be another run.
 
 ## Upstream gaps
 
@@ -92,4 +92,4 @@ Each is for a report against SiPath. None is filed yet, and none blocks the fixt
 | --- | --- |
 | A design without a synthesis step records no clock period. | No `clock_period` or `effective_period` on this fixture. |
 | The image qualification record does not cover `ihp-sg13g2`. | The limitation above. |
-| `fork_run` is refused for this design. | No regrade in place, as above. |
+| `fork_run` is refused for a run that records an unverified input, which every run on this PDK does. | No grade above L0, as above. |

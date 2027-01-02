@@ -73,6 +73,8 @@ That is what makes the command repeatable. It does three things, and each can be
 
 The command refuses, and changes nothing, when the campaign has no final grade yet. It refuses as well when the campaign's store no longer holds an object an event cites, and names the event.
 
+Two more refusals leave the campaign and the destination untouched, with exit status 1. The ledger was frozen under another contract revision or digest than this build implements: an export appends an event, and a ledger is extended under its own revision only ([`docs/engine.md`](engine.md)), which is compared before the ledger is replayed. And an artifact is kept by the worker and could not be read: a bundle that declared it withheld would say so for good, so nothing is written and the command can be run again. An artifact the worker does not keep is declared withheld as before.
+
 ### Nothing the export did not write is written over
 
 Where the command is told to write is checked before it reads the campaign, and what is already there is checked before it writes anything. Each refusal leaves every file as it was and appends nothing; the exit status is 2.
@@ -91,7 +93,7 @@ The staging directory is `.OUT.staging-<random>` beside `OUT`. The export makes 
 
 ### One command at a time
 
-`pilot export` and `pilot grade` hold the campaign directory from before they read the ledger until they have written the last thing: for an export, the review record. A second export or grade of the same campaign is refused at once with exit status 4. It reads nothing and writes nothing, in the campaign or beside the bundle, and the first command is not disturbed. Run it again when the first has ended.
+`pilot export` and `pilot grade` hold the campaign directory from before they read the ledger until they have written the last thing: for an export, the review record; for a grade, the event of the last scope it grades, so a grade of two scopes is one hold. A second export or grade of the same campaign is refused at once with exit status 4. It reads nothing and writes nothing, in the campaign or beside the bundle, and the first command is not disturbed. Run it again when the first has ended.
 
 The hold is an advisory lock (`flock`) on the campaign directory itself. It ends with the process that has it, so nothing is left to clear after a crash. It excludes commands on one machine that see the same directory; it is not a lock across machines on a shared file system that does not carry `flock`.
 
@@ -147,8 +149,10 @@ Checked in this order, stopping at the first fault:
 | The events are a history a controller writes: they replay. | the event that cannot follow the ones before it |
 | The candidate is the attempt the ledger nominates, with its lineage. | `bundle.json /candidate/...` |
 | Each verdict has the digest the index names, qualifies against the manifest, grades the candidate and is cited by a final grade. The grade states the scope, level and eligibility the verdict states. | the verdict's path, `bundle.json /verdicts/N`, or the event's `/payload/level` |
+| Each verdict names the run, the attempt graph and the artifacts that the carried job report of the nominated attempt states, one for one. Where that report is withheld, they are not compared. | the verdict's path and `/candidate/run`, `/candidate/graph` or `/candidate/artifacts/N` |
 | Every included file is there, inside the bundle, with the length and the SHA-256 the index states. A link that leads outside the bundle, to itself or nowhere is a fault like any other. | the file's path |
-| Each cost a final grade at level L0 states is the one the carried job reports of the baseline and of the candidate give for it. A grade may leave a cost out. Where one of the two reports is withheld, the costs are not compared. | the event's `/payload/costs/N` |
+| Each cost a final grade states is the one the carried job reports give for it. For a grade whose verdict asks every check at L0, those are the stored reports of the baseline and of the candidate. For a grade asked above L0, the candidate's side is what a report of the rerun gives: a job report that one of the verdict's checks cites **and that check reached above L0**. A verdict that asks a check above L0 and cites no such report has no measurement of a rerun, and a cost its grade states is refused: a request alone does not change what the costs are held to. The baseline's side is its stored report's at every level. A grade may leave a cost out. Where a report the comparison needs is withheld, the costs are not compared. | the event's `/payload/costs/N` |
+| Each term of a verdict's score is a cost its final grade states: same baseline, candidate and unit. | the verdict's path and `/score/<term>` |
 | The directory holds no file the index does not list. | the file's path |
 
 ### Anchor: the bundle is the one that was exported
@@ -207,9 +211,9 @@ The round trip is there as well: a campaign is run, graded and exported through 
 - **One contract revision.** A bundle is verified by a build that holds the revision it was written under. While v1 is provisional, a bundle of another revision is refused at `bundle.json /contracts`.
 - **Full intervals only.** The contract allows a `segment`; the exporter writes none and the verifier refuses one.
 - **A replaced field is not checked.** A redaction record with a `field` entry fails the anchor. Nothing writes one.
-- **A reply and a read are checked by digest only.** Every other record an event cites is held to the contract of the member that cites it. That a record of the right kind says the right thing is not checked here, beyond the costs of an L0 grade.
+- **A reply and a read are checked by digest only.** Every other record an event cites is held to the contract of the member that cites it. That a record of the right kind says the right thing is not checked here, beyond the costs of a grade and the identity of its candidate.
 
-- **The grade a bundle carries is an L0 grade.** An export needs a `final_grade` event and the verdict it cites, which `pilot grade` writes ([`docs/grader.md`](grader.md)). Verification recomputes the costs of such a grade from the carried reports. It does not decide the checks again: that a verdict's statuses follow from its evidence is the grader's statement.
+- **A grade is recomputed, not repeated.** An export needs a `final_grade` event and the verdict it cites, which `pilot grade` writes at L0 or at L1 ([`docs/grader.md`](grader.md)). Verification recomputes the costs of the grade from the carried reports, and for an L1 grade from the carried report of the rerun. It runs no tool, and it does not decide the checks again: that a verdict's statuses follow from its evidence is the grader's statement. The files of a rerun that a verdict cites are carried as `evidence` and held to their digests; what SiPath wrote in them is not interpreted here.
 - **Only artifacts are withheld.** A restricted export replaces no field of a record. The redaction contract allows field entries; nothing writes one.
 - **One scope.** Every bundle has the scope `candidate`. `phase` and `release` bundles belong to later phases.
 - **Artifacts are read whole into memory.** That is adequate for the Phase A fixtures and not for a large layout.
