@@ -4822,14 +4822,17 @@ def test_42_the_controller_stops_for_such_a_file_and_starts_nothing(tmp_path, ca
 
 def test_42_the_saved_fault_is_held_to_the_rule_for_a_supplied_one(tmp_path):
     """One rule: what ``--worker-config`` would refuse is what a job file is not trusted with."""
+    worker = SimWorker(tmp_path / "worker", manifest(), {})
+    a_job(worker)
+    saved = json.loads(job_file(worker).read_text(encoding="utf-8"))  # a job, whole
     for fault in REFUSED_NOW:
         entry = {**fault, "attempt": "var.1"}
         assert simulated._fault_problem(entry) is not None, fault
         assert simulated.settings_problem({"faults": [entry]}, manifest()) is not None, fault
-        assert not SimWorker._usable({"polls": 0, "state": "running", "fault": entry}), fault
-    assert SimWorker._usable({"polls": 0, "state": "running", "fault": None})
+        assert not SimWorker._usable({**saved, "fault": entry}), fault
+    assert SimWorker._usable({**saved, "fault": None})
     forget = {"kind": "forget", "attempt": "var.1"}
-    assert SimWorker._usable({"polls": 3, "state": "succeeded", "fault": forget})
+    assert SimWorker._usable({**saved, "polls": 3, "state": "succeeded", "fault": forget})
 
 
 def test_42_the_engine_document_tells_the_two_repairs_apart():
@@ -5028,7 +5031,8 @@ def test_43_the_bounds_the_optimum_the_defaults_and_the_noise_are_checked_togeth
     assert (problem is None) is usable, problem
     if not usable:
         assert "the simulated costs could exceed 1000000000000000" in problem
-        assert '"place.density"' in problem
+        # Noise that is too much by itself is said to be that, and no knob is to blame.
+        assert '"place.density"' in problem or "even with every knob at its optimum" in problem
         with pytest.raises(worker_base.SettingsError):
             SimWorker(tmp_path / "worker", record, settings)
         return
