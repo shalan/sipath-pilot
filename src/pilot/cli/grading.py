@@ -9,12 +9,14 @@ from pathlib import Path
 from typing import Any
 
 from pilot.cli import campaign
+from pilot.controller.hold import Unheld
 from pilot.controller.store import CampaignStore, StoreError
 from pilot.evaluation.grader import LEVEL, Graded, GradeError, grade, scopes
 
 EXIT_OK = 0
 EXIT_INVALID = 1
 EXIT_USAGE = 2
+EXIT_STOPPED = campaign.EXIT_STOPPED
 
 
 def _fail(message: str, status: int) -> int:
@@ -73,6 +75,11 @@ def _grade(args: argparse.Namespace) -> int:
                 done = grade(store, worker.artifact, scope)
             except GradeError as exc:
                 return _fail(f"{args.dir}: {exc}", EXIT_USAGE if exc.usage else EXIT_INVALID)
+            except Unheld as exc:
+                return _fail(
+                    f"stopped: {exc}\nrun the same command again when the other one has ended",
+                    EXIT_STOPPED,
+                )
             _say(store, done)
     finally:
         store.close()
@@ -97,7 +104,8 @@ def add_commands(commands: Any) -> None:
         "Exit status: 0 graded, whatever the verdict says; 1 the campaign's ledger or store "
         "cannot be used, which includes a stored report that is gone or changed; 2 usage, "
         "which includes a campaign with no nomination, one that nominated nothing and a "
-        "scope the campaign does not permit.",
+        "scope the campaign does not permit; 4 another grade or export is at work on the "
+        "campaign, and nothing was read or written.",
     )
     out.add_argument("dir", metavar="DIR")
     out.add_argument(

@@ -10,14 +10,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import sys
+import threading
 from pathlib import Path
 
 import pytest
 
 from pilot.bundle import INDEX, LEDGER, MANIFEST, lineage
+from pilot.bundle import export as exporting
 from pilot.bundle.export import ExportError, export, redaction_path, review_path
+from pilot.bundle.verify import verify
 from pilot.canonical import digest, digest_bytes, strict_loads
+from pilot.cli.campaign import EXIT_STOPPED
 from pilot.cli.main import EXIT_INVALID, EXIT_OK, EXIT_USAGE, main
 from pilot.contracts import check_record
 from pilot.contracts.evidence import (
@@ -26,8 +31,10 @@ from pilot.contracts.evidence import (
     redaction_mismatch,
     verify_chain,
 )
+from pilot.controller.hold import Busy, held
 from pilot.controller.state import replay
 from pilot.controller.store import CampaignStore
+from pilot.evaluation.grader import grade
 from pilot.workers.sim import SimWorker
 from support.graded import grade_campaign
 from support.harness import GRID, Campaign, manifest, scripted, variant
@@ -250,16 +257,259 @@ def test_an_export_interrupted_before_its_event_is_finished_by_the_same_command(
     assert anchor_mismatch(done.index, read(done.review)) == []
 
 
-def test_an_export_interrupted_while_writing_starts_the_bundle_again(run, store, tmp_path):
+def staged(folder: Path, name: str = "bundle") -> list[Path]:
+    """The staging directories beside a bundle's place."""
+    return [path for path in folder.iterdir() if path.name.startswith(f".{name}.staging-")]
+
+
+def cut_off(staging: Path, files, index) -> None:
+    """An export that dies while it writes: some of the bundle, and no index."""
+    (staging / "objects").mkdir()
+    (staging / "objects" / "stale").write_text("left by an interrupted export")
+    (staging / MANIFEST).write_text("{")
+    raise KeyboardInterrupt
+
+
+def test_an_export_killed_while_writing_starts_the_bundle_again(run, store, tmp_path, monkeypatch):
     out = tmp_path / "bundle"
-    partial = tmp_path / "bundle.partial"
-    (partial / "objects").mkdir(parents=True)
-    (partial / "objects" / "stale").write_text("left by an interrupted export")
-    (partial / MANIFEST).write_text("{")
+    count = store.count
+    with monkeypatch.context() as patch:
+        patch.setattr(exporting, "_fill", cut_off)
+        patch.setattr(
+            exporting, "_discard", lambda staging: None
+        )  # a killed process clears nothing
+        with pytest.raises(KeyboardInterrupt):
+            export(store, out, run.worker.artifact, at=AT)
+    (left,) = staged(tmp_path)
+    assert (left / "objects" / "stale").is_file() and not out.exists() and store.count == count
+
     done = export(store, out, run.worker.artifact, at=AT)
-    assert not partial.exists() and done.appended
+    assert done.appended and not left.exists() and staged(tmp_path) == []
     assert "objects/stale" not in tree(out)
     assert digest(read(out / MANIFEST)) == store.manifest_digest
+    assert verify(out, done.review.read_bytes()).anchored
+
+
+def test_an_export_that_fails_while_writing_leaves_no_scratch(run, store, tmp_path, monkeypatch):
+    out = tmp_path / "bundle"
+
+    def full(staging, files, index):
+        (staging / MANIFEST).write_text("{")
+        raise OSError(28, "No space left on device")
+
+    count = store.count
+    with monkeypatch.context() as patch:
+        patch.setattr(exporting, "_fill", full)
+        with pytest.raises(ExportError, match="cannot write the bundle: No space left"):
+            export(store, out, run.worker.artifact, at=AT)
+    assert [path.name for path in tmp_path.iterdir() if "bundle" in path.name] == []
+    assert store.count == count
+
+
+# Early look at 5fb77d3, point E1: the scratch of an export was the sibling
+# OUT.partial, whatever it held, and the redaction record was written over
+# whatever was at OUT.redaction.json.
+@pytest.mark.parametrize("beside", ["bundle.partial", ".bundle.staging-0a1b2c3d"])
+def test_a_bundle_beside_the_place_is_never_taken_for_scratch(run, store, tmp_path, beside):
+    first = export(store, tmp_path / beside, run.worker.artifact, at=AT)
+    held_before, review = tree(first.out), first.review.read_bytes()
+    assert verify(first.out, review).anchored
+
+    second = export(store, tmp_path / "bundle", run.worker.artifact, at=AT)
+    assert tree(first.out) == held_before and tree(second.out) == held_before
+    assert verify(first.out, review).anchored
+
+
+def test_a_directory_of_a_staging_name_that_is_not_marked_is_left_alone(run, store, tmp_path):
+    mine = tmp_path / ".bundle.staging-mine"
+    mine.mkdir()
+    (mine / "notes.txt").write_text("mine")
+    other = tmp_path / ".bundle.staging-other"
+    other.mkdir()
+    # Marked by an export of another campaign directory to the same place.
+    (other / exporting.MARK).write_bytes(
+        exporting._mark(store, tmp_path / "bundle").replace(b"campaign", b"elsewhere")
+    )
+    export(store, tmp_path / "bundle", run.worker.artifact, at=AT)
+    assert (mine / "notes.txt").read_text() == "mine" and (other / exporting.MARK).is_file()
+
+
+def test_a_redaction_record_of_something_else_is_not_written_over(run, store, tmp_path):
+    out = tmp_path / "restricted"
+    redaction_path(out).write_text("mine")
+    count = store.count
+    with pytest.raises(ExportError, match="not the redaction record of this bundle") as refused:
+        export(store, out, run.worker.artifact, withhold=["reply"], at=AT)
+    assert refused.value.usage and redaction_path(out).read_text() == "mine"
+    assert store.count == count and not out.exists() and not review_path(out).exists()
+
+    # Its own record there is the export done before, and is finished as such.
+    redaction_path(out).unlink()
+    first = export(store, out, run.worker.artifact, withhold=["reply"], at=AT)
+    again = export(store, out, run.worker.artifact, withhold=["reply"], at=AT)
+    assert not again.appended and again.redaction == first.redaction
+
+
+def test_a_record_is_written_by_way_of_a_name_nothing_else_has(run, store, tmp_path):
+    out = tmp_path / "bundle"
+    mine = tmp_path / "bundle.review.json.new"
+    mine.write_text("mine")
+    done = export(store, out, run.worker.artifact, at=AT)
+    assert mine.read_text() == "mine"
+    assert sorted(path.name for path in tmp_path.iterdir() if path.name.startswith(".")) == []
+    assert anchor_mismatch(done.index, read(done.review)) == []
+
+
+# Point E2: the review record could be written over the index it anchors, or
+# over the redaction record, and a bundle with no name of its own raised.
+@pytest.mark.parametrize("place", ["the index", "a file in it", "the bundle", "a link into it"])
+def test_the_review_record_is_kept_outside_the_bundle(run, store, tmp_path, place):
+    out = tmp_path / "bundle"
+    review = {
+        "the index": out / INDEX,
+        "a file in it": out / "kept" / "anchor.json",
+        "the bundle": out,
+        "a link into it": tmp_path / "anchor.json",
+    }[place]
+    if place == "a link into it":
+        review.symlink_to(out / INDEX)
+    count = store.count
+    with pytest.raises(ExportError, match="is kept outside it") as refused:
+        export(store, out, run.worker.artifact, review=review, at=AT)
+    assert refused.value.usage and store.count == count and not out.exists()
+
+    done = export(store, out, run.worker.artifact, at=AT)
+    assert verify(out, done.review.read_bytes()).anchored
+
+
+def test_the_review_record_is_not_the_redaction_record(run, store, tmp_path):
+    out = tmp_path / "restricted"
+    count = store.count
+    with pytest.raises(ExportError, match="the review record is another file") as refused:
+        export(
+            store,
+            out,
+            run.worker.artifact,
+            withhold=["reply"],
+            review=redaction_path(out),
+            at=AT,
+        )
+    assert refused.value.usage and store.count == count
+    assert not out.exists() and not redaction_path(out).exists()
+
+
+@pytest.mark.parametrize("where", ["in it", "the directory itself"])
+def test_a_bundle_is_written_outside_the_campaign(run, store, tmp_path, where):
+    out = store.root / "bundle" if where == "in it" else store.root
+    before, count = tree(store.root), store.count
+    with pytest.raises(ExportError, match="a bundle is written outside it") as refused:
+        export(store, out, run.worker.artifact, at=AT)
+    assert refused.value.usage and store.count == count
+    assert {k: v for k, v in tree(store.root).items() if "ledger" not in k} == {
+        k: v for k, v in before.items() if "ledger" not in k
+    }
+
+
+# Point E3: a place that held the index of this bundle was taken for the
+# bundle, whatever had become of its files.
+def cut(out: Path) -> None:
+    content = (out / LEDGER).read_bytes()
+    (out / LEDGER).write_bytes(content[:-40])
+
+
+def changed(out: Path) -> None:
+    path = next(p for p in sorted((out / "objects").rglob("*")) if p.is_file())
+    content = bytearray(path.read_bytes())
+    content[0] ^= 1
+    path.write_bytes(bytes(content))
+
+
+def lost(out: Path) -> None:
+    next(p for p in sorted((out / "objects").rglob("*")) if p.is_file()).unlink()
+
+
+def added(out: Path) -> None:
+    (out / "objects" / "note.txt").write_text("added later")
+
+
+def linked(out: Path) -> None:
+    (out / MANIFEST).rename(out.parent / "manifest.elsewhere")
+    (out / MANIFEST).symlink_to(out.parent / "manifest.elsewhere")
+
+
+@pytest.mark.parametrize("damage", [cut, changed, lost, added, linked])
+def test_a_damaged_bundle_in_place_is_not_finished_as_this_one(run, store, tmp_path, damage):
+    first = export(store, tmp_path / "first", run.worker.artifact, at=AT)
+    out = tmp_path / "copy"
+    shutil.copytree(first.out, out)
+    damage(out)
+    before, count = tree(out), store.count
+    links = sorted(p.name for p in out.rglob("*") if p.is_symlink())
+    with pytest.raises(ExportError, match="nothing was changed") as refused:
+        export(store, out, run.worker.artifact, at=AT)
+    assert refused.value.usage and "holds the index of this bundle" in str(refused.value)
+    assert tree(out) == before and store.count == count and not review_path(out).exists()
+    assert sorted(p.name for p in out.rglob("*") if p.is_symlink()) == links
+
+    # A whole copy is this bundle, and is given its review record.
+    whole = tmp_path / "whole"
+    shutil.copytree(first.out, whole)
+    done = export(store, whole, run.worker.artifact, at=AT)
+    assert not done.appended and verify(whole, done.review.read_bytes()).anchored
+
+
+# Point E4: of two exports of one campaign the second won, and the first
+# failed on a directory that was no longer its own.
+def test_a_second_command_is_refused_while_an_export_is_at_work(run, tmp_path, monkeypatch):
+    out = tmp_path / "bundle"
+    entered, release = threading.Event(), threading.Event()
+    write = exporting._write
+    outcome = {}
+
+    def paused(*args, **kwargs):
+        entered.set()
+        assert release.wait(30)
+        return write(*args, **kwargs)
+
+    def first():
+        mine = run.store()
+        try:
+            outcome["done"] = export(mine, out, run.worker.artifact, at=AT)
+        except BaseException as exc:  # reported by the assertions below
+            outcome["failed"] = exc
+        finally:
+            mine.close()
+
+    monkeypatch.setattr(exporting, "_write", paused)
+    thread = threading.Thread(target=first)
+    thread.start()
+    store = run.store()
+    try:
+        assert entered.wait(30)
+        count = store.count
+        with pytest.raises(Busy, match="another grade or export is at work"):
+            export(store, out, run.worker.artifact, at=AT)
+        with pytest.raises(Busy):
+            export(store, tmp_path / "elsewhere", run.worker.artifact, at=AT)
+        with pytest.raises(Busy):
+            grade(store, run.worker.artifact, "final")
+        # The second command read nothing and wrote nothing, here or beside the bundle.
+        assert store.count == count and not out.exists() and not review_path(out).exists()
+        assert not (tmp_path / "elsewhere").exists() and len(staged(tmp_path)) == 0
+    finally:
+        release.set()
+        thread.join(30)
+        store.close()
+    assert "failed" not in outcome, outcome
+    done = outcome["done"]
+    assert done.appended and verify(out, done.review.read_bytes()).anchored
+    store = run.store()
+    try:
+        assert [e["kind"] for e in store.events()].count("export") == 1
+        # With the first one ended, the same command is the export done before.
+        assert not export(store, out, run.worker.artifact, at=AT).appended
+    finally:
+        store.close()
 
 
 def test_an_export_interrupted_before_its_review_record_writes_it(run, store, tmp_path):
@@ -494,6 +744,56 @@ def test_the_command_exports_and_says_what_it_wrote(tmp_path, capsys):
     kept = tmp_path / "kept" / "anchor.json"
     argv = ["export", "--dir", str(root), "--out", str(tmp_path / "b2"), "--review", str(kept)]
     assert main(argv) == EXIT_OK and anchor_mismatch(index, read(kept)) == []
+
+
+def test_the_command_refuses_a_place_it_would_write_over(tmp_path, capsys, monkeypatch):
+    root = started(tmp_path)
+    store = CampaignStore.open(root)
+    count = store.count
+    store.close()
+    capsys.readouterr()
+    out = tmp_path / "bundle"
+    argv = ["export", "--dir", str(root), "--out", str(out)]
+
+    assert main([*argv, "--review", str(out / INDEX)]) == EXIT_USAGE
+    assert "kept outside it" in capsys.readouterr().err and not out.exists()
+    restricted = ["export", "--dir", str(root), "--out", str(tmp_path / "r"), "--withhold", "reply"]
+    assert main([*restricted, "--review", str(tmp_path / "r.redaction.json")]) == EXIT_USAGE
+    assert "another file" in capsys.readouterr().err and not (tmp_path / "r").exists()
+
+    # A bundle with no name of its own: the current directory, by a dot.
+    (tmp_path / "empty").mkdir()
+    monkeypatch.chdir(tmp_path / "empty")
+    for given in (".", "..", "./"):
+        assert main(["export", "--dir", str(root), "--out", given]) == EXIT_USAGE
+        assert "name the bundle directory" in capsys.readouterr().err
+    assert list((tmp_path / "empty").iterdir()) == []
+
+    assert main([*argv, "--review", str(tmp_path / "empty")]) == EXIT_USAGE
+    assert "not the review record" in capsys.readouterr().err
+
+    store = CampaignStore.open(root)
+    assert store.count == count
+    store.close()
+
+
+def test_the_command_is_refused_while_another_holds_the_campaign(tmp_path, capsys):
+    root = started(tmp_path)
+    store = CampaignStore.open(root)
+    count = store.count
+    store.close()
+    capsys.readouterr()
+    out = tmp_path / "bundle"
+    with held(root):
+        assert main(["export", "--dir", str(root), "--out", str(out)]) == EXIT_STOPPED
+        err = capsys.readouterr().err
+        assert "another grade or export is at work" in err and "run the same command again" in err
+        assert main(["grade", str(root), "--scope", "final"]) == EXIT_STOPPED
+        assert "another grade or export is at work" in capsys.readouterr().err
+    store = CampaignStore.open(root)
+    assert store.count == count and not out.exists()
+    store.close()
+    assert main(["export", "--dir", str(root), "--out", str(out)]) == EXIT_OK
 
 
 def test_the_command_refuses_what_it_cannot_export(tmp_path, capsys):

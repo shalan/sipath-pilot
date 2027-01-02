@@ -84,6 +84,7 @@ The verdict is stored before the event is appended. If the command is interrupte
 | The stored report of the nominated attempt or of the baseline is gone, or its bytes do not have its digest. The attempt and the digest are named. | 1 | nothing |
 | The candidate's report names no artifact. A verdict names the objects it grades. | 1 | nothing |
 | The ledger does not verify or cannot be replayed, or another command appended to it meanwhile. | 1 | nothing |
+| Another grade or export is at work on the campaign. The command holds the campaign directory from before it reads the ledger until the event is written ([`docs/bundle.md`](bundle.md#one-command-at-a-time)). | 4 | nothing; nothing was read |
 
 An artifact that is gone or changed is not a refusal. The grade is made and recorded, with every check `missing` and nothing eligible, and the command exits 0: it graded. The exit status says whether a grade was recorded, and the verdict says what the grade is.
 

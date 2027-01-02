@@ -60,18 +60,40 @@ A bundle is a function of the campaign and of nothing else. Its index states as 
 
 That is what makes the command repeatable. It does three things, and each can be done again:
 
-1. It writes the bundle beside its final place, in `OUT.partial`, and renames it into place whole.
+1. It writes the bundle beside its final place, in a staging directory of its own, and renames it into place whole.
 2. It appends an `export` event to the ledger: the inventory of the index and the interval of events, as [`docs/contracts.md`](contracts.md#after-the-nomination-revision-7) defines it. When the export ran is the `at` of this event.
 3. It writes the review record, `OUT.review.json` or the file `--review` names.
 
 | Interrupted | The same command then |
 | --- | --- |
-| while writing | removes `OUT.partial` and writes the bundle again. |
-| after the bundle, before the event | finds the bundle in place by its inventory and appends the event. |
+| while writing | clears the staging directory the interrupted export left and writes the bundle again. |
+| after the bundle, before the event | finds the bundle in place, compares it with what it would write, and appends the event. |
 | after the event, before the review record | finds the event by its inventory and writes the record. |
 | not at all | writes nothing and appends nothing. |
 
-The command refuses, and changes nothing, when the campaign has no final grade yet, when `OUT` holds anything other than this bundle, and when the review file holds the record of another bundle. It refuses as well when the campaign's store no longer holds an object an event cites, and names the event.
+The command refuses, and changes nothing, when the campaign has no final grade yet. It refuses as well when the campaign's store no longer holds an object an event cites, and names the event.
+
+### Nothing the export did not write is written over
+
+Where the command is told to write is checked before it reads the campaign, and what is already there is checked before it writes anything. Each refusal leaves every file as it was and appends nothing; the exit status is 2.
+
+| Refused | Why |
+| --- | --- |
+| An `OUT` with no name of its own: `.`, `..` | The review record is written beside the bundle under its name. |
+| An `OUT` in the campaign directory | A bundle is what leaves the campaign. |
+| A `--review` file in `OUT`, or `OUT` itself, also by way of a link | The review record anchors the bundle and is kept outside it. Written into the bundle it would replace the index or add a file the index does not list. |
+| A `--review` file at `OUT.redaction.json` | That is where the redaction record goes. |
+| An `OUT` that holds anything other than this bundle | A bundle in place is taken for this one only if it holds the same index, the same files with the same bytes and nothing more. A copy that was cut, changed, added to or holds a link is named by the file that differs. It is not finished, recorded or given a review record. |
+| A review file that holds anything but the review record of this bundle | |
+| An `OUT.redaction.json` that holds anything but the redaction record of this restricted export | |
+
+The staging directory is `.OUT.staging-<random>` beside `OUT`. The export makes it, under a name nothing had, and writes a mark into it first that names the campaign and its directory. An export that fails removes its own staging directory. One that is killed leaves it, and the next export of the same campaign to the same place clears it. **Only a directory with that mark is ever removed.** A directory beside `OUT` of any name, `OUT.partial` included, is left alone. The review record and the redaction record are written by way of a temporary file of a random name as well. The mark is removed just before the rename, so an export killed between those two steps leaves a whole, unmarked staging directory that nothing clears.
+
+### One command at a time
+
+`pilot export` and `pilot grade` hold the campaign directory from before they read the ledger until they have written the last thing: for an export, the review record. A second export or grade of the same campaign is refused at once with exit status 4. It reads nothing and writes nothing, in the campaign or beside the bundle, and the first command is not disturbed. Run it again when the first has ended.
+
+The hold is an advisory lock (`flock`) on the campaign directory itself. It ends with the process that has it, so nothing is left to clear after a crash. It excludes commands on one machine that see the same directory; it is not a lock across machines on a shared file system that does not carry `flock`.
 
 A grade in another scope may follow an export. The next export then carries the longer ledger, the first `export` event included, and is recorded as a second one.
 

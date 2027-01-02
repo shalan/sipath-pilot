@@ -54,6 +54,7 @@ from pilot.canonical import digest_bytes
 from pilot.contracts import qualify_verdict
 from pilot.controller.clock import stamp
 from pilot.controller.grade import cost
+from pilot.controller.hold import held
 from pilot.controller.state import LedgerError, State, replay
 from pilot.controller.store import (
     CampaignStore,
@@ -104,7 +105,16 @@ def grade(store: CampaignStore, artifact: Source, scope: str, at: str | None = N
     A scope the ledger already holds a final grade for is returned as it is
     recorded, and nothing is written. ``at`` is the time of the grade, by
     default now.
+
+    One grade or export at a time works on a campaign: the directory is held
+    from before the ledger is read until the event is written, and a second
+    call is refused at once (``pilot.controller.hold``).
     """
+    with held(store.root):
+        return _grade(store, artifact, scope, at)
+
+
+def _grade(store: CampaignStore, artifact: Source, scope: str, at: str | None) -> Graded:
     events = store.events()
     try:
         state = replay(events)

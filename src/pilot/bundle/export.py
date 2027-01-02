@@ -19,6 +19,20 @@ Interrupted after the first step, the same command finds the bundle in place
 and appends the event. Interrupted after the second, it finds the event and
 writes the review record.
 
+An export writes over nothing it did not write. Where it is told to put the
+bundle, the review record and the redaction record is checked before anything
+is read: the review record is a file outside the bundle and is not the
+redaction record, and the bundle is outside the campaign. A place that
+already holds something is taken for this export's only if it holds exactly
+what this export writes, file for file and byte for byte; anything else there
+is refused and left as it is. The bundle is staged in a directory of a name
+no other has, which the export makes and marks as its own, and only a
+directory so marked by this campaign is ever cleared away.
+
+One export or grade at a time works on a campaign (``pilot.controller.hold``):
+the export holds the campaign directory from before it reads the ledger until
+the review record is written, and a second command is refused at once.
+
 A restricted export withholds the included objects of the roles it is given
 and declares each as withheld. Its redaction record names the inventory of the
 full bundle of the same interval, which the same campaign exports again
@@ -28,7 +42,9 @@ bundle.
 
 from __future__ import annotations
 
+import contextlib
 import os
+import secrets
 import shutil
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
@@ -49,6 +65,7 @@ from pilot.bundle import (
 from pilot.canonical import FormatError, canonical_bytes, digest, digest_bytes, strict_loads
 from pilot.contracts.evidence import GENESIS, anchor_mismatch, inventory_digest
 from pilot.controller.clock import stamp
+from pilot.controller.hold import held
 from pilot.controller.state import LedgerError, replay
 from pilot.controller.store import CampaignStore, StoreError
 
@@ -108,24 +125,37 @@ def export(
     ``other``. ``withhold`` names the roles a restricted export keeps back.
     ``at`` is the time recorded for the export, by default now.
     """
-    out = Path(out)
-    kept = review_path(out) if review is None else Path(review)
-    plan = _plan(store, artifact, sorted(set(withhold)))
+    out, kept, aside = _places(store, Path(out), review)
+    with held(store.root):
+        return _export(store, out, kept, aside, artifact, sorted(set(withhold)), at)
+
+
+def _export(
+    store: CampaignStore,
+    out: Path,
+    kept: Path,
+    aside: Path,
+    artifact: Source,
+    withhold: list[str],
+    at: str | None,
+) -> Exported:
+    plan = _plan(store, artifact, withhold)
     index = plan.index
     anchor = {member: index["ledger"][member] for member in _ANCHOR}
     cited = None if plan.redaction is None else digest(plan.redaction)
+    removed = None if plan.redaction is None else canonical_bytes(plan.redaction)
 
     # Everything that refuses does so before anything is written.
-    present = _present(out, index)
-    held = _review(kept, index, cited)
+    present = _present(out, plan)
+    reviewed = _review(kept, index, cited)
+    beside = removed is not None and _sidecar(aside, removed)
 
     if not present:
-        _write(out, plan.files, index)
-    aside = None
-    if plan.redaction is not None:
+        _write(out, plan.files, index, _mark(store, out))
+    if removed is not None:
         store.put_record(plan.redaction)
-        aside = redaction_path(out)
-        _replace(aside, canonical_bytes(plan.redaction))
+        if not beside:
+            _replace(aside, removed)
 
     recorded = next(
         (
@@ -150,7 +180,7 @@ def export(
             recorded = store.append("export", moment, payload)["sequence"]
         except StoreError as exc:
             raise ExportError(f"the export could not be recorded: {exc}") from exc
-    if not held:
+    if not reviewed:
         record = {
             "schema": "pilot.review-record/v1",
             "campaign": index["campaign"],
@@ -162,7 +192,55 @@ def export(
         if cited is not None:
             record["redaction"] = cited
         _replace(kept, canonical_bytes(record))
-    return Exported(out, index, kept, aside, recorded, appended)
+    return Exported(out, index, kept, None if plan.redaction is None else aside, recorded, appended)
+
+
+# -- where it is written -------------------------------------------------------------
+
+
+def _resolved(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError) as exc:
+        raise ExportError(f"{path}: the path cannot be followed: {exc}", usage=True) from None
+
+
+def _places(store: CampaignStore, out: Path, review: Path | str | None) -> tuple[Path, Path, Path]:
+    """Where the bundle, its review record and its redaction record go.
+
+    Refused here, before anything is read or written: a bundle with no name
+    of its own, a bundle inside the campaign, a review record inside the
+    bundle it anchors and one in the place of the redaction record.
+    """
+    if out.name in ("", ".."):
+        raise ExportError(
+            f"{out}: name the bundle directory; its review record is written beside it "
+            "under that name",
+            usage=True,
+        )
+    kept = review_path(out) if review is None else Path(review)
+    if kept.name in ("", ".."):
+        raise ExportError(f"{kept}: the review record is a file; give its name", usage=True)
+    aside = redaction_path(out)
+    place, record, campaign = _resolved(out), _resolved(kept), _resolved(store.root)
+    if place == campaign or place.is_relative_to(campaign):
+        raise ExportError(
+            f"{out}: that is in the campaign directory; a bundle is written outside it",
+            usage=True,
+        )
+    if record == place or record.is_relative_to(place):
+        raise ExportError(
+            f"{kept}: that is in the bundle; the review record anchors the bundle and is "
+            "kept outside it",
+            usage=True,
+        )
+    if record == _resolved(aside):
+        raise ExportError(
+            f"{kept}: that is where the redaction record of the bundle is written; the "
+            "review record is another file",
+            usage=True,
+        )
+    return out, kept, aside
 
 
 # -- what the bundle holds ---------------------------------------------------------
@@ -369,18 +447,67 @@ def _record(content: bytes, event: Mapping[str, Any], member: str) -> dict[str, 
 # -- what is on disk ---------------------------------------------------------------
 
 
-def _present(out: Path, index: Mapping[str, Any]) -> bool:
-    """Whether ``out`` already holds this bundle. Anything else there is refused."""
-    if not out.exists():
+def _present(out: Path, plan: _Plan) -> bool:
+    """Whether ``out`` already holds this bundle, whole. Anything else there is refused.
+
+    A bundle in place is taken for this one only after it was compared with
+    what this export writes: the same index, the same files with the same
+    bytes, and nothing more. So a copy that was cut or changed is not
+    finished, recorded or anchored as if it were the bundle.
+    """
+    if not os.path.lexists(out):
         return False
-    if out.is_dir() and not any(out.iterdir()):
+    if out.is_dir() and not out.is_symlink() and not any(out.iterdir()):
+        return False
+    wanted = {**plan.files, INDEX: canonical_bytes(plan.index)}
+    try:
+        held = (out / INDEX).read_bytes()
+    except OSError:
+        held = None
+    if held != wanted[INDEX]:
+        raise ExportError(f"{out} exists and does not hold this bundle", usage=True)
+
+    def differs(name: str, how: str) -> ExportError:
+        return ExportError(
+            f"{out} holds the index of this bundle, but {name} {how}; it is not the bundle "
+            "this export writes, and nothing was changed",
+            usage=True,
+        )
+
+    found = set()
+    for path in sorted(out.rglob("*")):
+        name = path.relative_to(out).as_posix()
+        if path.is_symlink():
+            raise differs(name, "is a link")
+        if path.is_dir():
+            continue
+        if name not in wanted:
+            raise differs(name, "is not a file of it")
+        try:
+            same = path.is_file() and path.read_bytes() == wanted[name]
+        except OSError:
+            same = False
+        if not same:
+            raise differs(name, "does not hold the bytes the index states")
+        found.add(name)
+    for name in wanted:
+        if name not in found:
+            raise differs(name, "is not there")
+    return True
+
+
+def _sidecar(path: Path, content: bytes) -> bool:
+    """Whether the redaction record of this bundle is already at ``path``."""
+    if not os.path.lexists(path):
         return False
     try:
-        held = strict_loads((out / INDEX).read_bytes())
-    except (OSError, FormatError):
+        held = None if path.is_symlink() else path.read_bytes()
+    except OSError:
         held = None
-    if not isinstance(held, dict) or held.get("inventory") != index["inventory"]:
-        raise ExportError(f"{out} exists and does not hold this bundle", usage=True)
+    if held != content:
+        raise ExportError(
+            f"{path} exists and is not the redaction record of this bundle", usage=True
+        )
     return True
 
 
@@ -398,27 +525,105 @@ def _review(path: Path, index: Mapping[str, Any], redaction: str | None) -> bool
     return True
 
 
-def _write(out: Path, files: Mapping[str, bytes], index: Mapping[str, Any]) -> None:
-    """Write the bundle beside its place, the index last, and move it there whole."""
-    partial = out.with_name(out.name + ".partial")
+MARK = ".pilot-export"
+"""The file by which a staging directory says whose it is. No bundle holds one."""
+
+
+def _staging(out: Path) -> str:
+    return f".{out.name}.staging-"
+
+
+def _mark(store: CampaignStore, out: Path) -> bytes:
+    """What this campaign's exports of ``out`` write into a staging directory first."""
+    return canonical_bytes(
+        {"campaign": store.campaign, "directory": str(_resolved(store.root)), "bundle": out.name}
+    )
+
+
+def _sweep(out: Path, mark: bytes) -> None:
+    """Clear away what an interrupted export of this campaign to ``out`` left.
+
+    Only a directory of a staging name that holds this campaign's mark is
+    removed. The campaign is held by the caller, so no export that is still
+    at work wrote it. Whatever else is beside ``out`` is not touched,
+    whatever its name.
+    """
     try:
-        if partial.exists():
-            shutil.rmtree(partial)
-        for path, content in files.items():
-            target = partial / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(content)
-        (partial / INDEX).write_bytes(canonical_bytes(index))
-        os.replace(partial, out)
+        beside = sorted(out.parent.iterdir())
+    except OSError:
+        return
+    for path in beside:
+        if not path.name.startswith(_staging(out)) or path.is_symlink() or not path.is_dir():
+            continue
+        try:
+            ours = (path / MARK).read_bytes() == mark
+        except OSError:
+            ours = False
+        if ours:
+            shutil.rmtree(path, ignore_errors=True)
+
+
+def _unused(parent: Path, stem: str) -> Path:
+    """A name under ``parent`` that nothing has."""
+    while True:
+        path = parent / (stem + secrets.token_hex(4))
+        if not os.path.lexists(path):
+            return path
+
+
+def _discard(staging: Path) -> None:
+    shutil.rmtree(staging, ignore_errors=True)
+
+
+def _fill(staging: Path, files: Mapping[str, bytes], index: Mapping[str, Any]) -> None:
+    for path, content in files.items():
+        target = staging / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    (staging / INDEX).write_bytes(canonical_bytes(index))
+
+
+def _write(out: Path, files: Mapping[str, bytes], index: Mapping[str, Any], mark: bytes) -> None:
+    """Write the bundle beside its place, the index last, and move it there whole.
+
+    The staging directory is this call's: it is made here under a name that
+    nothing had and is marked before anything else is written into it. A call
+    that fails removes it. One that is killed leaves it, and the next export
+    of this campaign to the same place clears it by its mark. The mark comes
+    off just before the move, so a call killed between the two leaves a
+    whole, unmarked directory that nothing removes.
+    """
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        _sweep(out, mark)
+        staging = _unused(out.parent, _staging(out))
+        os.mkdir(staging)  # fails on a name that was taken meanwhile: nothing is written into it
     except OSError as exc:
         raise ExportError(f"{out}: cannot write the bundle: {exc.strerror or exc}") from exc
+    try:
+        (staging / MARK).write_bytes(mark)
+        _fill(staging, files, index)
+        (staging / MARK).unlink()
+        os.replace(staging, out)
+    except OSError as exc:
+        _discard(staging)
+        raise ExportError(f"{out}: cannot write the bundle: {exc.strerror or exc}") from exc
+    except BaseException:
+        _discard(staging)
+        raise
 
 
 def _replace(path: Path, content: bytes) -> None:
-    fresh = path.with_name(path.name + ".new")
+    """Put a record at ``path`` whole, by way of a file of a name nothing else has."""
+    fresh = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        fresh.write_bytes(content)
+        fresh = _unused(path.parent, f".{path.name}.new-")
+        with open(fresh, "xb") as handle:
+            handle.write(content)
         os.replace(fresh, path)
     except OSError as exc:
+        if fresh is not None:
+            with contextlib.suppress(OSError):
+                fresh.unlink()
         raise ExportError(f"{path}: cannot write: {exc.strerror or exc}") from exc

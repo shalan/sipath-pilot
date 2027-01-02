@@ -12,11 +12,13 @@ from typing import Any
 from pilot.bundle.export import ExportError, export
 from pilot.bundle.verify import FAILED, Result, counted, verify
 from pilot.cli import campaign
+from pilot.controller.hold import Unheld
 from pilot.controller.store import CampaignStore, StoreError
 
 EXIT_OK = 0
 EXIT_INVALID = 1
 EXIT_USAGE = 2
+EXIT_STOPPED = campaign.EXIT_STOPPED
 
 
 def _fail(message: str, status: int) -> int:
@@ -48,6 +50,11 @@ def _export(args: argparse.Namespace) -> int:
             )
         except ExportError as exc:
             return _fail(f"{args.dir}: {exc}", EXIT_USAGE if exc.usage else EXIT_INVALID)
+        except Unheld as exc:
+            return _fail(
+                f"stopped: {exc}\nrun the same command again when the other one has ended",
+                EXIT_STOPPED,
+            )
     finally:
         store.close()
     ledger = done.index["ledger"]
@@ -116,8 +123,14 @@ def add_commands(commands: Any) -> None:
         "export to the ledger and write the review record, which anchors the bundle, beside "
         "it: keep that record where the holder of the bundle cannot change it. Run again, the "
         "command writes the same bundle and records nothing twice; interrupted, it continues. "
+        "Nothing the command did not write is written over: an OUT, a review record or a "
+        "redaction record that holds anything but what this export writes is refused and "
+        "left as it is, and so is a bundle in place that was cut or changed. One grade or "
+        "export at a time works on a campaign; a second is refused at once. "
         "Exit status: 0 exported, 1 the campaign's ledger or store cannot be used, 2 usage, "
-        "which includes a campaign with no final grade and an OUT that holds something else.",
+        "which includes a campaign with no final grade, an OUT that holds something else, "
+        "an OUT in the campaign directory and a review record in the bundle or in the place "
+        "of the redaction record, 4 another grade or export is at work on the campaign.",
     )
     out.add_argument("--dir", required=True, metavar="DIR", help="the campaign directory")
     out.add_argument("--out", required=True, metavar="OUT", help="the bundle directory to write")
@@ -132,7 +145,7 @@ def add_commands(commands: Any) -> None:
     out.add_argument(
         "--review",
         metavar="FILE",
-        help="where to write the review record (default: OUT.review.json)",
+        help="where to write the review record, outside the bundle (default: OUT.review.json)",
     )
     out.set_defaults(run=_export)
 
