@@ -43,6 +43,7 @@ Each agent finds its work by polling for its label, about every ten minutes whil
 # the reviewer
 gh pr list --repo shalan/sipath-pilot --state open --label review:requested
 gh pr list --repo shalan/sipath-pilot --state merged --label author:decided
+gh pr list --repo shalan/sipath-pilot --state open --draft   # only when the two above are empty
 # the author
 gh pr list --repo shalan/sipath-pilot --state open --label review:changes-requested
 gh pr list --repo shalan/sipath-pilot --state open --label review:approved
@@ -73,6 +74,7 @@ Every comment that is part of the loop opens with a marker on its first line. Th
 <!-- pilot-review: verdict=changes-requested sha=<40 hex digits> round=<n> -->
 <!-- pilot-review: verdict=approved sha=<40 hex digits> round=<n> -->
 <!-- pilot-review: verdict=checked sha=<40 hex digits> round=<n> -->
+<!-- pilot-review: early-look sha=<40 hex digits> -->
 <!-- pilot-author: action=dispositions sha=<40 hex digits> round=<n> -->
 <!-- pilot-author: action=decision sha=<40 hex digits> round=<n> -->
 <!-- pilot-escalation: from=author|reviewer -->
@@ -104,6 +106,7 @@ The review is independent:
 
 - It is done in a fresh clone or worktree at the reviewed commit, with its own environment. It does not use the author's working directory, caches or scratch files.
 - The reviewer runs the reproduction commands and the test suite itself. A figure in the description is a claim to check, not a result.
+- Both agents run the suite on one interpreter, Python 3.12. CI runs the other supported versions, the lowest supported dependencies and the built wheel on every head, and a passing CI on the reviewed commit is the evidence for them: it is read, not reproduced. A finding that shows on another version only names the CI job that shows it.
 - The reviewer writes its own tests and probes for the acceptance criteria, including interruption and recovery where the change has state.
 - The reviewer checks that the change stays inside the approved scope and respects the [boundaries](#boundaries).
 
@@ -259,12 +262,23 @@ When a change needs another that is not merged yet:
 The author may start the next approved increment while the previous one is still in review. That changes when the work is written, and nothing about when it is reviewed or merged.
 
 - The branch is cut from the head of the increment it depends on, and its pull request is opened as a **draft**. It says at the top which pull request it depends on.
-- A draft has no state label. The reviewer does not review it, and nothing in its description is a claim to check yet.
+- A draft has no state label and no rounds, and nothing in its description is a claim to check yet. The reviewer may take an [early look](#an-early-look-at-a-draft) at it when it has nothing else to do.
 - Review comes first. The author answers a pull request labelled `review:changes-requested`, and merges one labelled `review:approved`, before it goes on with a draft.
 - When the dependency changes in review, the author merges it into the draft's branch.
 - The draft stays a draft until its dependency is merged. The author then merges `main` into the branch, so the diff shows only the increment's own changes, marks the pull request ready for review, and posts the `ready` comment with `review:requested` once CI passes. Round 1 starts there.
 - Only an increment the owner has approved is started this way, and one at a time: the increment after it is not started before the first of the two is merged.
 - An open P1 issue labelled `post-merge-finding` blocks its merge as it blocks any other.
+
+### An early look at a draft
+
+A draft is unfinished work. While the author is busy and the reviewer is waiting, the reviewer may read it and say what it sees, so that the author hears it while the work is still being written.
+
+- **Only when nothing else is waiting.** The reviewer takes an early look only while no pull request is labelled `review:requested` and no merged decision awaits its check. When either appears, that comes first and the early look is put down.
+- **It is advice, not a verdict.** The reviewer posts one comment that opens with the `early-look` marker and names the commit it read. It sets no label. An early look is no round, approves nothing and holds nothing.
+- **What it says.** What would be a finding if the draft were marked ready as it stands, each with a priority and the criterion, contract or boundary it is about, within [what a review is held to](#what-a-review-is-held-to). Not what is merely unfinished: the description says what is still to come. It reads and may run the draft; it does not owe the full independent review.
+- **One per head.** The reviewer looks again only after the draft has new commits.
+- **The author takes it into account** when it next works on the draft, and does not stop other work for it. The `ready` comment says what became of each point: fixed, or not and why.
+- **Round 1 is still the whole review.** It starts at the `ready` comment. What an early look saw or missed binds neither agent then.
 
 ## Contract changes
 
