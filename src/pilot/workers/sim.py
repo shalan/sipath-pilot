@@ -35,7 +35,8 @@ of, its fault is one this version accepts and the fault of its attempt, and
 its counts, its state and its outcome are ones that fault lets the job reach
 (``_course_problem``). A file is held to the course of a job as a whole: each
 member is accepted as the worker can have written it at some step, given
-the others. Any other job, and a job whose
+the others. A file these rules cannot be applied to at all is judged as one
+that fails them (``_judged``). Any other job, and a job whose
 costs cannot be computed, is answered for as failed with
 ``infrastructure.tool_error``, and its file is left as it was found: see
 ``SimWorker._status``. Such a file does not decide how its job ended
@@ -56,7 +57,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from pilot.canonical import MAX_SAFE_INTEGER, canonical_bytes, digest, digest_bytes
+from pilot.canonical import MAX_DEPTH, MAX_SAFE_INTEGER, canonical_bytes, digest, digest_bytes
 from pilot.workers.base import JobSpec, JobStatus, LeaseConflict, SettingsError, WorkerError
 
 FAULTS = (
@@ -259,6 +260,64 @@ class _Saved(dict):
     repeated = False
 
 
+UNJUDGEABLE = (ArithmeticError, LookupError, RecursionError, TypeError, ValueError)
+"""What judging a file may raise when the file is not what a worker writes.
+
+The checks below read a saved job member by member and are written to answer
+for whatever they find. This is the second line for what they did not foresee:
+text that has no encoding, a number no arithmetic takes, a value nested
+deeper than the interpreter follows. Where a file is judged (``_judged``, and
+the search for a report in ``SimWorker.read``), any of these means that the
+file is not usable evidence. None of them leaves a call of the worker.
+``WorkerError`` is none of them."""
+
+
+def _encodable(text: str) -> bool:
+    """Whether a text can be written as UTF-8: one with an unpaired surrogate cannot."""
+    try:
+        text.encode("utf-8")
+    except UnicodeError:
+        return False
+    return True
+
+
+DEEPEST = MAX_DEPTH + 2
+"""How deep a job file is nested at most, counted as ``check_value`` counts.
+
+``MAX_DEPTH`` is the depth of any value that has a canonical form, and so of
+anything the controller can record. A job file is two levels more: the file
+around the record and the fault, and the fault around what it passes on, since
+a ``patch`` puts its members into the report one level higher than the fault
+holds them. So nothing that was ever recorded came from a deeper file, and no
+settings file holds a fault that makes one. A deeper file is not followed
+(``_shape_problem``): the worker could not write it back, and its own checks
+would depend on how deep the interpreter can call.
+
+Settings given in process are not read from a file and are not held to its
+depth. A fault among them that is nested deeper than this starts a job, and
+the job is then the tool failure every deeper file is."""
+
+
+def _too_deep(value: Any) -> bool:
+    """Whether a JSON value is nested deeper than ``DEEPEST``.
+
+    It walks the value with a list of its own, so that a value of any depth
+    is answered for.
+    """
+    stack = [(value, 0)]
+    while stack:
+        item, depth = stack.pop()
+        if item is None or isinstance(item, bool):
+            continue
+        if depth > DEEPEST:
+            return True
+        if isinstance(item, Mapping):
+            stack.extend((child, depth + 1) for child in item.values())
+        elif isinstance(item, list):
+            stack.extend((child, depth + 1) for child in item)
+    return False
+
+
 def _job_of(text: str, lease: str | None = None) -> _Saved | None:
     """The job a saved file holds, or None if it names none.
 
@@ -267,6 +326,10 @@ def _job_of(text: str, lease: str | None = None) -> _Saved | None:
     what was asked: that is the identity the worker answers with. The job is
     the job of its lease, as the worker names it. ``lease`` is the lease the
     file is kept under, if the caller knows it.
+
+    A lease that cannot be written as UTF-8 names no job either: the worker
+    keeps a job under a name made from its lease (``SimWorker._path``), and
+    there is none for such a text, so no file is that job's own.
     """
     repeats: list[tuple[dict[str, Any], set[str]]] = []
 
@@ -291,6 +354,8 @@ def _job_of(text: str, lease: str | None = None) -> _Saved | None:
         return None
     if job["job"] != f"job-{job['lease']}" or (lease is not None and job["lease"] != lease):
         return None
+    if not _encodable(job["lease"]):
+        return None  # no file is kept under such a lease: ``SimWorker._path`` has no name for it
     record = job.get("record")
     if not isinstance(record, dict) or not isinstance(record.get("config"), dict):
         return None
@@ -357,16 +422,29 @@ def _ending(state: str, fault: Mapping[str, Any] | None) -> dict[str, Any]:
 
 
 def _same(one: Any, other: Any) -> bool:
-    """Whether two JSON values are the same value: true is not 1, and 1 is 1.0."""
-    if isinstance(one, bool) or isinstance(other, bool):
-        return isinstance(one, bool) and isinstance(other, bool) and one == other
-    if isinstance(one, int | float) and isinstance(other, int | float):
-        return one == other or (one != one and other != other)
-    if isinstance(one, Mapping) and isinstance(other, Mapping):
-        return one.keys() == other.keys() and all(_same(one[name], other[name]) for name in one)
-    if isinstance(one, list) and isinstance(other, list):
-        return len(one) == len(other) and all(map(_same, one, other))
-    return type(one) is type(other) and one == other
+    """Whether two JSON values are the same value: true is not 1, and 1 is 1.0.
+
+    The pairs still to be compared are kept in a list, so that how deep a
+    value is nested is not a matter of how deep the interpreter can call.
+    """
+    pairs = [(one, other)]
+    while pairs:
+        one, other = pairs.pop()
+        if isinstance(one, bool) or isinstance(other, bool):
+            same = isinstance(one, bool) and isinstance(other, bool) and one == other
+        elif isinstance(one, int | float) and isinstance(other, int | float):
+            same = one == other or (one != one and other != other)
+        elif isinstance(one, Mapping) and isinstance(other, Mapping):
+            same = one.keys() == other.keys()
+            pairs.extend((one[name], other[name]) for name in one if same)
+        elif isinstance(one, list) and isinstance(other, list):
+            same = len(one) == len(other)
+            pairs.extend(zip(one, other, strict=False))
+        else:
+            same = type(one) is type(other) and one == other
+        if not same:
+            return False
+    return True
 
 
 def _count_problem(job: Mapping[str, Any], fault: Mapping[str, Any] | None) -> str | None:
@@ -460,6 +538,8 @@ def _shape_problem(job: Mapping[str, Any]) -> str | None:
     """Why a saved job is not in the form the worker writes. None if it is."""
     if getattr(job, "repeated", False):
         return "the file repeats a key"
+    if _too_deep(job):
+        return "the file is nested deeper than any file the worker writes"
     if not _count_of(job.get("polls"), least=0):
         return '"polls" must be a whole number of at least 0'
     if not isinstance(job.get("state"), str) or job["state"] not in STATES:
@@ -475,8 +555,9 @@ def _evidence_problem(job: Mapping[str, Any]) -> str | None:
     Everything a saved job is held to, except whether this version would
     accept its fault as a setting:
 
-    * the file states every member once, the state is one of ``STATES`` and
-      the polls are a count (``_shape_problem``);
+    * the file states every member once, is nested no deeper than
+      ``DEEPEST``, the state is one of ``STATES`` and the polls are a count
+      (``_shape_problem``);
     * the fault is null or an object. An object is a fault of the job only
       if it names the job's attempt, and nothing that is not an object
       names one;
@@ -524,6 +605,20 @@ def _saved_problem(job: Mapping[str, Any]) -> str | None:
     return _evidence_problem(job)
 
 
+def _judged(rules: Any, job: Mapping[str, Any]) -> str | None:
+    """What ``rules`` find wrong with a saved job. None if nothing.
+
+    The one place a saved job is judged from. Rules that cannot be applied
+    to a file (``UNJUDGEABLE``) have not found it sound: the file is then
+    not usable evidence, which is an answer, and the call goes on to give
+    it (``SimWorker._status``).
+    """
+    try:
+        return rules(job)
+    except UNJUDGEABLE:
+        return "the file cannot be judged"
+
+
 def _ended_as_saved(job: Mapping[str, Any]) -> bool:
     """Whether a job the worker cannot act on is answered with the outcome it was saved with.
 
@@ -539,7 +634,7 @@ def _ended_as_saved(job: Mapping[str, Any]) -> bool:
     includes its state, its failure code and whether the failure was
     transient: a retry is not spent on which of two values a reader keeps.
     """
-    return job.get("state") in ("failed", "cancelled") and _evidence_problem(job) is None
+    return job.get("state") in ("failed", "cancelled") and _judged(_evidence_problem, job) is None
 
 
 def _canonical(record: Mapping[str, Any]) -> dict[str, Any]:
@@ -811,9 +906,10 @@ class SimWorker:
         for path in sorted(self.root.glob("*.json")):
             try:
                 job = _job_of(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                job = None
-            if job is None or path != self._path(job["lease"]):
+                kept = job is not None and path == self._path(job["lease"])
+            except (OSError, *UNJUDGEABLE):
+                kept = False
+            if not kept:
                 continue  # not a job, or not the file the worker keeps that job in
             if job["record"]["attempt"] != attempt:
                 continue  # another attempt's
@@ -845,7 +941,7 @@ class SimWorker:
         A job that is not is never advanced, changed or measured. ``_status``
         says what is answered for it.
         """
-        return _saved_problem(job) is None
+        return _judged(_saved_problem, job) is None
 
     @staticmethod
     def _forgotten(job: Mapping[str, Any]) -> bool:
