@@ -601,14 +601,28 @@ def respelt(text: str) -> str:
     ("change", "rewrite"), [(None, None), (reordered, None), (None, respelt)], ids=str
 )
 def test_i44_the_same_record_written_another_way_is_the_same_record(tmp_path, change, rewrite):
-    """The digest is of the canonical form, so order and spelling of a number do not matter."""
-    root = in_flight_on_disk(tmp_path)
-    path, _original = saved_job(root)
-    tampered(path, change, rewrite)
-    before = on_disk(root)
-    events = goes_on_from(root, before)
-    (completion,) = ended(events, "base.0")
-    assert completion["status"] == "succeeded" and len(events) == 24
+    """The digest is of the canonical form, so order and spelling of a number do not matter.
+
+    And the report is the same one, under the same digest, as that of the
+    job whose file was left alone: success and the number of events alone
+    do not show that the evidence is the same.
+    """
+    reports = []
+    for number, (changed, rewritten) in enumerate(((None, None), (change, rewrite))):
+        root = in_flight_on_disk(tmp_path / str(number))
+        path, _original = saved_job(root)
+        tampered(path, changed, rewritten)
+        before = on_disk(root)
+        events = goes_on_from(root, before)
+        (completion,) = ended(events, "base.0")
+        assert completion["status"] == "succeeded" and len(events) == 24
+        store = CampaignStore.open(root)
+        try:
+            reports.append((completion["report"], store.get_record(completion["report"])))
+        finally:
+            store.close()
+    assert reports[0] == reports[1] and reports[1][1]["run"] == "run-1"
+    assert digest(reports[1][1]) == digest(reports[0][1])
 
 
 @pytest.mark.parametrize("name", ["job", "lease", "spec"])
