@@ -243,7 +243,10 @@ def test_a_campaign_is_graded_at_l1_exported_and_verified(tmp_path, built):
     (tmp_path / "campaign.json").write_text(json.dumps(manifest))
     (tmp_path / "worker.json").write_text(json.dumps(settings))
     root, out = tmp_path / "campaign", tmp_path / "bundle"
-    policy = [sys.executable, str(GRID), "--name", "grid", "--points", "2", "--build", "0.1.0"]
+    # The policy is the one the manifest declares, on its smallest grid.
+    declared = manifest["policy"]
+    policy = [sys.executable, str(GRID), "--name", declared["name"], "--points", "2"]
+    policy += ["--build", declared["build"]]
     ran, run_seconds = pilot(
         "run",
         str(tmp_path / "campaign.json"),
