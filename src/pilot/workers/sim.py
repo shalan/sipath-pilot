@@ -32,7 +32,10 @@ After that no call of the worker raises for what it was given or for what it
 finds saved. A saved job is used only as the job that was started
 (``_saved_problem``): its record is the one its specification is the digest
 of, its fault is one this version accepts and the fault of its attempt, and
-its counts are ones it can have reached. Any other job, and a job whose
+its counts, its state and its outcome are ones that fault lets the job reach
+(``_course_problem``). A file is held to the course of a job as a whole: each
+member is accepted as the worker can have written it at some step, given
+the others. Any other job, and a job whose
 costs cannot be computed, is answered for as failed with
 ``infrastructure.tool_error``, and its file is left as it was found: see
 ``SimWorker._status``. Such a file does not decide how its job ended
@@ -261,8 +264,9 @@ def _job_of(text: str, lease: str | None = None) -> _Saved | None:
 
     A file names a job when it is an object with the job, the lease and the
     specification it was started under, each stated once, and the record of
-    what was asked: that is the identity the worker answers with. ``lease``
-    is the lease the file is kept under, if the caller knows it.
+    what was asked: that is the identity the worker answers with. The job is
+    the job of its lease, as the worker names it. ``lease`` is the lease the
+    file is kept under, if the caller knows it.
     """
     repeats: list[tuple[dict[str, Any], set[str]]] = []
 
@@ -285,7 +289,7 @@ def _job_of(text: str, lease: str | None = None) -> _Saved | None:
         return None
     if any(not isinstance(job.get(name), str) or not job[name] for name in names):
         return None
-    if lease is not None and job["lease"] != lease:
+    if job["job"] != f"job-{job['lease']}" or (lease is not None and job["lease"] != lease):
         return None
     record = job.get("record")
     if not isinstance(record, dict) or not isinstance(record.get("config"), dict):
@@ -323,20 +327,64 @@ def _record_problem(job: Mapping[str, Any], fault: Mapping[str, Any] | None) -> 
     return None
 
 
+OUTCOME = ("code", "transient", "exit_code")
+"""What a job file states of how its job ended, beside the state."""
+
+
+def _ending(state: str, fault: Mapping[str, Any] | None) -> dict[str, Any]:
+    """What a job that ends in ``state`` under ``fault`` is saved with, beside the state.
+
+    How a job ends is decided by its fault and by nothing else: a ``fail``
+    fault ends it as failed with the fault's code, exit status and transient
+    mark, and every other job that ends by itself succeeds with the exit
+    status its fault names, or zero. A job that is running or was cancelled
+    has no outcome. ``_advance`` writes what this returns, and a saved job
+    is held to it (``_course_problem``), so the two cannot come apart.
+    """
+    fault = fault or {}
+    if state == "failed":
+        return {
+            "code": fault.get("code", "infrastructure.tool_error"),
+            "transient": bool(fault.get("transient", False)),
+            "exit_code": fault.get("exit_code", 1),
+        }
+    if state == "succeeded":
+        ending = {"exit_code": fault.get("exit_code", 0)}
+        if fault.get("kind") == "bad_exit":
+            ending["transient"] = bool(fault.get("transient", False))
+        return ending
+    return {}
+
+
+def _same(one: Any, other: Any) -> bool:
+    """Whether two JSON values are the same value: true is not 1, and 1 is 1.0."""
+    if isinstance(one, bool) or isinstance(other, bool):
+        return isinstance(one, bool) and isinstance(other, bool) and one == other
+    if isinstance(one, int | float) and isinstance(other, int | float):
+        return one == other or (one != one and other != other)
+    if isinstance(one, Mapping) and isinstance(other, Mapping):
+        return one.keys() == other.keys() and all(_same(one[name], other[name]) for name in one)
+    if isinstance(one, list) and isinstance(other, list):
+        return len(one) == len(other) and all(map(_same, one, other))
+    return type(one) is type(other) and one == other
+
+
 def _count_problem(job: Mapping[str, Any], fault: Mapping[str, Any] | None) -> str | None:
     """Why a count saved with a job is not one the job can have reached.
 
     Each count is held to what it means. An occurrence count is written only
     by the fault that is limited by it, starts at nothing and never passes
     that fault's ``times`` (``-1`` there means no limit). ``stopping`` is
-    written only when a ``cancel_slow`` job was asked to stop: it starts at
-    the fault's ``polls`` and goes down by one with every poll, and the job
-    is cancelled by the poll that takes it to zero or, when it started at
-    zero, to -1.
+    written when a ``cancel_slow`` job is asked to stop, and only then: it
+    starts at the fault's ``polls`` and goes down by one with every poll,
+    and the job is cancelled by the poll that takes it to zero or, when it
+    started at zero, to -1. So a job that was asked has the count, and the
+    count has not gone down by more polls than the job has taken.
     """
     kind = fault.get("kind") if fault is not None else None
     if "cancel_requested" in job and job["cancel_requested"] is not True:
         return '"cancel_requested" must be true where it is stated'
+    asked = "cancel_requested" in job
     for name, writer, default in OCCURRENCES:
         if name not in job:
             continue
@@ -344,16 +392,67 @@ def _count_problem(job: Mapping[str, Any], fault: Mapping[str, Any] | None) -> s
         seen = job[name]
         if not _count_of(times, least=-1) or not _count_of(seen, least=0) or 0 <= times < seen:
             return f'"{name}" is not a count this job can have reached'
-    if "stopping" in job:
+    if "read_errors" in job and job["state"] != "succeeded":
+        return '"read_errors" is not a count this job can have reached'  # no report to read yet
+    if kind == "cancel_error" and asked:
+        # The request got through, so every failure the fault is limited to had happened.
+        times = fault.get("times", 1)
+        if not _count_of(times, least=0) or job.get("cancel_errors", 0) != times:
+            return '"cancel_errors" is not a count this job can have reached'
+    if "stopping" in job or (kind == "cancel_slow" and asked):
         polls = fault.get("polls", 2) if kind == "cancel_slow" else None
-        left = job["stopping"]
-        asked = job.get("cancel_requested") is True
+        left = job.get("stopping")
         if not _count_of(polls, least=0) or not asked or not _count_of(left, least=-1):
             return '"stopping" is not a count this job can have reached'
         waiting = job["state"] == "running" and (left == polls == 0 or 1 <= left <= polls)
         stopped = job["state"] == "cancelled" and left == (0 if polls else -1)
-        if not (waiting or stopped):
+        if not (waiting or stopped) or polls - left > job["polls"]:
             return '"stopping" is not a count this job can have reached'
+    return None
+
+
+def _course_problem(job: Mapping[str, Any], fault: Mapping[str, Any] | None) -> str | None:
+    """Why a saved job is not in a state its fault lets it reach. None if it is.
+
+    The members of a job file are not independent: the worker writes each
+    of them at one step of a job's course, and the fault decides which
+    steps there are. So the file is held to that course as a whole:
+
+    * a job that ended by itself took at least one poll, was not asked to
+      stop, and has a fault that lets it end: not ``hang`` or ``forget``,
+      and no ``hang`` member that is set. It failed if and only if its
+      fault is ``fail``;
+    * its outcome is the one its fault gives (``_ending``), and a job that
+      is running or was cancelled states none;
+    * a job is cancelled only by a request, and a request cancels it at
+      once unless its fault is ``cancel_slow``, which has the count of
+      ``_count_problem``, or ``cancel_ignored``, which leaves it running;
+    * a job the worker forgot stays as it was started: running, and never
+      asked to stop, because no call reaches it.
+
+    How many polls a job took before it ended is not held to
+    ``duration_polls``: that is a setting, and the settings may have been
+    corrected since the job was started.
+    """
+    kind = fault.get("kind") if fault is not None else None
+    state, asked = job["state"], "cancel_requested" in job
+    unending = kind in ("hang", "forget") or bool((fault or {}).get("hang"))
+    if state in ("succeeded", "failed"):
+        if unending or (state == "failed") != (kind == "fail"):
+            return '"state" is not one this job can have reached'
+        if job["polls"] < 1:
+            return '"polls" is not a count this job can have reached'
+    if kind == "forget" and state != "running":
+        return '"state" is not one this job can have reached'
+    if state == "cancelled" and not asked:
+        return '"state" is not one this job can have reached'
+    if asked and kind != "cancel_slow":
+        reached = "running" if kind == "cancel_ignored" else "cancelled"
+        if kind == "forget" or state != reached:
+            return '"cancel_requested" is not what this job can have been asked'
+    stated = {name: job[name] for name in OUTCOME if name in job}
+    if not _same(stated, _ending(state, fault)):
+        return '"code", "transient" and "exit_code" are not the outcome of this job'
     return None
 
 
@@ -378,19 +477,27 @@ def _evidence_problem(job: Mapping[str, Any]) -> str | None:
 
     * the file states every member once, the state is one of ``STATES`` and
       the polls are a count (``_shape_problem``);
+    * the fault is null or an object. An object is a fault of the job only
+      if it names the job's attempt, and nothing that is not an object
+      names one;
     * the record is the one the job was started with, and the fault, if
       there is one, is the fault of that attempt (``_record_problem``);
-    * the counts are ones the job can have reached (``_count_problem``).
+    * the counts are ones the job can have reached (``_count_problem``);
+    * the state, the outcome and the request to stop are ones the fault
+      lets the job reach (``_course_problem``).
 
     A fault is read here member by member and only for what these rules
-    need, so a job whose fault ``_fault_problem`` refuses is still told
-    apart from a file that is not that job's own.
+    need, as the worker that wrote the file read it, so a job whose fault
+    ``_fault_problem`` refuses is still told apart from a file that is not
+    that job's own.
     """
     problem = _shape_problem(job)
     if problem:
         return problem
-    fault = job["fault"] if isinstance(job["fault"], Mapping) else None
-    return _record_problem(job, fault) or _count_problem(job, fault)
+    fault = job["fault"]
+    if fault is not None and not isinstance(fault, Mapping):
+        return '"fault" must be a fault or null'  # and null alone is no fault
+    return _record_problem(job, fault) or _count_problem(job, fault) or _course_problem(job, fault)
 
 
 def _saved_problem(job: Mapping[str, Any]) -> str | None:
@@ -706,8 +813,10 @@ class SimWorker:
                 job = _job_of(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 job = None
-            if job is None or job["record"]["attempt"] != attempt:
-                continue  # not a job, or another attempt's
+            if job is None or path != self._path(job["lease"]):
+                continue  # not a job, or not the file the worker keeps that job in
+            if job["record"]["attempt"] != attempt:
+                continue  # another attempt's
             if not self._usable(job):
                 continue  # answered for as failed: it has no report to read
             if job["state"] == "succeeded":
@@ -773,16 +882,8 @@ class SimWorker:
             return
         if job["polls"] < self.config.get("duration_polls", 1):
             return
-        if kind == "fail":
-            job["state"] = "failed"
-            job["code"] = fault.get("code", "infrastructure.tool_error")
-            job["transient"] = bool(fault.get("transient", False))
-            job["exit_code"] = fault.get("exit_code", 1)
-        else:
-            job["state"] = "succeeded"
-            job["exit_code"] = fault.get("exit_code", 0)
-            if kind == "bad_exit":
-                job["transient"] = bool(fault.get("transient", False))
+        job["state"] = "failed" if kind == "fail" else "succeeded"
+        job.update(_ending(job["state"], fault))
 
     def _status(self, job: Mapping[str, Any], where: str = "") -> JobStatus:
         """What the worker answers for a job. It never raises.
