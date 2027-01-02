@@ -101,6 +101,7 @@ To amend a schema: edit it, add a history entry, and copy the digest `pilot sche
 | 4 | Changes from the independent review of PR A2, listed below. |
 | 5 | Changes from the retest of PR A1 and PR A2 after their merge, listed below. |
 | 6 | Two contracts added in PR A3, listed below. No existing contract changed. |
+| 7 | The two events after a nomination, defined in PR A4, listed below. |
 
 ### Revision 3: amendments made in PR A2
 
@@ -183,6 +184,30 @@ The report is derived, not asserted. `pilot.contracts.noise` computes, from the 
 `pilot run --calibration FILE` binds a report to a manifest. It is refused unless the report is the one the task cites, measured this task, platform, objective, scorer and resolution with the setup the campaign's worker states, holds a calibrated profile run in exactly the declared environment, and the objective's tolerance is at least that profile's gating tolerance. [The SiPath worker](sipath-worker.md#calibration) describes the measurement.
 
 The report cannot cite the manifest that cites it, so it records the digest of the task with its tolerance report cleared, and the digest of the platform profile.
+
+### Revision 7: the events after a nomination (PR A4)
+
+| Contract | Change |
+| --- | --- |
+| `pilot.ledger-event/v1` | The payloads of `final_grade` and `export` are defined and closed, and a `final_grade` event must name its `attempt`. Until now a payload of either kind was any object. |
+
+Nothing else changed. The payload of `charge` stays open: no component writes it yet. [After the nomination](#after-the-nomination-revision-7) describes the two events, the rules `check_record` holds one event to and the order replay holds a ledger to.
+
+Decisions taken with this revision:
+
+| Decision | Reason |
+| --- | --- |
+| A verdict's score keeps its three fixed terms: energy, performance and area (§15). | The score is the plan's definition of a ranked result. A fixture whose objective does not measure all three is graded for eligibility, and its verdict carries `score: null`. |
+| A final grade records the objective's costs as the grader recomputed them, for the baseline and for the nominated attempt. | This is where a fixture without a score states what was measured. The plain SKY130 GCD8 fixture ranks on period and area and the IHP fixture on area and wirelength; neither has the three terms. |
+| A final grade states no gain. | The two values of each cost are there, and the gain is their mean log ratio (§15.2). A stated gain would be a second copy that could disagree. |
+| A final grade names its verdict by digest only. | The digest is the verdict's identity. Its identifier, evaluator and checks are in the record the digest names. |
+| An export states the interval it carries in the form a review record does. | The bundle index, its review record and the ledger then say the same thing in the same members, and a verifier compares them member for member. |
+| An export does not state the digest of the bundle index. | `inventory` already binds every other member of the index. |
+| One final grade in each grading scope. | §5 keeps the development and the final scope apart, and a campaign may declare both. |
+
+A ledger written under revision 6 cannot be continued by this build, as for every revision change. No record a revision 6 ledger holds has changed.
+
+A calibration report binds only under the contracts it was written with, so one written under revision 6 stands behind no campaign of revision 7: a fixture is calibrated again before a ranked run. The runs recorded under [`benchmarks/evidence`](../benchmarks/evidence) are records of revision 6 and stay as they are. `benchmarks/sky130.py` still builds the manifests they cite.
 
 ### Compatibility between revisions
 
@@ -541,9 +566,44 @@ Beside `kind`, `payload` and the chain members, an event may name the `attempt`,
 | `nomination` | | `reason`, `improved`. The `attempt` member is absent when there is no candidate. |
 | `cancellation` | `attempt` | `reason` (deadline, operator, budget), `job` |
 | `reconciliation` | `attempt` | `finding` (reattached, collected, not_dispatched, quarantined), `lease`, `job`; `reason` for a quarantine (malformed_status, unknown_state, lease_mismatch, spec_mismatch, job_mismatch, unknown_job, lease_refused). `job` here is what the worker named, kept as a finding. |
-| `charge`, `final_grade`, `export` | | Open until the components that write them exist. |
+| `final_grade` | `attempt` | `verdict` (digest), `scope` (development, final), `level` (null when a required check did not run), `eligible`, `costs`: for each recomputed cost of the objective its `metric`, `unit` and conditions with a `baseline` and a `candidate` value (revision 7) |
+| `export` | | `scope` (candidate, phase, release), `inventory` (digest), `ledger` (`first_sequence`, `last_sequence`, `count`, `start_prev`, `head`), `restricted`; `redaction` (digest) for a restricted export and only then (revision 7) |
+| `charge` | | Open until the component that writes it exists. |
 
 A chain of valid events can still describe a history no controller could have written, such as a completion for an attempt that was never reserved. `pilot.controller.state.replay` refuses such a ledger and names the event; [`engine.md`](engine.md#state-is-a-function-of-the-ledger) describes it.
+
+### After the nomination (revision 7)
+
+An episode ends in this order (§4 A2): `stop -> lock nomination -> independent final grade -> export`. The nomination closes the episode. Two kinds of event may follow it.
+
+**`final_grade`** records the independent grade of the nominated attempt in one grading scope. The verdict is a record of its own, stored by digest. The payload repeats what a reader of the ledger needs to know the outcome without opening it: the scope, the aggregate level, whether the attempt is eligible, and the costs of the objective as the grader recomputed them.
+
+- Each entry of `costs` is one cost of `measurement.objective.costs`, with the value recomputed for the baseline and for the nominated attempt, in the unit the objective declares. A cost that is not listed was not recomputed. The list may be empty.
+- An eligible grade has a level: `eligible: true` with `level: null` is refused by the schema, as a verdict that says so is refused by its own rules.
+- A cost is one measurement. Two entries with the same metric and conditions are `semantic.duplicate_cost`.
+- The score of the verdict has three fixed terms. A fixture that does not measure energy, performance and area has `score: null` in its verdict, and these costs are what it states.
+
+**`export`** records that a bundle was written from the ledger. The payload states what the bundle's review record anchors: the `inventory` digest of the index, and the interval of events the bundle carries.
+
+- `ledger.count` agrees with the two sequence bounds (`semantic.ledger_count`), as in a bundle index.
+- The interval ends before the export event itself (`semantic.export_interval`). An event cannot be in the bundle that its own payload identifies.
+- A restricted export states `restricted: true` and cites its redaction record by digest. An unrestricted one cites none.
+
+Replay holds the two to the order a controller can write them in:
+
+| Rule | Refused as |
+| --- | --- |
+| A final grade follows the nomination. | `grades before the nomination is locked` |
+| It grades a campaign that has a candidate. | `grades a campaign that nominated no candidate` |
+| It names the nominated attempt. | `grades an attempt other than the nominated one` |
+| Each grading scope is graded once. | `grades the <scope> scope a second time` |
+| An export follows a final grade. | `exports before the nomination has a final grade` |
+| Its interval lies before it. | `exports an interval that does not end before it` |
+| `start_prev` and `head` are the digests this ledger has at those bounds. | `exports an interval that is not part of this ledger` |
+
+A grade in another scope, and a further export, may follow an export. No other kind of event follows the nomination. A controller that finds a graded or exported ledger on resume has nothing to do and appends nothing.
+
+Replay reads events only, so it cannot tell whether the verdict a final grade cites exists, covers the task or says what the payload says, nor whether a bundle with that inventory was written. The first is `pilot qualify` and the grader's own check, the second `pilot verify`.
 
 ## Bundle
 
@@ -597,7 +657,7 @@ The plan leaves these open. Each is a choice to review, and each can still chang
 - **Qualification does not open evidence.** It checks that a passing check cites evidence and that the verdict covers the task. Whether the cited objects exist and say what is claimed is for the grader and `pilot verify` (A4).
 - **`remaining` is checked by the controller, not the schema.** That an optional budget's member is present exactly when the task sets it is enforced by the controller that writes the observation, and by a test of it.
 - **No bundle verifier.** `verify_chain`, `inventory_digest` and `anchor_mismatch` are the building blocks. Walking a bundle on disk and checking artifact bytes is `pilot verify` in A4.
-- **Three ledger payloads are still open:** `charge`, `final_grade` and `export`, which later components write.
+- **One ledger payload is still open:** `charge`, which no component writes yet. `final_grade` and `export` are defined in revision 7.
 - **The calibration binding is checked by the command, not recorded in the ledger.** `pilot run --calibration` and `pilot resume` check the report against the manifest and keep a copy in the campaign directory. The ledger has no event for it. With the simulated worker the check is optional.
 - **A calibration report is checked against the samples it lists, not against the runs behind them.** Validation recomputes every gain, range, resolution and tolerance from the measurements each listed run carries, and refuses a report that states anything else. It does not open the job reports and artifacts those measurements were taken from. Verifying that evidence independently belongs to the grader of A4.
 - **A platform profile is built, not stored.** `benchmarks/sky130.py` produces the SKY130 profile from the installed PDK tree, so its digests are those of the files a run reads. The profile in the examples still has placeholder digests. IHP arrives in A4.

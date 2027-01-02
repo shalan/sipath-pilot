@@ -40,7 +40,7 @@ Two things follow.
 
 The first event, `campaign_frozen`, states the contract revision the ledger is written under (see [Revisions while v1 is provisional](contracts.md#revisions-while-v1-is-provisional)). A controller that implements another revision refuses to continue the ledger and appends nothing. The records already written stay readable and verifiable.
 
-`replay` also refuses a sequence of events that no controller could have written, and names the event. Examples: a completion for an attempt that was never reserved, a second attempt reserved while one is in flight, a completion that names a job other than the one dispatched, a success recorded after a cancellation, a key carried by two different proposals, a request sent after the policy was lost, an incumbent replaced without an improvement, a nomination while a candidate awaits its grade or an accepted proposal is unsettled, anything after the nomination.
+`replay` also refuses a sequence of events that no controller could have written, and names the event. Examples: a completion for an attempt that was never reserved, a second attempt reserved while one is in flight, a completion that names a job other than the one dispatched, a success recorded after a cancellation, a key carried by two different proposals, a request sent after the policy was lost, an incumbent replaced without an improvement, a nomination while a candidate awaits its grade or an accepted proposal is unsettled, anything after the nomination but its final grade and its exports. Those two have an order of their own, which [the contracts guide](contracts.md#after-the-nomination-revision-7) gives.
 
 ## Persist before dispatch
 

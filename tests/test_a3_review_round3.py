@@ -475,12 +475,19 @@ def test_r3_04_a_report_does_not_bind_under_a_shorter_step_limit(record):
 
 
 @pytest.mark.parametrize("fixture", ["gcd8", "gcd8-power"])
-def test_r3_04_the_recorded_reports_bind_as_recorded_and_not_under_one_second(fixture):
+def test_r3_04_the_recorded_reports_bind_as_recorded_and_not_under_one_second(fixture, monkeypatch):
     folder = ROOT / "benchmarks" / "evidence" / fixture
     m = json.loads((folder / "campaign.json").read_text())
     r = json.loads((folder / "calibration.json").read_text())
     setup = r["fixture"]["setup"]
     assert check_record(r) == [] and check_record(m) == []
+    # They were recorded under revision 6. Under a later one that is all that keeps them
+    # from binding (R3-05); under their own contracts they bind as they did.
+    assert r["contracts"]["revision"] == 6 != contract_identity()["revision"]
+    assert calibrate.binding_problems(m, r, "sipath", setup) == [
+        "the report was written under other contracts than the ones this version runs under"
+    ]
+    monkeypatch.setattr(calibrate, "contract_identity", lambda: r["contracts"])
     assert calibrate.binding_problems(m, r, "sipath", setup) == []
     m["measurement"]["timeouts"]["step_seconds"] = 1
     assert any("step limit" in p for p in calibrate.binding_problems(m, r, "sipath", setup))
@@ -494,10 +501,10 @@ def test_r3_04_the_recorded_reports_bind_as_recorded_and_not_under_one_second(fi
 @pytest.mark.parametrize(
     "contracts",
     [
-        {"revision": 5},
-        {"revision": 7},
+        {"revision": contract_identity()["revision"] - 1},
+        {"revision": contract_identity()["revision"] + 1},
         {"digest": "sha256:" + "0" * 64},
-        {"revision": 5, "digest": "sha256:" + "0" * 64},
+        {"revision": 1, "digest": "sha256:" + "0" * 64},
     ],
 )
 def test_r3_05_a_report_of_other_contracts_binds_nothing(record, contracts):

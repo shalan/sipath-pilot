@@ -716,6 +716,60 @@ REVIEW_RECORD_RESTRICTED = _review(
     BUNDLE_RESTRICTED, "2027-01-05T10:05:00Z", redaction=digest(REDACTION)
 )
 
+# What follows a locked nomination: its independent grade, then the exports.
+# The three events continue the chain of the first three. The example ledger
+# is a chain, not a whole episode: it has no nomination, which only a replay
+# of a ledger would miss, and no single event can show.
+_EFFECTIVE_PERIOD, _CELL_AREA = MANIFEST["measurement"]["objective"]["costs"]
+
+
+def _interval(bundle: Record) -> Record:
+    """The interval of events a bundle carries, as its review record states it."""
+    return {
+        key: value for key, value in bundle["ledger"].items() if key not in {"path", "interval"}
+    }
+
+
+EVENT_FINAL_GRADE = _event(
+    3,
+    "final_grade",
+    EVENT_2["digest"],
+    attempt="place.1",
+    payload={
+        "verdict": digest(VERDICT_RANKED),
+        "scope": "development",
+        "level": "L1",
+        "eligible": True,
+        "costs": [
+            {**_EFFECTIVE_PERIOD, "baseline": 10.0, "candidate": 9.5},
+            {**_CELL_AREA, "baseline": 1500.0, "candidate": 1500.0},
+        ],
+    },
+)
+EVENT_EXPORT = _event(
+    4,
+    "export",
+    EVENT_FINAL_GRADE["digest"],
+    payload={
+        "scope": "candidate",
+        "inventory": BUNDLE["inventory"],
+        "ledger": _interval(BUNDLE),
+        "restricted": False,
+    },
+)
+EVENT_EXPORT_RESTRICTED = _event(
+    5,
+    "export",
+    EVENT_EXPORT["digest"],
+    payload={
+        "scope": "candidate",
+        "inventory": BUNDLE_RESTRICTED["inventory"],
+        "ledger": _interval(BUNDLE_RESTRICTED),
+        "restricted": True,
+        "redaction": digest(REDACTION),
+    },
+)
+
 # A reply produced by a model states its tokens and whether constrained sampling was in
 # effect. Here that could not be confirmed, which is said, not left out.
 RESULT_MODEL_BACKED = copy.deepcopy(RESULT_IMPROVED)
@@ -851,6 +905,9 @@ VALID: dict[str, Record] = {
     "ledger-event-0": EVENT_0,
     "ledger-event-1": EVENT_1,
     "ledger-event-2": EVENT_2,
+    "ledger-event-final-grade": EVENT_FINAL_GRADE,
+    "ledger-event-export": EVENT_EXPORT,
+    "ledger-event-export-restricted": EVENT_EXPORT_RESTRICTED,
     "bundle": BUNDLE,
     "review-record": REVIEW_RECORD,
     "bundle-restricted": BUNDLE_RESTRICTED,
@@ -911,6 +968,16 @@ def resealed(change: Callable[[Record], None]) -> Callable[[Record], None]:
     return apply
 
 
+def sealed_again(change: Callable[[Record], None]) -> Callable[[Record], None]:
+    """Apply a change to a ledger event, then recompute its digest."""
+
+    def apply(record: Record) -> None:
+        change(record)
+        record["digest"] = seal(record)["digest"]
+
+    return apply
+
+
 # name: (base example, change, stage, code, pointer)
 Case = tuple[str, Callable[[Record], None], str, str, str]
 
@@ -920,6 +987,18 @@ def _repeat(path: str) -> Callable[[Record], None]:
 
     def change(record: Record) -> None:
         record[path].append(copy.deepcopy(record[path][0]))
+
+    return change
+
+
+def _repeat_in(path: str) -> Callable[[Record], None]:
+    """State the first entry of a nested list a second time."""
+
+    def change(record: Record) -> None:
+        node: Any = record
+        for part in path.split("/"):
+            node = node[part]
+        node.append(copy.deepcopy(node[0]))
 
     return change
 
@@ -1780,6 +1859,69 @@ INVALID: dict[str, Case] = {
         "schema",
         "not",
         "",
+    ),
+    "ledger-event-final-grade-without-attempt": (
+        "ledger-event-final-grade",
+        drop("attempt"),
+        "schema",
+        "required",
+        "",
+    ),
+    "ledger-event-final-grade-without-scope": (
+        "ledger-event-final-grade",
+        drop("payload/scope"),
+        "schema",
+        "required",
+        "/payload",
+    ),
+    "ledger-event-final-grade-eligible-without-level": (
+        "ledger-event-final-grade",
+        put("payload/level", None),
+        "schema",
+        "enum",
+        "/payload/level",
+    ),
+    "ledger-event-final-grade-cost-not-positive": (
+        "ledger-event-final-grade",
+        put("payload/costs/1/candidate", 0),
+        "schema",
+        "exclusiveMinimum",
+        "/payload/costs/1/candidate",
+    ),
+    "ledger-event-final-grade-cost-twice": (
+        "ledger-event-final-grade",
+        sealed_again(_repeat_in("payload/costs")),
+        "semantic",
+        "semantic.duplicate_cost",
+        "/payload/costs/2",
+    ),
+    "ledger-event-export-restricted-without-redaction": (
+        "ledger-event-export-restricted",
+        drop("payload/redaction"),
+        "schema",
+        "required",
+        "/payload",
+    ),
+    "ledger-event-export-redaction-of-a-full-export": (
+        "ledger-event-export",
+        put("payload/redaction", label("a redaction record")),
+        "schema",
+        "not",
+        "/payload",
+    ),
+    "ledger-event-export-of-later-events": (
+        "ledger-event-export",
+        sealed_again(both(put("payload/ledger/last_sequence", 4), put("payload/ledger/count", 5))),
+        "semantic",
+        "semantic.export_interval",
+        "/payload/ledger/last_sequence",
+    ),
+    "ledger-event-export-miscounted": (
+        "ledger-event-export",
+        sealed_again(put("payload/ledger/count", 2)),
+        "semantic",
+        "semantic.ledger_count",
+        "/payload/ledger/count",
     ),
     "ledger-event-first-without-genesis": (
         "ledger-event-1",

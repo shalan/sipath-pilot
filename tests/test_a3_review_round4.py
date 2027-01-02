@@ -472,10 +472,12 @@ def test_r4_03_a_lost_run_with_something_else_for_a_code_is_not_repeated_aloud(t
 @pytest.mark.parametrize(
     ("value", "binds"), [(True, False), (1, True), (1.0, True), (0.95, False), ("1.0", False)]
 )
-def test_r4_04_a_boolean_is_not_the_number_it_equals_in_python(fixture, value, binds):
+def test_r4_04_a_boolean_is_not_the_number_it_equals_in_python(fixture, value, binds, monkeypatch):
     folder = ROOT / "benchmarks" / "evidence" / fixture
     m = json.loads((folder / "campaign.json").read_text())
     r = json.loads((folder / "calibration.json").read_text())
+    # The recorded reports are of revision 6: compare them under their own contracts.
+    monkeypatch.setattr(calibrate, "contract_identity", lambda: r["contracts"])
     setup = copy.deepcopy(r["fixture"]["setup"])
     assert setup["settings"]["min_activity_coverage"] == 1.0
     r["fixture"]["setup"]["settings"]["min_activity_coverage"] = value

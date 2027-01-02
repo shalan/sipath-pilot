@@ -563,6 +563,10 @@ def check_verdict(verdict: Mapping[str, Any]) -> list[Issue]:
     return out
 
 
+_CONDITIONS = ("corner", "mode", "workload")
+"""Members that, with its name, say which measurement or check a record means."""
+
+
 def check_ledger_event(event: Mapping[str, Any]) -> list[Issue]:
     out = _timestamps(event, ("at",))
     if event["sequence"] == 0 and event["prev"] != GENESIS:
@@ -573,6 +577,30 @@ def check_ledger_event(event: Mapping[str, Any]) -> list[Issue]:
         matches = False
     if not matches:
         out.append(_issue("digest_mismatch", ("digest",), "does not match the event's content"))
+    payload = event["payload"]
+    if event["kind"] == "final_grade":
+        seen: set[tuple[Any, ...]] = set()
+        for index, cost in enumerate(payload["costs"]):
+            identity = (cost["metric"], *(cost.get(member) for member in _CONDITIONS))
+            if identity in seen:
+                out.append(
+                    _issue(
+                        "duplicate_cost",
+                        ("payload", "costs", index),
+                        "names the same measurement as an earlier cost",
+                    )
+                )
+            seen.add(identity)
+    if event["kind"] == "export":
+        out += _ledger_bounds(payload["ledger"], ("payload", "ledger"))
+        if payload["ledger"]["last_sequence"] >= event["sequence"]:
+            out.append(
+                _issue(
+                    "export_interval",
+                    ("payload", "ledger", "last_sequence"),
+                    "an export carries only events recorded before it",
+                )
+            )
     return out
 
 
@@ -632,9 +660,6 @@ def check_redaction(redaction: Mapping[str, Any]) -> list[Issue]:
             )
         ]
     return []
-
-
-_CONDITIONS = ("corner", "mode", "workload")
 
 
 def check_job_report(report: Mapping[str, Any]) -> list[Issue]:

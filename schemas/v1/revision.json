@@ -1,7 +1,7 @@
 {
   "contracts": "v1",
   "status": "provisional",
-  "revision": 6,
+  "revision": 7,
   "history": [
     {
       "revision": 1,
@@ -32,6 +32,11 @@
       "revision": 6,
       "digest": "sha256:04e94a4f4f9763c64e7201b74e955a72b4adfed2bf120b5b8c4219f86611f59b",
       "summary": "SiPath worker (PR A3). New: pilot.job-report/v1, the report a worker hands back for a job, which both workers now state and the engine holds them to. New: pilot.calibration/v1, the measured noise floor a task cites by digest. No existing contract changed."
+    },
+    {
+      "revision": 7,
+      "digest": "sha256:4577e95d66e11ac18ec21cd99fa9a8cfc1655d08f701d435eefc26dfc9d463f7",
+      "summary": "Grading and export (PR A4). Ledger event: the payloads of final_grade and export are defined, and a final_grade names its attempt. A final grade states the verdict's digest, the grading scope, the level, the eligibility and the objective costs the grader recomputed; an eligible grade has a level. An export states the bundle's scope and inventory, the interval of events it carries, and whether it is restricted; a restricted export cites its redaction record. The payload of charge stays open."
     }
   ]
 }

@@ -1,0 +1,23 @@
+{
+  "schema": "pilot.ledger-event/v1",
+  "campaign": "demo-01",
+  "manifest": "sha256:d418cc6b39a41a682cfd0cf66133262a3c394d6979a4ac650cd9252ad4fb610d",
+  "sequence": 4,
+  "event": "ev-0004",
+  "kind": "export",
+  "at": "2027-01-04T09:04:00Z",
+  "prev": "sha256:4e24c48b2f00fd1878078a1107c58e5b6a0225061369c48f6f1ce4f46ed145bc",
+  "payload": {
+    "scope": "candidate",
+    "inventory": "sha256:d5341d14eccaea90624ee0bba71a880da2787d87b2ce72c465cdcc6b5b7b4f05",
+    "ledger": {
+      "first_sequence": 0,
+      "last_sequence": 4,
+      "count": 5,
+      "start_prev": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "head": "sha256:d71e1e0720840ec8abf0871c493981fbaaf3f948153a3c5cc893759ba990d47f"
+    },
+    "restricted": false
+  },
+  "digest": "sha256:6dd35cc80dc71f98b67f04e0046330e20eedcc6e62dabc1d3e3e20fb6c4c05cb"
+}

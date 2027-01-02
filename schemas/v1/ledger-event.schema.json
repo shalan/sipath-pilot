@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:sipath-pilot:v1:ledger-event",
   "title": "pilot.ledger-event/v1",
-  "description": "One transition in the hash-chained ledger (plan section 18). The digest covers the previous digest and every other field of the event. The payloads of charge, final_grade and export are defined with the components that write them.",
+  "description": "One transition in the hash-chained ledger (plan section 18). The digest covers the previous digest and every other field of the event. The payload of charge is defined with the component that writes it.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -80,7 +80,7 @@
       "$ref": "urn:sipath-pilot:v1:common#/$defs/resources"
     },
     "payload": {
-      "description": "Kind-specific detail, defined under $defs for every kind the controller writes. Usually a record digest rather than the record.",
+      "description": "Kind-specific detail, defined under $defs for every kind but charge. Usually a record digest rather than the record.",
       "type": "object"
     },
     "digest": {
@@ -346,6 +346,45 @@
         "properties": {
           "payload": {
             "$ref": "#/$defs/reconciliation"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "final_grade"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload",
+          "attempt"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/final_grade"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "export"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload"
+        ],
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/export"
           }
         }
       }
@@ -978,6 +1017,185 @@
             "job_mismatch",
             "unknown_job",
             "lease_refused"
+          ]
+        }
+      }
+    },
+    "final_grade": {
+      "description": "The independent grade of the nominated attempt in one grading scope (plan section 5). The event names the attempt. The verdict is a record of its own; this payload repeats what a reader of the ledger needs to know the outcome without it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verdict",
+        "scope",
+        "level",
+        "eligible",
+        "costs"
+      ],
+      "properties": {
+        "verdict": {
+          "description": "Digest of the pilot.verdict/v1 record.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        },
+        "scope": {
+          "enum": [
+            "development",
+            "final"
+          ]
+        },
+        "level": {
+          "description": "The verdict's aggregate level: the lowest achieved across the required checks. Null when a required check did not run.",
+          "oneOf": [
+            {
+              "$ref": "urn:sipath-pilot:v1:common#/$defs/level"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "eligible": {
+          "type": "boolean"
+        },
+        "costs": {
+          "description": "The costs of the campaign's objective that the grader recomputed, for the baseline and for the nominated attempt, each in the unit the objective declares. A cost that is not listed was not recomputed.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "metric",
+              "unit",
+              "baseline",
+              "candidate"
+            ],
+            "properties": {
+              "metric": {
+                "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+              },
+              "unit": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32
+              },
+              "corner": {
+                "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+              },
+              "mode": {
+                "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+              },
+              "workload": {
+                "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+              },
+              "baseline": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "candidate": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            }
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "eligible"
+        ],
+        "properties": {
+          "eligible": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "level": {
+            "$ref": "urn:sipath-pilot:v1:common#/$defs/level"
+          }
+        }
+      }
+    },
+    "export": {
+      "description": "A bundle was written from this ledger (plan section 18). The payload states what a review record anchors: the inventory of the bundle index and the interval of events it carries.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scope",
+        "inventory",
+        "ledger",
+        "restricted"
+      ],
+      "properties": {
+        "scope": {
+          "enum": [
+            "candidate",
+            "phase",
+            "release"
+          ]
+        },
+        "inventory": {
+          "description": "The inventory digest of the pilot.bundle/v1 index.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        },
+        "ledger": {
+          "description": "The interval of events the bundle carries, as its index and its review record state it. It ends before this event.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "first_sequence",
+            "last_sequence",
+            "count",
+            "start_prev",
+            "head"
+          ],
+          "properties": {
+            "first_sequence": {
+              "$ref": "urn:sipath-pilot:v1:common#/$defs/count"
+            },
+            "last_sequence": {
+              "$ref": "urn:sipath-pilot:v1:common#/$defs/count"
+            },
+            "count": {
+              "$ref": "urn:sipath-pilot:v1:common#/$defs/positive"
+            },
+            "start_prev": {
+              "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+            },
+            "head": {
+              "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+            }
+          }
+        },
+        "restricted": {
+          "description": "Whether private fields or artifacts were replaced or withheld under a redaction record.",
+          "type": "boolean"
+        },
+        "redaction": {
+          "description": "Digest of the pilot.redaction/v1 record that binds a restricted export to the original.",
+          "$ref": "urn:sipath-pilot:v1:common#/$defs/digest"
+        }
+      },
+      "if": {
+        "required": [
+          "restricted"
+        ],
+        "properties": {
+          "restricted": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "redaction"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "redaction"
           ]
         }
       }

@@ -341,6 +341,60 @@
     "code": "required",
     "pointer": ""
   },
+  "ledger-event-export-miscounted.json": {
+    "base": "ledger-event-export",
+    "stage": "semantic",
+    "code": "semantic.ledger_count",
+    "pointer": "/payload/ledger/count"
+  },
+  "ledger-event-export-of-later-events.json": {
+    "base": "ledger-event-export",
+    "stage": "semantic",
+    "code": "semantic.export_interval",
+    "pointer": "/payload/ledger/last_sequence"
+  },
+  "ledger-event-export-redaction-of-a-full-export.json": {
+    "base": "ledger-event-export",
+    "stage": "schema",
+    "code": "not",
+    "pointer": "/payload"
+  },
+  "ledger-event-export-restricted-without-redaction.json": {
+    "base": "ledger-event-export-restricted",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/payload"
+  },
+  "ledger-event-final-grade-cost-not-positive.json": {
+    "base": "ledger-event-final-grade",
+    "stage": "schema",
+    "code": "exclusiveMinimum",
+    "pointer": "/payload/costs/1/candidate"
+  },
+  "ledger-event-final-grade-cost-twice.json": {
+    "base": "ledger-event-final-grade",
+    "stage": "semantic",
+    "code": "semantic.duplicate_cost",
+    "pointer": "/payload/costs/2"
+  },
+  "ledger-event-final-grade-eligible-without-level.json": {
+    "base": "ledger-event-final-grade",
+    "stage": "schema",
+    "code": "enum",
+    "pointer": "/payload/level"
+  },
+  "ledger-event-final-grade-without-attempt.json": {
+    "base": "ledger-event-final-grade",
+    "stage": "schema",
+    "code": "required",
+    "pointer": ""
+  },
+  "ledger-event-final-grade-without-scope.json": {
+    "base": "ledger-event-final-grade",
+    "stage": "schema",
+    "code": "required",
+    "pointer": "/payload"
+  },
   "ledger-event-first-without-genesis.json": {
     "base": "ledger-event-1",
     "stage": "semantic",
