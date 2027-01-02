@@ -275,3 +275,11 @@ class Worker(Protocol):
         a permanent one if the report cannot be had.
         """
         ...
+
+    def artifact(self, digest: str) -> bytes | None:
+        """The bytes of an artifact one of this worker's job reports names.
+
+        None from a worker that keeps no such file. The exporter asks, and
+        checks what it is given against the digest.
+        """
+        ...

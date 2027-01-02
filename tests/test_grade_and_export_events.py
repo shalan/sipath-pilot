@@ -10,7 +10,6 @@ appended directly.
 
 from __future__ import annotations
 
-import copy
 import json
 import sys
 
@@ -23,24 +22,10 @@ from pilot.contracts import check_record
 from pilot.contracts.evidence import GENESIS, seal, verify_chain
 from pilot.controller.state import LedgerError, replay
 from pilot.controller.store import StoreError
+from support.graded import COSTS, grade
 from support.harness import GRID, Campaign, check_invariants, manifest, scripted, variant
 
 STOP = {"kind": "stop", "reason": "done"}
-VERDICT = digest(load_valid("verdict-ranked-l1"))
-COSTS = copy.deepcopy(load_valid("ledger-event-final-grade")["payload"]["costs"])
-
-
-def grade(scope="development", **changes):
-    """The payload of a final grade."""
-    payload = {
-        "verdict": VERDICT,
-        "scope": scope,
-        "level": "L1",
-        "eligible": True,
-        "costs": copy.deepcopy(COSTS),
-    }
-    payload.update(changes)
-    return payload
 
 
 def interval(events, first=0, last=None):

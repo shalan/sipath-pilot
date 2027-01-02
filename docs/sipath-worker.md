@@ -1,6 +1,6 @@
 # The SiPath worker
 
-`pilot.workers.sipath` runs a job with SiPath, through the MCP server SiPath ships (`sipath mcp`). It implements the same six calls as the simulated worker, so the controller does not know which one it is talking to. This page covers what a job is, how it maps onto SiPath, what happens when something stops, and what the worker cannot do.
+`pilot.workers.sipath` runs a job with SiPath, through the MCP server SiPath ships (`sipath mcp`). It implements the same six calls as the simulated worker, so the controller does not know which one it is talking to. A seventh call, `artifact`, is the exporter's: it hands out the files a job kept, by digest ([the evidence bundle](bundle.md)). This page covers what a job is, how it maps onto SiPath, what happens when something stops, and what the worker cannot do.
 
 It was written against SiPath at commit `5d7c2aa8ce5a036eebf5262ee31ac2356ca4a794`, the commit the plan cites. Nothing in SiPath was changed. What SiPath lacks is listed under [Upstream gaps](#upstream-gaps).
 

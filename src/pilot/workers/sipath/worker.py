@@ -53,6 +53,7 @@ from pilot.mcp import McpClient, McpError
 from pilot.workers.base import JobSpec, JobStatus, LeaseConflict, WorkerError, is_id
 from pilot.workers.sipath import flow as mapping
 from pilot.workers.sipath import jobs
+from pilot.workers.sipath.artifacts import read as read_artifact
 from pilot.workers.sipath.flow import flow_names, provenance_of
 
 REQUIRED_TOOLS = (
@@ -405,6 +406,10 @@ class SiPathWorker:
             except (OSError, ValueError):
                 break
         raise WorkerError(f"no report {target} for {attempt}", transient=False)
+
+    def artifact(self, digest: str) -> bytes | None:
+        """The bytes of an artifact a report of this worker names, or None if none are kept."""
+        return read_artifact(self.root / "artifacts" / "sha256", digest)
 
     # -- job directories ----------------------------------------------------
 
