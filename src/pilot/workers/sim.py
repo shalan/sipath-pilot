@@ -25,12 +25,17 @@ directory: see ``settings_problem``. Settings that cannot be used raise
 ``SettingsError``, so nothing is ever started with them. The check covers
 each setting by itself, with every number bounded, and the settings and the
 platform together, so that the simulated costs of every configuration the
-platform allows are finite (``_domain_problem``).
+platform allows are finite (``_domain_problem``). No settings at all are the
+empty object, and are checked against the platform like any other.
 
 After that no call of the worker raises for what it was given or for what it
-finds saved. A job whose saved fault this version would refuse, and a job
-whose costs cannot be computed, are answered for as failed with
-``infrastructure.tool_error``: see ``SimWorker._status``.
+finds saved. A saved job is used only as the job that was started
+(``_saved_problem``): its record is the one its specification is the digest
+of, its fault is one this version accepts and the fault of its attempt, and
+its counts are ones it can have reached. Any other job, and a job whose
+costs cannot be computed, is answered for as failed with
+``infrastructure.tool_error``, and its file is left as it was found: see
+``SimWorker._status``.
 """
 
 from __future__ import annotations
@@ -45,7 +50,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from pilot.canonical import MAX_SAFE_INTEGER, canonical_bytes, digest_bytes
+from pilot.canonical import MAX_SAFE_INTEGER, canonical_bytes, digest, digest_bytes
 from pilot.workers.base import JobSpec, JobStatus, LeaseConflict, SettingsError, WorkerError
 
 FAULTS = (
@@ -228,34 +233,125 @@ def _violation_problem(rule: Any) -> str | None:
 STATES = ("running", "succeeded", "failed", "cancelled")
 """The states a job is saved in."""
 
-COUNTERS = ("cancel_errors", "read_errors", "stopping")
-"""What a job file counts, besides its polls."""
+OCCURRENCES = (("cancel_errors", "cancel_error", 1), ("read_errors", "read_error", -1))
+"""What a job file counts of a fault that happens a limited number of times:
+the member, the fault kind that writes it, and that kind's ``times`` when the
+fault does not state one."""
+
+ANOTHER = digest_bytes(b"another specification")
+"""The specification a ``corrupt`` fault leaves a lease holding."""
 
 
-def _job_of(text: str, lease: str | None = None) -> dict[str, Any] | None:
+class _Saved(dict):
+    """A job as it was read from its file.
+
+    ``repeated`` says that the file repeats a key in some object. Such a file
+    reads differently to different readers, so the worker does not act on
+    it, whichever value this reader happened to keep.
+    """
+
+    repeated = False
+
+
+def _job_of(text: str, lease: str | None = None) -> _Saved | None:
     """The job a saved file holds, or None if it names none.
 
     A file names a job when it is an object with the job, the lease and the
-    specification it was started under and the record of what was asked:
-    that is the identity the worker answers with. ``lease`` is the lease the
-    file is kept under, if the caller knows it.
+    specification it was started under, each stated once, and the record of
+    what was asked: that is the identity the worker answers with. ``lease``
+    is the lease the file is kept under, if the caller knows it.
     """
+    repeats: list[tuple[dict[str, Any], set[str]]] = []
+
+    def once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        made = dict(pairs)
+        if len(made) != len(pairs):
+            seen: set[str] = set()
+            again = {key for key, _ in pairs if key in seen or seen.add(key)}
+            repeats.append((made, again))
+        return made
+
     try:
-        job = json.loads(text)
+        job = json.loads(text, object_pairs_hook=once)
     except (ValueError, RecursionError):
         return None
     if not isinstance(job, dict):
         return None
-    if any(
-        not isinstance(job.get(name), str) or not job[name] for name in ("job", "lease", "spec")
-    ):
+    names = ("job", "lease", "spec")
+    if any(made is job and again.intersection(names) for made, again in repeats):
+        return None
+    if any(not isinstance(job.get(name), str) or not job[name] for name in names):
         return None
     if lease is not None and job["lease"] != lease:
         return None
     record = job.get("record")
     if not isinstance(record, dict) or not isinstance(record.get("config"), dict):
         return None
-    return job if isinstance(record.get("attempt"), str) and "seed" in record else None
+    if not isinstance(record.get("attempt"), str) or "seed" not in record:
+        return None
+    saved = _Saved(job)
+    saved.repeated = bool(repeats)
+    return saved
+
+
+def _record_problem(job: Mapping[str, Any], fault: Mapping[str, Any] | None) -> str | None:
+    """Why the record saved with a job is not the one the job was started with.
+
+    The worker answers for a job under the specification it was submitted
+    with, and makes the report from the record. The specification is the
+    digest of that record, so the two are held together here: a record whose
+    digest is not the saved specification is the record of some other job,
+    and no report is made from it. One exception is the worker's own doing:
+    a ``corrupt`` fault leaves the lease holding ``ANOTHER`` specification,
+    which no controller takes for the one it asked for.
+    """
+    record = job.get("record")
+    if not isinstance(record, Mapping) or not isinstance(job.get("spec"), str):
+        return '"record" and "spec" must be the record and the specification of the job'
+    try:
+        same = digest(record) == job["spec"]
+    except (ValueError, TypeError, RecursionError):
+        same = False
+    deliberate = fault is not None and fault["kind"] == "corrupt" and job["spec"] == ANOTHER
+    if not (same or deliberate):
+        return '"record" is not the record of the specification the job was started with'
+    if fault is not None and fault["attempt"] != record.get("attempt"):
+        return '"fault" is the fault of another attempt'
+    return None
+
+
+def _count_problem(job: Mapping[str, Any], fault: Mapping[str, Any] | None) -> str | None:
+    """Why a count saved with a job is not one the job can have reached.
+
+    Each count is held to what it means. An occurrence count is written only
+    by the fault that is limited by it, starts at nothing and never passes
+    that fault's ``times`` (``-1`` there means no limit). ``stopping`` is
+    written only when a ``cancel_slow`` job was asked to stop: it starts at
+    the fault's ``polls`` and goes down by one with every poll, and the job
+    is cancelled by the poll that takes it to zero or, when it started at
+    zero, to -1.
+    """
+    kind = fault["kind"] if fault is not None else None
+    if "cancel_requested" in job and job["cancel_requested"] is not True:
+        return '"cancel_requested" must be true where it is stated'
+    for name, writer, default in OCCURRENCES:
+        if name not in job:
+            continue
+        times = fault.get("times", default) if kind == writer else None
+        seen = job[name]
+        if times is None or not _count_of(seen, least=0) or 0 <= times < seen:
+            return f'"{name}" is not a count this job can have reached'
+    if "stopping" in job:
+        polls = fault.get("polls", 2) if kind == "cancel_slow" else None
+        left = job["stopping"]
+        asked = job.get("cancel_requested") is True
+        if polls is None or not asked or not _count_of(left, least=-1):
+            return '"stopping" is not a count this job can have reached'
+        waiting = job["state"] == "running" and (left == polls == 0 or 1 <= left <= polls)
+        stopped = job["state"] == "cancelled" and left == (0 if polls else -1)
+        if not (waiting or stopped):
+            return '"stopping" is not a count this job can have reached'
+    return None
 
 
 def _saved_problem(job: Mapping[str, Any]) -> str | None:
@@ -264,23 +360,53 @@ def _saved_problem(job: Mapping[str, Any]) -> str | None:
     A job file outlives the process that wrote it. It may have been written
     by a version that did not check its settings, or changed since. So what
     the worker computes with is checked every time a job is asked about, and
-    before any of it is read: the fault by the rule for a supplied one
-    (``_fault_problem``), the state, and the counts.
+    before any of it is read:
+
+    * the file states every member once;
+    * the fault is one the rule for a supplied fault accepts
+      (``_fault_problem``), and the fault of this attempt;
+    * the record is the one the job was started with (``_record_problem``);
+    * the state is one of ``STATES``, and the counts are ones the job can
+      have reached (``_count_problem``).
     """
+    if getattr(job, "repeated", False):
+        return "the file repeats a key"
     if not _count_of(job.get("polls"), least=0):
         return '"polls" must be a whole number of at least 0'
     if not isinstance(job.get("state"), str) or job["state"] not in STATES:
         return f'"state" must be one of {", ".join(STATES)}'
     if "fault" not in job:
         return '"fault" must be a fault or null'
-    if job["fault"] is not None:
-        problem = _fault_problem(job["fault"])
+    fault = job["fault"]
+    if fault is not None:
+        problem = _fault_problem(fault)
         if problem:
             return f'"fault": {problem}'
-    for name in COUNTERS:
-        if name in job and not _count_of(job[name], least=-LARGEST):
-            return f'"{name}" must be a whole number'
-    return None
+    return _record_problem(job, fault) or _count_problem(job, fault)
+
+
+def _bowl(knob: Mapping[str, Any], optimum: Mapping[str, Any]) -> tuple[Any, Any]:
+    """Where the costs of a numeric knob are lowest, and the span they are counted in.
+
+    Both are the numbers ``_costs`` computes with, rounded as it rounds
+    them: the middle of a range is a double, and it is not always the exact
+    middle. The middle of two adjacent doubles is one of the two. The check
+    of the settings takes the same two numbers from here, so that what it
+    bounds is what is computed.
+    """
+    span = (knob["max"] - knob["min"]) or 1.0
+    best = optimum.get(knob["name"], (knob["min"] + knob["max"]) / 2)
+    return best, span
+
+
+ROUNDING = Fraction(2**40 + 1, 2**40)
+"""What the exact worst case is enlarged by before it is held to ``COSTLIEST``.
+
+``_costs`` starts from the same optimum and span (``_bowl``) and then takes a
+handful of steps in doubles, each of them correctly rounded, so that it ends
+within a few parts in 2**53 of the exact value. One part in 2**40 covers
+that many times over. A cost at the bound is then reported as at most
+``COSTLIEST`` itself, which the six digits of a report do not change."""
 
 
 def _domain_problem(config: Mapping[str, Any], manifest: Mapping[str, Any]) -> str | None:
@@ -294,7 +420,10 @@ def _domain_problem(config: Mapping[str, Any], manifest: Mapping[str, Any]) -> s
     anything is started: for every numeric knob the farthest it can be from
     its optimum, at either end of its range or at its default, and from the
     sum of those the largest magnitude any cost can take with the largest
-    noise. The settings are refused unless that is at most ``COSTLIEST``.
+    noise. The optimum and the span are the doubles ``_costs`` computes
+    with (``_bowl``), not the exact middle and width of the range, and the
+    result is enlarged by ``ROUNDING``. The settings are refused unless
+    that is at most ``COSTLIEST``.
 
     A configuration inside the platform's ranges then always has costs that
     are finite and that a record can hold, and no step of computing them in
@@ -312,11 +441,9 @@ def _domain_problem(config: Mapping[str, Any], manifest: Mapping[str, Any]) -> s
                 f'the platform gives the knob "{name}" bounds the simulated worker cannot '
                 f"compute with: both must be numbers of magnitude at most {LARGEST}"
             )
-        low, high = Fraction(knob["min"]), Fraction(knob["max"])
-        span = (high - low) or Fraction(1)
-        best = Fraction(optimum[name]) if name in optimum else (low + high) / 2
-        reach = [low, high, *([Fraction(defaults[name])] if name in defaults else [])]
-        term = max(((value - best) / span) ** 2 for value in reach)
+        best, span = (Fraction(number) for number in _bowl(knob, optimum))
+        reach = [knob["min"], knob["max"], *([defaults[name]] if name in defaults else [])]
+        term = max(((Fraction(value) - best) / span) ** 2 for value in reach)
         distance += term
         if term > farthest:
             farthest, far = term, name
@@ -327,13 +454,23 @@ def _domain_problem(config: Mapping[str, Any], manifest: Mapping[str, Any]) -> s
             f"it must be a number of magnitude at most {LARGEST}"
         )
     period, spread = abs(Fraction(period)), 1 + Fraction(config.get("noise", 0.0))
-    largest = max(
-        period + period * (Fraction(8, 100) + Fraction(6, 10) * distance) * spread,
-        1000 * (1 + Fraction(3, 10) * distance) * spread,
-        Fraction(5, 2) * (1 + Fraction(4, 10) * distance) * spread,
-    )
-    if largest <= COSTLIEST:
+
+    def largest(distance: Fraction) -> Fraction:
+        return ROUNDING * max(
+            period + period * (Fraction(8, 100) + Fraction(6, 10) * distance) * spread,
+            1000 * (1 + Fraction(3, 10) * distance) * spread,
+            Fraction(5, 2) * (1 + Fraction(4, 10) * distance) * spread,
+        )
+
+    if largest(distance) <= COSTLIEST:
         return None
+    if largest(Fraction(0)) > COSTLIEST:
+        return (
+            f"the simulated costs could exceed {COSTLIEST}, the largest the simulated worker "
+            "reports, even with every knob at its optimum. They grow with the period of the "
+            'task\'s first clock and with "noise": lower "noise", or use the simulated worker '
+            "for a task with a shorter period"
+        )
     about = f' The knob farthest from its optimum is "{far}".' if far else ""
     return (
         f"the simulated costs could exceed {COSTLIEST}, the largest the simulated worker "
@@ -366,7 +503,7 @@ def settings_problem(config: Any, manifest: Mapping[str, Any] | None = None) -> 
     a name it prints is one the worker or the platform defines.
     """
     if config is None:
-        return None
+        config = {}  # no settings: the defaults, which the platform is held to as well
     if not isinstance(config, Mapping):
         return "the settings must be an object"
     extra = sum(1 for name in config if name not in SETTINGS)
@@ -469,7 +606,7 @@ class SimWorker:
             "fault": fault,
         }
         if fault and fault["kind"] == "corrupt":
-            job["spec"] = digest_bytes(b"another specification")
+            job["spec"] = ANOTHER
         self._save(job)
         self.submissions.append(lease)
         if fault and fault["kind"] == "submit_error":
@@ -742,8 +879,7 @@ class SimWorker:
             if knob["type"] not in NUMERIC:
                 continue
             value = config.get(name, defaults.get(name, knob["min"]))
-            span = (knob["max"] - knob["min"]) or 1.0
-            best = optimum.get(name, (knob["min"] + knob["max"]) / 2)
+            best, span = _bowl(knob, optimum)
             distance += ((value - best) / span) ** 2
         noise = self.config.get("noise", 0.0)
         period = self.manifest["task"]["constraints"]["clocks"][0]["period_ns"]
