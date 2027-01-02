@@ -267,6 +267,7 @@ The author may start the next approved increment while the previous one is still
 - When the dependency changes in review, the author merges it into the draft's branch.
 - The draft stays a draft until its dependency is merged. The author then merges `main` into the branch, so the diff shows only the increment's own changes, marks the pull request ready for review, and posts the `ready` comment with `review:requested` once CI passes. Round 1 starts there.
 - Only an increment the owner has approved is started this way, and one at a time: the increment after it is not started before the first of the two is merged.
+- From Phase B on the increment is [the whole phase](#from-phase-b-a-phase-is-one-pull-request).
 - An open P1 issue labelled `post-merge-finding` blocks its merge as it blocks any other.
 
 ### An early look at a draft
@@ -279,6 +280,17 @@ A draft is unfinished work. While the author is busy and the reviewer is waiting
 - **One per head.** The reviewer looks again only after the draft has new commits.
 - **The author takes it into account** when it next works on the draft, and does not stop other work for it. The `ready` comment says what became of each point: fixed, or not and why.
 - **Round 1 is still the whole review.** It starts at the `ready` comment. What an early look saw or missed binds neither agent then.
+
+### From Phase B: a phase is one pull request
+
+Phase A was approved as four increments and is finished that way. From Phase B on, the owner's rule is that the author does the complete phase and then hands it over, and writes the next phase while the reviewer reviews.
+
+- **The increment is the phase.** One branch and one pull request carry everything the plan lists as the phase's reviewable deliverable, with its acceptance report. Nothing of the phase is handed over in parts.
+- **It is a draft while it is written**, from its first push. The reviewer's [early looks](#an-early-look-at-a-draft) are how the author hears of a problem before the handover; they stay advice.
+- **The handover is the `ready` comment**, posted with `review:requested` once the phase is complete and CI passes. It says what became of each early point. Round 1 is the review of the whole phase, and [the round limit](#the-round-limit-and-the-authors-decision) holds as for any pull request.
+- **While it is in review the author writes the next phase**, as [the next increment, started early](#the-next-increment-started-early): a draft cut from the head of the phase in review, one phase ahead and no more. Answering a verdict comes first.
+- **This rule approves nothing.** It says how an approved phase is delivered. No phase starts without the owner's approval of that phase, early or not, and a paid run, endpoint access, a budget or a private design is approved separately, as the plan says. Where the plan makes part of a phase wait for a decision taken on the phase before it, that part waits for the decision; what does not depend on it may be written.
+- **A finding after the merge** is still fixed in its own pull request, and a workflow change still has its own.
 
 ## Contract changes
 
