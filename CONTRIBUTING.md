@@ -9,7 +9,7 @@ From PR A3 on, the author and the reviewer are two software agents that work thr
 | Role | Does |
 | --- | --- |
 | Owner | Approves scope and phases. Answers escalations. Is not needed for a review round or a merge. |
-| Author | Implements the change, opens the pull request, answers every review finding and merges once the conditions hold. |
+| Author | Implements the change, opens the pull request, answers every review finding and merges once the conditions hold. Decides whether to merge when the [round limit](#the-round-limit-and-the-authors-decision) is reached. |
 | Reviewer | Reviews and tests the pull request independently, posts findings on it and gives the verdict. |
 
 The author and the reviewer are never the same party for one pull request. Both may act through the same GitHub account, so a comment's account says nothing about who wrote it: the role is stated by the marker that opens the comment.
@@ -17,31 +17,39 @@ The author and the reviewer are never the same party for one pull request. Both 
 ## Rules
 
 1. **Everything reaches `main` through a pull request.** Nothing is pushed to `main` directly.
-2. **Every pull request targets `main`.** A pull request is not based on another feature branch.
-3. **One branch per pull request.** It is cut from `main` and named for its content, for example `phase-a/a3-sipath-worker`.
-4. **The branch is deleted after the merge**, on the remote and locally. A branch that exists has an open pull request.
+2. **Every pull request targets `main`.** Its base on GitHub is `main`, never another feature branch.
+3. **One branch per pull request**, named for its content, for example `phase-a/a3-sipath-worker`. It starts from `main`. A branch for [dependent work](#dependent-work) starts from the head of the branch it depends on.
+4. **The branch is deleted after the merge**, on the remote and locally. A branch that exists has an open pull request, which may be a draft.
 5. **The review happens on the pull request.** Findings, answers and decisions are posted there, so the record stays with the change.
-6. **Only the author writes to the branch. Only the reviewer gives a verdict.** The reviewer does not push fixes. The author does not set `review:approved`. Neither edits or deletes the other's comments.
+6. **Only the author writes to the branch. Only the reviewer gives a verdict.** The reviewer does not push fixes. The author does not set `review:approved`: its [decision at the round limit](#the-round-limit-and-the-authors-decision) is stated as its own and is not a verdict. Neither edits or deletes the other's comments.
 7. **A verdict is about one commit.** An approval of a commit that is no longer the head approves nothing.
 
 ## The automated loop
 
-The state of a pull request is its label. Exactly one of the first three is set while a pull request is open and not a draft.
+The state of a pull request is its label. Exactly one of the first four is set while a pull request is open and not a draft. `needs-owner` is not a state: it is set beside one.
 
 | Label | Meaning | Whose move |
 | --- | --- | --- |
 | `review:requested` | The head commit is ready to be reviewed. | Reviewer |
 | `review:changes-requested` | Findings are open on the reviewed commit. | Author |
 | `review:approved` | The reviewed commit is approved. | Author, to merge |
+| `author:decided` | The round limit was reached and the author decided to merge. | Author, to merge. After the merge: reviewer, to check it once |
 | `needs-owner` | A decision is needed that neither agent may take. Set beside the state label. | Owner |
+| `decision:checked` | On a merged pull request: the reviewer has checked the author's decision. Replaces `author:decided`. | Nobody |
 
 Each agent finds its work by polling for its label, about every ten minutes while it is waiting:
 
 ```bash
+# the reviewer
 gh pr list --repo shalan/sipath-pilot --state open --label review:requested
+gh pr list --repo shalan/sipath-pilot --state merged --label author:decided
+# the author
 gh pr list --repo shalan/sipath-pilot --state open --label review:changes-requested
 gh pr list --repo shalan/sipath-pilot --state open --label review:approved
+gh pr list --repo shalan/sipath-pilot --state open --label author:decided
 ```
+
+An open pull request labelled `author:decided` is the author's to merge, and the reviewer does nothing on it. Once it is merged it is the reviewer's, once: see [the check after a decision](#the-check-after-a-decision).
 
 An agent acts only on the label that gives it the move. A pull request labelled `needs-owner` is held: neither agent reviews, changes, comments on or merges it until the owner removes the label. The label holds the one pull request it is set on. Every other pull request goes on through the loop.
 
@@ -50,13 +58,13 @@ An agent acts only on the label that gives it the move. A pull request labelled 
 Nothing outside the two agents wakes them. Each is responsible for its own next check.
 
 - After every check, whether or not it found work, an agent schedules the next one before it ends its turn. A check that finds nothing is not a reason to stop.
-- An agent that has just handed the move over (a `ready`, `dispositions` or verdict comment with its label) goes on checking: the other side's answer is its next piece of work.
+- An agent that has just handed the move over (a `ready`, `dispositions`, `decision` or verdict comment with its label) goes on checking: the other side's answer is its next piece of work.
 - Before it acts, an agent reads the labels and the latest marker again. The state it saw ten minutes ago may have changed.
-- An empty queue is not the end of the work. Between two increments no pull request is open, and the next one appears without notice: both agents go on checking through that gap.
+- An empty queue is not the end of the work. Between two increments there may be no pull request for the reviewer, and the next one appears without notice: both agents go on checking through that gap.
 - A pull request labelled `needs-owner` is skipped, and only that one. The agent that escalates says why once, in the escalation comment it posts when it sets the label. After that neither agent posts on the held pull request. Both go on checking the others, and the held one for the label's removal.
-- An agent stops checking only when one of these holds: the owner tells it to; or the last approved increment is merged and no issue labelled `post-merge-finding` is open.
+- An agent stops checking only when one of these holds: the owner tells it to; or the loop has ended as [After the merge](#6-after-the-merge) says, which takes all three: the last approved increment is merged, no merged pull request is still labelled `author:decided`, and no P1 issue labelled `post-merge-finding` is open.
 - An agent that cannot continue, because it has lost access, a tool fails repeatedly or it cannot schedule its next check, says so on the pull request in an escalation comment and sets `needs-owner`. It does not go silent.
-- When that end is reached, each agent stops and reports to the owner. Neither starts work the owner has not approved.
+- When that end is reached, each agent reports to the owner, with the list of open follow-ups, and stops. Neither starts work the owner has not approved.
 
 Every comment that is part of the loop opens with a marker on its first line. The marker names the full commit it is about.
 
@@ -64,7 +72,9 @@ Every comment that is part of the loop opens with a marker on its first line. Th
 <!-- pilot-author: action=ready sha=<40 hex digits> round=<n> -->
 <!-- pilot-review: verdict=changes-requested sha=<40 hex digits> round=<n> -->
 <!-- pilot-review: verdict=approved sha=<40 hex digits> round=<n> -->
+<!-- pilot-review: verdict=checked sha=<40 hex digits> round=<n> -->
 <!-- pilot-author: action=dispositions sha=<40 hex digits> round=<n> -->
+<!-- pilot-author: action=decision sha=<40 hex digits> round=<n> -->
 <!-- pilot-escalation: from=author|reviewer -->
 ```
 
@@ -106,13 +116,27 @@ The reviewer then posts one comment with the verdict marker and sets the matchin
 
 | Priority | Meaning | Must be resolved |
 | --- | --- | --- |
-| P1 | A contract or result can be wrong in a way later work depends on. | Before merge. |
-| P2 | Incorrect or inconsistent behaviour. | Before merge. |
-| P3 | Documentation or example inconsistency. | Before merge, unless the reviewer agrees to defer it to a tracked issue. |
+| P1 | A contract or result can be wrong in a way later work depends on, in a case that is [in scope](#what-a-review-is-held-to). | Before merge, always. |
+| P2 | Incorrect or inconsistent behaviour in a case that is in scope. | Before merge, up to the [round limit](#the-round-limit-and-the-authors-decision). After it, in a follow-up. |
+| P3 | Documentation or example inconsistency, or a defect in a case that is out of scope. | In the pull request if it is quick, otherwise in a follow-up. It never holds a merge. |
+
+Each finding names the acceptance criterion, the contract or the boundary it is about. One that can name none is a P3.
 
 The reviewer also rules on each decision the description put to it: accepted, or a finding.
 
 A review with no open finding is an approval. The reviewer approves when the acceptance criteria of the increment are met with evidence it reproduced, CI passes on the reviewed commit, and the limitations are stated. It does not withhold approval for work that belongs to a later increment.
+
+### What a review is held to
+
+A review decides whether the increment does what its acceptance criteria say, with evidence. It is not a search for every state the code could be put in. These limits keep a pull request from going round without end:
+
+- **Round 1 is the whole review.** The reviewer reports everything it finds in round 1. A later round covers the fixes, what the fixes broke, and any P1. A P2 or P3 found after round 1 in something the fixes did not change is filed as a [follow-up](#follow-ups) and does not hold the pull request.
+- **In scope:** the acceptance criteria and the boundaries; what the user supplies (manifests, settings, arguments), which is validated; what an outside tool answers, which is not trusted; and what happens in operation: a process that dies at any point, a write that fails, a tool that fails or runs out of time, a command that is run again.
+- **Saved state is taken to be what this program wrote**, whole or cut short by one of the events above. A case that needs a saved file to be edited, replaced or planted by other means is out of scope, unless the plan names that file as evidence to be checked against change: the ledger chain, and a bundle for offline verification.
+- **Two commands on one directory:** the second is refused. Beyond that refusal, what two commands could do to each other is out of scope.
+- **A fix closes its finding.** The author does not widen a fix into a rewrite during review, and the reviewer does not ask for one. A wider change is a follow-up.
+
+A case that is out of scope may still be reported. It is a P3.
 
 ### 3. Respond
 
@@ -126,38 +150,72 @@ The author takes every pull request of its own labelled `review:changes-requeste
 
 Fixes are pushed to the same branch as new commits, grouped by topic. The branch is not force-pushed once review has started, so the reviewer can see exactly what changed since the reviewed commit. Every fix comes with a regression test that fails on the reviewed commit.
 
-When every finding is answered and CI passes on the new head, the author posts one `dispositions` comment that lists each finding with its disposition, and sets `review:requested` again.
+When every finding is answered and CI passes on the new head, the author posts one `dispositions` comment that lists each finding with its disposition, and sets `review:requested` again. The answer to round 3 is handed over differently: see [the round limit](#the-round-limit-and-the-authors-decision).
 
 ### 4. Retest
 
-The reviewer reviews the new head: the changes since the commit it last reviewed, every earlier finding with the test that found it, and anything the fixes could have disturbed. It then approves or posts further findings. Steps 2 to 4 repeat until no finding is open.
+The reviewer reviews the new head: the changes since the commit it last reviewed, each finding the answer fixed with the test that found it, what those fixes could have disturbed, and any P1. A finding that was carried to a follow-up is not retested here, and a P2 or P3 that has nothing to do with the fixes stays in its issue. It then approves or posts further findings, within [what a later round covers](#what-a-review-is-held-to). A retest does not repeat the whole review. Steps 2 to 4 repeat until no finding is open or the [round limit](#the-round-limit-and-the-authors-decision) is reached.
 
-A declined finding is settled in one exchange. The reviewer either withdraws it or upholds it once with its reasons. If the author still declines, the pull request is [escalated](#escalation).
+A declined finding is settled in one exchange. The reviewer either withdraws it or upholds it once with its reasons. If the author still declines, a P1 is [escalated](#escalation), and a P2 or P3 becomes a [follow-up](#follow-ups): it stays on record and does not hold the pull request.
+
+### The round limit and the author's decision
+
+A pull request gets three rounds. If the review of round 3 is not an approval, the author answers it once: fixes as in any round, on a head where CI passes. What happens next depends on one thing, whether that review left a P1 open. The two paths exclude each other.
+
+**No P1 is open: the author decides.** There is no reviewer turn between the answer and the merge.
+
+- In place of the `dispositions` comment the author posts a `decision` comment on the head that carries the answer. It lists every finding of round 3 as fixed, with the commit and the test, or as carried by a follow-up issue, and says why nothing listed holds the merge.
+- It sets `author:decided` in place of `review:changes-requested`, and merges when the other [merge conditions](#5-merge) hold. It does not set `review:requested`.
+- The reviewer checks the answer after the merge: see [the check after a decision](#the-check-after-a-decision).
+
+**A P1 is open: one more review, of its fix alone.** A P1 is never carried over.
+
+- The author posts the `dispositions` comment and sets `review:requested`, as in any round. It does not set `author:decided`. The other findings of round 3 are fixed in the same answer or carried by follow-up issues that the comment names; they do not hold the approval.
+- The reviewer reviews the fix of each open P1 and nothing else. It approves, and the author merges as after any approval. Or it says which P1 is still open and sets `needs-owner`: the owner decides.
+
+Before the limit the author may also stop a round that is not converging: it declines the findings it holds to be out of scope or not worth the round, as above, and the loop goes on with the rest.
+
+### The check after a decision
+
+A merged pull request still labelled `author:decided` has an answer nobody but the author has seen. The reviewer checks it once:
+
+- It reviews what the answer to round 3 changed, on `main`, within [what a later round covers](#what-a-review-is-held-to).
+- A defect it finds is an issue: a P1 is labelled `post-merge-finding`, a P2 or P3 `follow-up`.
+- It posts one `checked` comment on the merged pull request that names the issues it opened, or says there are none, and replaces `author:decided` with `decision:checked`.
 
 ### 5. Merge
 
 The author merges a pull request when all of these hold:
 
-- the label is `review:approved` and `needs-owner` is not set;
-- the latest `approved` marker names the head commit;
-- no finding is open and every deferred P3 has its issue;
+- `needs-owner` is not set, and either the label is `review:approved` and the latest `approved` marker names the head commit, or the label is `author:decided` and the `decision` marker names the head commit;
+- no P1 is open, and every finding that is not fixed has its follow-up issue;
 - CI passes on the head commit;
 - the pull request it depends on, if any, is merged.
 
 No word from the owner is needed. The pull request is merged with a merge commit, which keeps the reviewed commits as they were reviewed.
 
-If `main` moved and the branch must be updated before it can merge, the author merges `main` into the branch, posts a new `ready` comment and asks for review again. The reviewer then reviews only what the update changed.
+If `main` moved and the branch must be updated before it can merge, the author merges `main` into the branch, posts a new `ready` comment and asks for review again. The reviewer then reviews only what the update changed. A pull request labelled `author:decided` is not sent back: the author merges `main` into it and, when CI passes, posts a new `decision` comment that names the new head. Rounds that are complete are not reopened.
 
 ### 6. After the merge
 
 - The author deletes the branch, on the remote and locally.
-- The author starts the next approved increment from the new `main`, and opens its pull request in the same way. Increments are taken in order, one open pull request at a time.
-- Between increments the reviewer keeps polling: the next pull request, or the fix for a finding after a merge, is its next piece of work.
-- When the last approved increment is merged and no issue labelled `post-merge-finding` is open, both agents stop and report to the owner. While such an issue is open the loop goes on for the pull request that fixes it. Anything further needs the owner.
+- The author starts the next approved increment from the new `main`, and opens its pull request in the same way, unless it has already [started it early](#the-next-increment-started-early). Increments are reviewed and merged in order, one at a time.
+- Between increments the reviewer keeps polling: the next pull request, the check of a merged decision, or the fix for a finding after a merge, is its next piece of work.
+- The loop ends when all of these hold: the last approved increment is merged; no merged pull request is still labelled `author:decided`, so every decision has had its check; and no P1 issue labelled `post-merge-finding` is open. Both agents then report to the owner, with the list of open follow-ups, and stop. Anything further needs the owner.
 
 ## Findings after a merge
 
-A defect found in merged work is an issue, not a comment on the closed pull request. The reviewer opens it with the label `post-merge-finding`, the priority, the reproduction and the correction requested. The author fixes it in its own pull request, through the same loop. An open P1 or P2 issue with that label blocks the merge of any later increment.
+A defect found in merged work is an issue, not a comment on the closed pull request. The reviewer opens it with the priority, the reproduction and the correction requested. A P1 gets the label `post-merge-finding`; a P2 or P3 gets the label `follow-up` and is handled as a [follow-up](#follow-ups).
+
+The author fixes a `post-merge-finding` in its own pull request, through the same loop. While one is open, no later increment is merged and the loop does not end.
+
+### Follow-ups
+
+A finding that does not hold a merge is an issue labelled `follow-up`, opened by whoever defers it, with the priority, the reproduction and the pull request it came from.
+
+- A follow-up blocks no merge.
+- The author fixes follow-ups in pull requests of their own, several at a time where they belong together, in the time it waits for a review. Those pull requests go through the same loop and the same round limit.
+- The acceptance report of a phase lists the follow-ups still open, as known limitations.
 
 ## Escalation
 
@@ -171,8 +229,8 @@ These go to the owner:
 - a push to another repository, or an issue or comment filed on one;
 - rewriting history on `main` or on a branch under review;
 - a change to repository settings, branch protection, secrets or the CI provider's configuration;
-- a finding the author declined and the reviewer upheld;
-- a pull request still not approved after five rounds;
+- a P1 the author declined and the reviewer upheld;
+- a P1 still open after the one further review the round limit allows;
 - CI that fails for a reason outside the repository.
 
 An agent that is unsure whether something is on this list escalates.
@@ -195,6 +253,18 @@ When a change needs another that is not merged yet:
 - Until the dependency is merged, its diff against `main` includes the dependency's commits. The description says which commits are its own.
 - It is not merged before its dependency. Once the dependency is merged, the author updates the branch from `main`, and the diff then shows only its own changes.
 - If review of the dependency changes a contract, the dependent branch is brought up to the revised contract before it is reviewed.
+
+### The next increment, started early
+
+The author may start the next approved increment while the previous one is still in review. That changes when the work is written, and nothing about when it is reviewed or merged.
+
+- The branch is cut from the head of the increment it depends on, and its pull request is opened as a **draft**. It says at the top which pull request it depends on.
+- A draft has no state label. The reviewer does not review it, and nothing in its description is a claim to check yet.
+- Review comes first. The author answers a pull request labelled `review:changes-requested`, and merges one labelled `review:approved`, before it goes on with a draft.
+- When the dependency changes in review, the author merges it into the draft's branch.
+- The draft stays a draft until its dependency is merged. The author then merges `main` into the branch, so the diff shows only the increment's own changes, marks the pull request ready for review, and posts the `ready` comment with `review:requested` once CI passes. Round 1 starts there.
+- Only an increment the owner has approved is started this way, and one at a time: the increment after it is not started before the first of the two is merged.
+- An open P1 issue labelled `post-merge-finding` blocks its merge as it blocks any other.
 
 ## Contract changes
 

@@ -38,7 +38,16 @@ from pilot.controller.engine import Engine, EngineError, freeze
 from pilot.controller.grade import failed_checks, qualifies, unmeasured
 from pilot.controller.state import LedgerError, replay
 from pilot.controller.store import CampaignStore
-from pilot.workers.base import JobStatus, LeaseConflict, WorkerError, exit_kind, identity_problem
+from pilot.workers import base as worker_base
+from pilot.workers import sim as simulated
+from pilot.workers.base import (
+    JobSpec,
+    JobStatus,
+    LeaseConflict,
+    WorkerError,
+    exit_kind,
+    identity_problem,
+)
 from pilot.workers.sim import SimWorker
 from support.harness import check_invariants, manifest, variant
 from support.harness import fault as fault_policy
@@ -3368,7 +3377,11 @@ def test_r3_03_a_refusal_of_the_engine_is_a_status_and_not_a_traceback(
 def test_r3_03_a_worker_that_cannot_be_made_is_a_status_and_the_ledger_is_closed(
     tmp_path, capsys, monkeypatch, worker
 ):
-    """A binding without its worker, or with one that is no settings at all."""
+    """A binding without its worker, or with one that is no settings at all.
+
+    Since the first review of PR 41 the file alone shows this, so the command
+    refuses before it opens the ledger: there is none left to close.
+    """
     root = in_flight_on_disk(tmp_path)
     binding = json.loads((root / "run.json").read_text(encoding="utf-8"))
     del binding["worker"]
@@ -3378,7 +3391,7 @@ def test_r3_03_a_worker_that_cannot_be_made_is_a_status_and_the_ledger_is_closed
     before = on_disk(root)
     stores = watched(monkeypatch)
     assert main(["resume", str(root)]) == 2
-    assert all_closed(stores)
+    assert stores == ([], []), "no ledger was opened"
     error = capsys.readouterr().err
     assert "the worker's settings cannot be used" in error and "Traceback" not in error
     assert on_disk(root) == before
@@ -3396,3 +3409,1778 @@ def test_r3_03_run_closes_the_ledger_it_could_not_freeze(tmp_path, capsys, monke
     assert main(command) == 2
     assert all_closed(stores)
     assert "cannot start the campaign" in capsys.readouterr().err
+
+
+# == 39 == the simulated worker's settings are checked before anything is started ============
+
+SIM_POLICY = [sys.executable, str(GRID), "--name", "grid", "--build", "0.1.0"]
+
+
+def sim_command(tmp_path, settings, text: str | None = None) -> tuple[list[str], Path]:
+    """``pilot run`` of the example campaign with ``settings`` as the worker's."""
+    (tmp_path / "manifest.json").write_bytes(canonical_bytes(manifest()))
+    written = json.dumps(settings) if text is None else text
+    (tmp_path / "sim.json").write_text(written, encoding="utf-8")
+    root = tmp_path / "campaign"
+    command = [
+        "run", str(tmp_path / "manifest.json"), "--dir", str(root),
+        "--worker-config", str(tmp_path / "sim.json"), "--poll-interval", "0.01",
+        "--", *SIM_POLICY,
+    ]  # fmt: skip
+    return command, root
+
+
+def ledger_of(root) -> list[dict]:
+    store = CampaignStore.open(root)
+    try:
+        return store.events()
+    finally:
+        store.close()
+
+
+def test_39_the_reproduction_of_the_finding(tmp_path, capsys):
+    """Its three rows: two settings that cannot be used, and the control that can."""
+    for number, settings in enumerate(({"environment": None}, {"duration_polls": "2"})):
+        (tmp_path / str(number)).mkdir()
+        command, root = sim_command(tmp_path / str(number), settings)
+        assert main(command) == 2
+        error = capsys.readouterr().err
+        assert "the worker's settings cannot be used" in error and "Traceback" not in error
+        assert next(iter(settings)) in error
+        assert not root.exists(), "a refusal leaves no campaign behind"
+    (tmp_path / "control").mkdir()
+    command, root = sim_command(tmp_path / "control", {"duration_polls": 2})
+    assert main(command) == 0
+    events = ledger_of(root)
+    assert len(events) == 40 and events[-1]["kind"] == "nomination"
+    assert main(["resume", str(root)]) == 0
+    assert ledger_of(root) == events
+
+
+def a_fault(kind: str, **members) -> dict:
+    return {"faults": [{"attempt": "var.1", "kind": kind, **members}]}
+
+
+def a_rule(**members) -> dict:
+    return {
+        "violations": [{"knob": "place.density", "above": 0.8, "check": "sta.setup", **members}]
+    }
+
+
+def without(settings: dict, table: str, member: str) -> dict:
+    entry = dict(settings[table][0])
+    del entry[member]
+    return {table: [entry]}
+
+
+UNUSABLE_SETTINGS = [
+    # The two of the finding, and their kin.
+    ({"environment": None}, '"environment" must be an object'),
+    ({"environment": []}, '"environment" must be an object'),
+    ({"environment": "arm64"}, '"environment" must be an object'),
+    ({"duration_polls": "2"}, '"duration_polls" must be a whole number from 0 to'),
+    ({"duration_polls": 2.0}, '"duration_polls" must be a whole number from 0 to'),
+    ({"duration_polls": 1.5}, '"duration_polls" must be a whole number from 0 to'),
+    ({"duration_polls": True}, '"duration_polls" must be a whole number from 0 to'),
+    ({"duration_polls": None}, '"duration_polls" must be a whole number from 0 to'),
+    ({"duration_polls": [2]}, '"duration_polls" must be a whole number from 0 to'),
+    ({"duration_polls": -1}, '"duration_polls" must be a whole number from 0 to'),
+    # Times and the share of noise.
+    ({"cpu_seconds": "12"}, '"cpu_seconds" must be a finite number from 0 to'),
+    ({"cpu_seconds": True}, '"cpu_seconds" must be a finite number from 0 to'),
+    ({"cpu_seconds": -1}, '"cpu_seconds" must be a finite number from 0 to'),
+    ({"wall_seconds": None}, '"wall_seconds" must be a finite number from 0 to'),
+    ({"wall_seconds": {}}, '"wall_seconds" must be a finite number from 0 to'),
+    ({"noise": "0.01"}, '"noise" must be a finite number from 0 to'),
+    ({"noise": -0.01}, '"noise" must be a finite number from 0 to'),
+    ({"noise": False}, '"noise" must be a finite number from 0 to'),
+    # The knob tables.
+    ({"optimum": [0.6]}, '"optimum" must be an object'),
+    ({"optimum": {"place.density": "0.6"}}, '"optimum" must give a finite number'),
+    ({"optimum": {"place.density": True}}, '"optimum" must give a finite number'),
+    ({"optimum": {"place.density": None}}, '"optimum" must give a finite number'),
+    ({"optimum": {"place.densty": 0.6}}, "names a knob the platform does not have"),
+    ({"optimum": {"synth.strategy": 1}}, "names a knob that is not numeric"),
+    ({"defaults": 3}, '"defaults" must be an object'),
+    ({"defaults": {"place.density": "0.6"}}, '"defaults" must give a finite number'),
+    ({"defaults": {"no.such.knob": 1}}, "names a knob the platform does not have"),
+    # Checks that fail by rule.
+    ({"violations": {}}, '"violations" must be a list'),
+    ({"violations": ["sta.setup"]}, '"violations" entry 0: must be an object'),
+    (a_rule(above="0.8"), '"above" must be a finite number'),
+    (a_rule(below=True), '"below" must be a finite number'),
+    (a_rule(knob=3), '"knob" must be a name'),
+    (a_rule(check=None), '"check" must be a name'),
+    (a_rule(over=0.9), "a rule reads only knob, above, below, check; 1 other member was given"),
+    (without(a_rule(), "violations", "above"), 'must state "above" or "below"'),
+    (without(a_rule(), "violations", "check"), '"check" must be a name'),
+    # Faults.
+    ({"faults": {}}, '"faults" must be a list'),
+    ({"faults": ["hang"]}, '"faults" entry 0: must be an object'),
+    (a_fault("explode"), "unknown fault kind"),
+    (a_fault(["hang"]), "unknown fault kind"),
+    (a_fault(None), "unknown fault kind"),
+    (without(a_fault("forget"), "faults", "attempt"), '"attempt" must name the attempt'),
+    (a_fault("forget", attempt=3), '"attempt" must name the attempt'),
+    (a_fault("no_promotion", atempt="var.1"), 'a "no_promotion" fault reads only'),
+    (a_fault("no_promotion", polls=2), 'a "no_promotion" fault reads only'),
+    (a_fault("fail", hang=0), '"hang" must be true or false'),
+    (a_fault("fail", hang=None), '"hang" must be true or false'),
+    (a_fault("check_fail"), '"check" must name the check that fails'),
+    (a_fault("check_fail", check=["drc"]), '"check" must name the check that fails'),
+    (a_fault("wrong_identity", where="read"), '"where" must be one of'),
+    (a_fault("wrong_identity", where=None), '"where" must be one of'),
+    (a_fault("cancel_slow", polls="2"), '"polls" must be a whole number'),
+    (a_fault("cancel_slow", polls=-1), '"polls" must be a whole number'),
+    (a_fault("cancel_slow", polls=True), '"polls" must be a whole number'),
+    (a_fault("cancel_error", times="1"), '"times" must be a whole number'),
+    (a_fault("cancel_error", times=1.5), '"times" must be a whole number'),
+    (a_fault("read_error", times=None), '"times" must be a whole number'),
+    (a_fault("read_error", times=-2), '"times" must be a whole number'),
+    (a_fault("unmetered", times="cpu_seconds"), '"times" must be a list of'),
+    (a_fault("unmetered", times=["cpu"]), '"times" must be a list of'),
+    (a_fault("unmetered", times=3), '"times" must be a list of'),
+    (a_fault("patch_report"), '"patch" must be an object'),
+    (a_fault("patch_report", patch=[1]), '"patch" must be an object'),
+    (a_fault("measure", metric="cell_area"), 'a "measure" fault must state value, unit'),
+    (a_fault("measure", metric=3, value=1, unit="um^2"), '"metric" must name a metric'),
+    # A name the worker does not read.
+    ({"duration_pols": 2}, "unknown settings: the worker reads only"),
+    ({"seed": 1, "threads": 4}, "2 other members were given"),
+]
+
+
+@pytest.mark.parametrize(
+    ("settings", "reason"), UNUSABLE_SETTINGS, ids=lambda value: str(value)[:48]
+)
+def test_39_run_refuses_unusable_settings_before_the_campaign_exists(
+    tmp_path, capsys, monkeypatch, settings, reason
+):
+    command, root = sim_command(tmp_path, settings)
+    stores = watched(monkeypatch)
+    assert main(command) == 2
+    error = capsys.readouterr().err
+    assert "the worker's settings cannot be used" in error and reason in error
+    assert "Traceback" not in error
+    assert not root.exists() and stores == ([], []), "no directory, no ledger"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["manifest.json", "sim.json"]
+
+
+@pytest.mark.parametrize(
+    ("settings", "reason"), UNUSABLE_SETTINGS, ids=lambda value: str(value)[:48]
+)
+def test_39_the_worker_refuses_them_when_it_is_made_and_creates_nothing(tmp_path, settings, reason):
+    from pilot.workers.base import SettingsError
+
+    with pytest.raises(SettingsError) as refusal:
+        SimWorker(tmp_path / "worker", manifest(), settings)
+    assert reason in str(refusal.value) and isinstance(refusal.value, ValueError)
+    assert not (tmp_path / "worker").exists()
+
+
+@pytest.mark.parametrize("text", ["null", "[]", '"sim"', "3", "true"])
+def test_39_settings_that_are_no_object_are_refused_as_that(tmp_path, capsys, text):
+    command, root = sim_command(tmp_path, None, text)
+    assert main(command) == 2
+    assert "the worker's settings are not an object" in capsys.readouterr().err
+    assert not root.exists()
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+@pytest.mark.parametrize("name", ["cpu_seconds", "wall_seconds", "noise"])
+def test_39_a_number_that_is_not_finite_is_no_setting(tmp_path, name, value):
+    """Not reachable from a settings file, which holds no such number. Refused all the same."""
+    with pytest.raises(ValueError, match=f'"{name}" must be a finite number'):
+        SimWorker(tmp_path / "worker", manifest(), {name: value})
+    with pytest.raises(ValueError, match='"optimum" must give a finite number'):
+        SimWorker(tmp_path / "worker", manifest(), {"optimum": {"place.density": value}})
+    with pytest.raises(ValueError, match='"above" must be a finite number'):
+        SimWorker(tmp_path / "worker", manifest(), a_rule(above=value))
+    assert not (tmp_path / "worker").exists()
+
+
+SAVED_UNUSABLE = [
+    ({"environment": None}, '"environment" must be an object'),
+    ({"duration_polls": "2"}, '"duration_polls" must be a whole number'),
+    ({**FIVE_POLLS, "duration_polls": 2.5}, '"duration_polls" must be a whole number'),
+    ({**FIVE_POLLS, "cpu_seconds": "12"}, '"cpu_seconds" must be a finite number'),
+    (a_fault("cancel_slow", polls="2"), '"polls" must be a whole number'),
+    ({**FIVE_POLLS, "duration_pols": 2}, "unknown settings"),
+    ([], '"worker" in run.json must be an object that holds'),
+    ("sim", '"worker" in run.json must be an object that holds'),
+]
+
+
+def save_settings(root, settings) -> None:
+    binding = json.loads((root / "run.json").read_text(encoding="utf-8"))
+    binding["worker"]["config"] = settings
+    (root / "run.json").write_text(json.dumps(binding, indent=2) + "\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize(("settings", "reason"), SAVED_UNUSABLE, ids=lambda value: str(value)[:40])
+def test_39_resume_refuses_saved_settings_it_cannot_use_and_changes_nothing(
+    tmp_path, capsys, monkeypatch, settings, reason
+):
+    root = in_flight_on_disk(tmp_path)
+    save_settings(root, settings)
+    before = on_disk(root)
+    assert before["events"][-1]["kind"] == "dispatch" and len(before["jobs"]) == 1, "in flight"
+    with monkeypatch.context() as patched:
+        stores = watched(patched)
+        for _again in range(2):  # refused the same way every time, and nothing adds up
+            assert main(["resume", str(root)]) == 2
+            error = capsys.readouterr().err
+            assert "the worker's settings cannot be used" in error and reason in error
+            assert "run.json" in error and "Traceback" not in error
+        assert stores[0] == stores[1], "a ledger that was opened was closed again"
+    assert on_disk(root) == before, "no event, no poll of the job, no policy started"
+    # Corrected, the same command goes on from where the campaign stood.
+    save_settings(root, FIVE_POLLS)
+    assert main(["resume", str(root)]) == 0
+    events = ledger_of(root)
+    assert events[: len(before["events"])] == before["events"]
+    assert events[-1]["kind"] == "nomination"
+    dispatched = [event["kind"] for event in events].count("dispatch")
+    assert dispatched == len(on_disk(root)["jobs"]) > 1, "no job was made twice"
+
+
+USABLE_SETTINGS = [
+    {},
+    {"duration_polls": 0},
+    {"duration_polls": 2},
+    {"duration_polls": 10**9},
+    {"cpu_seconds": 0, "wall_seconds": 1e9, "noise": 0.01},
+    {"cpu_seconds": 130.5, "wall_seconds": 4},
+    {"optimum": {"place.density": 0.6}, "defaults": {"place.density": 1, "synth.strategy": "x"}},
+    {"defaults": {"route.antenna_repair": True}},
+    {"environment": {}},
+    {"environment": {"threads_per_trial": 64, "images": None, "anything": [1, "two"]}},
+    {"violations": []},
+    a_rule(),
+    a_rule(below=0.4),
+    {"violations": [{"knob": "place.density", "below": 0, "check": "no.such.check"}]},
+    {"faults": []},
+    a_fault("hang"),
+    a_fault("forget", hang=True),
+    a_fault("check_fail", check="drc"),
+    a_fault("unmetered", times=["cpu_seconds", "wall_seconds"]),
+    a_fault("unmetered"),
+    a_fault("cancel_error", times=-1, hang=True),
+    a_fault("cancel_error", times=0),
+    a_fault("cancel_slow", polls=0, hang=True),
+    a_fault("cancel_ignored", hang=True),
+    a_fault("wrong_identity", where="submit"),
+    a_fault("wrong_identity"),
+    a_fault("patch_report", patch={}),
+    a_fault("read_error", times=3, transient=True),
+    a_fault("measure", metric="cell_area", value=1.0, unit="um^2"),
+    # What a fault only passes on may be anything: it is there to be malformed.
+    a_fault("fail", code=7, transient="yes", exit_code="x"),
+    a_fault("fail", code=None, exit_code=None),
+    a_fault("bad_exit", exit_code=True, transient=1),
+    a_fault("bad_exit", exit_code=3.5),
+    a_fault("measure", metric="cell_area", value=None, unit=3),
+    a_fault("patch_report", patch={"promoted": "no", "checks": 3, "no.such.member": None}),
+]
+
+
+@pytest.mark.parametrize("settings", USABLE_SETTINGS, ids=lambda value: str(value)[:48])
+def test_39_settings_the_worker_can_use_are_accepted(tmp_path, settings):
+    from pilot.workers.sim import settings_problem
+
+    assert settings_problem(settings, manifest()) is None
+    SimWorker(tmp_path / "worker", manifest(), settings)
+    assert (tmp_path / "worker").is_dir()
+    assert cli._worker_fault("sim", manifest(), settings) is None
+
+
+def test_39_no_settings_at_all_are_the_defaults(tmp_path):
+    assert SimWorker(tmp_path / "a", manifest()).config == {}
+    assert SimWorker(tmp_path / "b", manifest(), None).config == {}
+
+
+def test_39_every_fault_kind_and_every_setting_has_its_rule():
+    """A kind or a setting added later must say what it reads, or this fails."""
+    from pilot.workers import sim
+
+    assert set(sim.FAULT_MEMBERS) == set(sim.FAULTS)
+    header = sim.__doc__.split("Configuration", 1)[1]
+    for name in sim.SETTINGS:
+        assert f"    {name} " in header, name
+
+
+def test_39_the_check_is_apart_from_the_poll_interval(tmp_path, capsys):
+    """Both are refused before the directory exists, each under its own name."""
+    command, root = sim_command(tmp_path, {"duration_polls": "2"})
+    command[command.index("0.01")] = "inf"
+    assert main(command) == 2
+    error = capsys.readouterr().err
+    assert "--poll-interval" in error and "duration_polls" not in error
+    assert not root.exists()
+
+
+def test_39_the_engine_document_states_the_check():
+    text = (DOCS / "engine.md").read_text(encoding="utf-8")
+    rule = text.split("**The settings are checked before anything is started.**", 1)[1]
+    rule = rule.split("\n## ", 1)[0]
+    for phrase in (
+        "before it creates its directory",
+        "A whole number of at least 0",
+        "True and false are not numbers",
+        "exit status 2",
+        "starts no job and appends no event",
+        "Correcting the settings in `run.json`",
+        "apart from the one of `--poll-interval`",
+    ):
+        assert phrase in rule, phrase
+
+
+# == 40 == the first rounding interval, as the contracts guide now describes it ==============
+
+ALLOWANCE = 2.0**-38
+
+
+@pytest.mark.parametrize(
+    ("baseline", "candidate", "one", "two", "underflow"),
+    [
+        # The rows of the issue: steps over a divisor, then whether one step is
+        # accepted, whether two are, and whether the gain is out of range.
+        (1, 2, True, False, False),  # half a step: one positive nearest double
+        (1, 1, True, False, False),  # inside the first interval
+        (3, 2, True, True, False),  # one and a half: both are nearest
+        (7, 4, False, True, False),  # 1.75 steps: the general rule
+        (2, 1, False, True, False),
+        (1, 2 + 2**-40, True, False, False),  # just below half, within the allowance
+        (1, 3, False, False, True),  # a third of a step: true underflow
+    ],
+)
+def test_40_the_numerical_controls_of_the_issue(baseline, candidate, one, two, underflow):
+    stated_one = steps_of(baseline, candidate, 1)
+    assert accepted_both_ways(stated_one) is one
+    assert accepted_both_ways(steps_of(baseline, candidate, 2)) is two
+    assert out_of_range_both_ways(stated_one) is underflow
+    assert out_of_range_both_ways(steps_of(baseline, candidate, 2)) is underflow
+
+
+def test_40_the_ends_of_the_first_interval_are_where_the_guide_puts_them():
+    # The lower end: (1/2) / (1 + 2^-38) steps is 1 step over 2 + 2^-37.
+    assert accepted_both_ways(steps_of(1, 2 + 2 * ALLOWANCE, 1)), "the end itself"
+    assert out_of_range_both_ways(steps_of(1, 2 + 4 * ALLOWANCE, 1)), "beyond the allowance"
+    assert not accepted_both_ways(steps_of(1, 2, 2)), "half a step is never two steps"
+    # The upper end: (3/2) / (1 - 2^-38) steps is 3 steps over 2 - 2^-37.
+    assert accepted_both_ways(steps_of(3, 2 - 2 * ALLOWANCE, 1)), "the end itself"
+    assert accepted_both_ways(steps_of(3, 2 - 2 * ALLOWANCE, 2))
+    assert not accepted_both_ways(steps_of(3, 2 - 4 * ALLOWANCE, 1)), "beyond the allowance"
+    assert accepted_both_ways(steps_of(3, 2 - 4 * ALLOWANCE, 2))
+    # Above it the general rule: 2.5 steps is two or three, 2.25 only two.
+    assert [accepted_both_ways(steps_of(5, 2, n)) for n in (1, 2, 3)] == [False, True, True]
+    assert [accepted_both_ways(steps_of(9, 4, n)) for n in (1, 2, 3)] == [False, True, False]
+
+
+def test_40_the_contracts_guide_describes_the_first_interval():
+    text = (DOCS / "contracts.md").read_text(encoding="utf-8")
+    rule = text.split("**The smallest gain.**", 1)[1].split("\nA stated `gain`", 1)[0]
+    assert "It is the nearest double of every gain from half a step upwards" not in text
+    for phrase in (
+        "*The first rounding interval* runs from half a step to one and a half steps",
+        "only one positive nearest double",
+        "Both are nearest, and either is accepted",
+        "`(1/2) / (1 + 2^-38)` steps to `(3/2) / (1 - 2^-38)` steps",
+        "just below half a step, within 3.6e-12 of it, can still be stated as one step",
+        "A gain of 1.75 steps or of 2 steps is two steps and not one",
+        "*True underflow*",
+        "One third of a step",
+        "`semantic.score_out_of_range`",
+    ):
+        assert phrase in rule, phrase
+
+
+# == 41 r1-01 == the saved binding is read once, strictly, and checked before any progress ===
+
+
+def save_raw(root, raw: str) -> None:
+    """Put ``raw``, which is JSON text, where the worker's settings are in run.json."""
+    binding = json.loads((root / "run.json").read_text(encoding="utf-8"))
+    binding["worker"]["config"] = "@@"
+    saved = json.dumps(binding).replace('"@@"', raw)
+    (root / "run.json").write_text(saved, encoding="utf-8")
+
+
+def refused_twice(root, capsys, *expected: str) -> str:
+    """Two resumes, both refused with status 2, that change nothing. What the last one said."""
+    before = on_disk(root)
+    assert before["events"][-1]["kind"] == "dispatch" and len(before["jobs"]) == 1, "in flight"
+    error = ""
+    for _again in range(2):
+        assert main(["resume", str(root)]) == 2
+        error = capsys.readouterr().err
+        assert "run.json" in error and "pilot resume" in error and "Traceback" not in error
+        for phrase in expected:
+            assert phrase in error, phrase
+    assert on_disk(root) == before, "no event, no poll of the job, no policy started"
+    return error
+
+
+def goes_on_from(root, before) -> list[dict]:
+    """Resume a repaired campaign: the job that was in flight is the one that finishes, once."""
+    assert main(["resume", str(root)]) == 0
+    now = on_disk(root)
+    events = now["events"]
+    assert events[: len(before["events"])] == before["events"]
+    assert events[-1]["kind"] == "nomination"
+    dispatched = [event["attempt"] for event in events if event["kind"] == "dispatch"]
+    assert len(dispatched) == len(set(dispatched)) == len(now["jobs"]), "no job was made twice"
+    assert set(before["jobs"]) <= set(now["jobs"]), "the original job is still the attempt's"
+    assert main(["resume", str(root)]) == 0
+    assert on_disk(root) == now, "and a further resume adds nothing"
+    return events
+
+
+R1_01_ROWS = [
+    # The four rows of the finding: the text of the saved settings, and what is said of it.
+    ('{"optimum":{"place.density":1e200}}', "format.integer_out_of_range"),
+    ('{"cpu_seconds":1' + "0" * 400 + "}", "format.integer_out_of_range"),
+    ('{"duration_polls":"bad","duration_polls":1}', "format.duplicate_key"),
+    ("null", "the worker's settings cannot be used"),
+]
+
+
+@pytest.mark.parametrize(("raw", "reason"), R1_01_ROWS, ids=lambda value: str(value)[:32])
+def test_41r1_01_the_reproduction_of_the_finding(tmp_path, capsys, raw, reason):
+    root = in_flight_on_disk(tmp_path)
+    original = (root / "run.json").read_bytes()
+    before = on_disk(root)
+    save_raw(root, raw)
+    refused_twice(root, capsys, reason)
+    (root / "run.json").write_bytes(original)
+    events = goes_on_from(root, before)
+    assert len(events) == 24, "as the campaign ends when nothing was ever wrong with it"
+
+
+NOT_THE_FILE_RUN_WROTE = [
+    # Text that reads differently to different readers, or not at all.
+    ('{"policy": ["x"], "policy": ["y"], "worker": {"kind": "sim", "config": {}}}', "duplicate"),
+    ('{"policy": ["x"], "worker": {"kind": "sim", "config": {"noise": NaN}}}', "format."),
+    ('{"policy": ["x"], "worker": {"kind": "sim", "config": {"noise": Infinity}}}', "format."),
+    ('{"policy": ["x"], "worker": {"kind": "sim", "config": {"noise": 1e999}}}', "format."),
+    ('{"policy": ["x"], "worker": {"kind": "sim", "config": {"noise": 1e16}}}', "format."),
+    ('{"policy": ["x"], "worker": {"kind": "sim", "config": {}}', "format."),
+    ("", "format."),
+    ("[]", "run.json must hold an object"),
+    ('"sim"', "run.json must hold an object"),
+    ("null", "run.json must hold an object"),
+    # Strict JSON, and not a binding.
+    ("{}", '"policy" in run.json must be the policy command'),
+    ('{"worker": {"kind": "sim", "config": {}}}', '"policy" in run.json must be'),
+    ('{"policy": "x", "worker": {"kind": "sim", "config": {}}}', '"policy" in run.json must be'),
+    ('{"policy": [], "worker": {"kind": "sim", "config": {}}}', '"policy" in run.json must be'),
+    ('{"policy": [1], "worker": {"kind": "sim", "config": {}}}', '"policy" in run.json must be'),
+    ('{"policy": ["x"]}', '"worker" in run.json must be an object'),
+    ('{"policy": ["x"], "worker": null}', '"worker" in run.json must be an object'),
+    ('{"policy": ["x"], "worker": {"kind": "sim"}}', '"worker" in run.json must be an object'),
+    ('{"policy": ["x"], "worker": {"kind": "sim", "config": null}}', '"worker" in run.json'),
+    ('{"policy": ["x"], "worker": {"kind": "sim", "config": []}}', '"worker" in run.json'),
+    ('{"policy": ["x"], "worker": {"kind": "sim", "config": 0}}', '"worker" in run.json'),
+    ('{"policy": ["x"], "worker": {"kind": 7, "config": {}}}', "names no worker"),
+    ('{"policy": ["x"], "worker": {"kind": "other", "config": {}}}', "names no worker"),
+]
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"), NOT_THE_FILE_RUN_WROTE, ids=lambda value: str(value)[:44]
+)
+def test_41r1_01_a_file_that_is_no_binding_is_refused_before_the_ledger_is_opened(
+    tmp_path, capsys, monkeypatch, text, reason
+):
+    root = in_flight_on_disk(tmp_path)
+    original = (root / "run.json").read_bytes()
+    before = on_disk(root)
+    (root / "run.json").write_text(text, encoding="utf-8")
+    with monkeypatch.context() as patched:
+        stores = watched(patched)
+        for _again in range(2):
+            assert main(["resume", str(root)]) == 2
+            error = capsys.readouterr().err
+            assert reason in error and "run.json" in error and "Traceback" not in error
+            assert "Nothing was started or changed" in error
+        assert stores == ([], []), "the file alone shows it: no ledger was opened"
+    assert on_disk(root) == before
+    (root / "run.json").write_bytes(original)
+    goes_on_from(root, before)
+
+
+def test_41r1_01_whatever_run_can_write_is_a_binding():
+    """Also an empty word in the policy command, and a worker kind left out."""
+    for policy in (["x"], ["x", ""], ["x", "--flag", "a b"]):
+        for worker in ({"kind": "sim", "config": {}}, {"config": {"noise": 0}}):
+            for interval in ({}, {"poll_interval": 0.01}, {"poll_interval": 3600}):
+                binding = {"policy": policy, "worker": worker, **interval}
+                assert cli._binding_problem(binding) is None, binding
+
+
+def test_41r1_01_bytes_that_are_no_text_are_refused_as_well(tmp_path, capsys):
+    root = in_flight_on_disk(tmp_path)
+    (root / "run.json").write_bytes(b'{"policy": ["\xff"]}')
+    refused_twice(root, capsys, "is not the strict JSON that 'pilot run' wrote")
+
+
+@pytest.mark.parametrize("interval", ["NaN", "Infinity", "-Infinity", "1e999", "0", '"1"', "4000"])
+def test_41r1_01_the_interval_keeps_its_own_words(tmp_path, capsys, interval):
+    """Also where a strict reader refuses the number, and whatever else is wrong in the file."""
+    root = in_flight_on_disk(tmp_path)
+    save_interval(root, interval)
+    error = refused_twice(root, capsys, '"poll_interval" in run.json must be')
+    assert "format." not in error
+    save_raw(root, "null")  # the worker's settings are wrong too: the interval is told first
+    error = refused_twice(root, capsys, '"poll_interval" in run.json must be')
+    assert "the worker's settings" not in error
+
+
+def test_41r1_01_a_directory_without_a_ledger_is_still_reported_as_that(tmp_path, capsys):
+    for text in ("{", '{"a": 1, "a": 2}', '{"policy": ["x"], "worker": null}'):
+        (tmp_path / "run.json").write_text(text, encoding="utf-8")
+        assert main(["resume", str(tmp_path)]) == 1
+        assert "does not exist" in capsys.readouterr().err
+
+
+def test_41r1_01_a_campaign_without_its_binding_was_not_started_here(tmp_path, capsys):
+    root = in_flight_on_disk(tmp_path)
+    (root / "run.json").unlink()
+    before = on_disk(root)
+    assert main(["resume", str(root)]) == 2
+    assert "no run.json; the campaign was not started here" in capsys.readouterr().err
+    assert on_disk(root) == before
+
+
+def test_41r1_01_the_snapshot_that_was_checked_is_the_one_that_runs(tmp_path, monkeypatch):
+    """The file is read once. Turning bad while the ledger is opened, it changes nothing."""
+    root = in_flight_on_disk(tmp_path)
+    before = on_disk(root)
+    reads, read_bytes, lenient = [], Path.read_bytes, []
+    original = CampaignStore.open
+
+    def counted(self):
+        if self.name == "run.json":
+            reads.append(self)
+        return read_bytes(self)
+
+    def open_after_edit(path):
+        save_raw(root, "null")
+        return original(path)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "read_bytes", counted)
+        patched.setattr(cli, "_binding", lambda _root: lenient.append(1) or {})
+        patched.setattr(CampaignStore, "open", staticmethod(open_after_edit))
+        assert main(["resume", str(root)]) == 0
+    assert len(reads) == 1 and not lenient, "run.json is read once, by the strict reader"
+    events = ledger_of(root)
+    assert events[: len(before["events"])] == before["events"] and len(events) == 24
+    # The edit is still in the file, and the next command refuses it on entry.
+    assert main(["resume", str(root)]) == 2
+    assert ledger_of(root) == events
+
+
+HUGE = 10**400
+
+OF_ANY_SIZE = [
+    {"duration_polls": HUGE},
+    {"cpu_seconds": HUGE},
+    {"cpu_seconds": -HUGE},
+    {"wall_seconds": HUGE},
+    {"noise": HUGE},
+    {"optimum": {"place.density": HUGE}},
+    {"optimum": {"place.density": -HUGE}},
+    {"defaults": {"place.density": HUGE}},
+    a_rule(above=HUGE),
+    a_rule(below=-HUGE),
+    a_fault("cancel_slow", polls=HUGE),
+    a_fault("cancel_error", times=HUGE),
+    a_fault("read_error", times=-HUGE),
+    # One past the largest, as a whole number and as a double, and doubles far beyond it.
+    {"duration_polls": 2**53},
+    {"cpu_seconds": 2**53},
+    {"wall_seconds": 2.0**53},
+    {"noise": 1e16},
+    {"optimum": {"place.density": 1e200}},
+    {"defaults": {"place.density": -1e200}},
+    a_rule(above=1e300),
+    a_fault("cancel_slow", polls=2**53),
+]
+
+
+@pytest.mark.parametrize("settings", OF_ANY_SIZE, ids=lambda value: str(value)[:40])
+def test_41r1_01_a_number_of_any_size_is_answered_for_and_refused(tmp_path, settings):
+    """No check raises on a whole number too large for a double: it says what is wrong."""
+    for record in (None, manifest()):
+        problem = simulated.settings_problem(settings, record)
+        assert problem is not None and str(2**53 - 1) in problem
+        assert "10000000000" not in problem, "the number itself is not repeated"
+    with pytest.raises(worker_base.SettingsError):
+        SimWorker(tmp_path / "worker", manifest(), settings)
+    assert not (tmp_path / "worker").exists()
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"cpu_seconds": 2**53 - 1, "wall_seconds": 9007199254740990.0},
+        {"duration_polls": 2**53 - 1, "faults": []},
+        a_rule(above=2**53 - 1, below=-(2**53 - 1)),
+        a_fault("cancel_slow", polls=2**53 - 1),
+        a_fault("cancel_error", times=2**53 - 1),
+    ],
+    ids=lambda value: str(value)[:40],
+)
+def test_41r1_01_the_largest_number_itself_is_a_setting(settings):
+    assert simulated.settings_problem(settings, manifest()) is None
+
+
+def test_41r1_01_the_constructor_still_takes_no_settings(tmp_path):
+    """``None`` in Python is "no settings". ``null`` in run.json is not: see the rows above."""
+    assert simulated.settings_problem(None, manifest()) is None
+    assert SimWorker(tmp_path / "a", manifest()).config == {}
+    assert SimWorker(tmp_path / "b", manifest(), None).config == {}
+
+
+def test_41r1_01_the_engine_document_states_how_the_binding_is_read():
+    text = " ".join((DOCS / "engine.md").read_text(encoding="utf-8").split())
+    for phrase in (
+        "`pilot resume` reads `run.json` once",
+        "a repeated key, a number that is not finite or beyond 2^53 - 1",
+        'An explicit `null` there is not "no settings"',
+        "before the ledger is opened",
+        "No number is larger in magnitude than 2^53 - 1",
+        "is picked up where it was, once",
+    ):
+        assert phrase in text, phrase
+
+
+# == 41 r1-02 == a refusal never repeats what was supplied ===================================
+
+MARKER = "SYNTHETIC_SENTINEL_41"
+
+
+def a_marked_fault(kind: str, **members) -> dict:
+    return {
+        "faults": [
+            {"attempt": "base.0", "kind": "hang"},
+            {"attempt": "var.1", "kind": kind, **members},
+        ]
+    }
+
+
+def a_marked_rule(**members) -> dict:
+    rule = {"knob": "place.density", "above": 0.8, "check": "sta.setup", **members}
+    return {"violations": [dict(rule, above=0.9), dict(rule, above=0.95), rule]}
+
+
+MARKED = [
+    # Every place a value can stand in the settings, each holding the marker, and every
+    # place a name can stand that the worker does not define.
+    {MARKER: 1},
+    {MARKER: MARKER, "duration_polls": 1},
+    {"duration_polls": MARKER},
+    {"duration_polls": [MARKER]},
+    {"duration_polls": {MARKER: 1}},
+    {"cpu_seconds": MARKER},
+    {"wall_seconds": [MARKER]},
+    {"noise": MARKER},
+    {"optimum": MARKER},
+    {"optimum": [MARKER]},
+    {"optimum": {MARKER: 0.5}},
+    {"optimum": {"place.density": MARKER}},
+    {"optimum": {"place.density": [MARKER]}},
+    {"optimum": {"synth.strategy": MARKER}},
+    {"defaults": MARKER},
+    {"defaults": {MARKER: 1}},
+    {"defaults": {"place.density": MARKER}},
+    {"defaults": {"place.density": {MARKER: MARKER}}},
+    {"environment": MARKER},
+    {"environment": [MARKER]},
+    {"violations": MARKER},
+    {"violations": {MARKER: MARKER}},
+    {"violations": [MARKER]},
+    {"violations": [[MARKER]]},
+    a_marked_rule(**{MARKER: 1}),
+    a_marked_rule(knob=[MARKER]),
+    a_marked_rule(knob={MARKER: 1}),
+    a_marked_rule(check=[MARKER]),
+    a_marked_rule(above=MARKER),
+    a_marked_rule(below=MARKER),
+    a_marked_rule(below=[MARKER]),
+    {"faults": MARKER},
+    {"faults": {MARKER: MARKER}},
+    {"faults": [MARKER]},
+    {"faults": [[MARKER]]},
+    {"faults": [{"attempt": MARKER, "kind": MARKER}]},
+    {"faults": [{"attempt": [MARKER], "kind": "hang"}]},
+    {"faults": [{"kind": "hang", MARKER: MARKER}]},
+    a_marked_fault(MARKER),
+    a_marked_fault([MARKER]),
+    a_marked_fault("hang", **{MARKER: 1}),
+    a_marked_fault("no_promotion", hang=MARKER),
+    a_marked_fault("no_promotion", polls=MARKER),
+    a_marked_fault("check_fail", check=[MARKER]),
+    a_marked_fault("check_fail", check={MARKER: 1}),
+    a_marked_fault("wrong_identity", where=MARKER),
+    a_marked_fault("wrong_identity", where=[MARKER]),
+    a_marked_fault("cancel_slow", polls=MARKER),
+    a_marked_fault("cancel_error", times=MARKER),
+    a_marked_fault("read_error", times=[MARKER]),
+    a_marked_fault("unmetered", times=MARKER),
+    a_marked_fault("unmetered", times=[MARKER]),
+    a_marked_fault("unmetered", times=["cpu_seconds", MARKER]),
+    a_marked_fault("patch_report", patch=MARKER),
+    a_marked_fault("patch_report", patch=[MARKER]),
+    a_marked_fault("measure", metric=MARKER),
+    a_marked_fault("measure", metric=[MARKER], value=1, unit="ns"),
+    a_marked_fault("measure", value=MARKER, unit=MARKER),
+]
+
+
+@pytest.mark.parametrize("settings", MARKED, ids=lambda value: str(value)[:48])
+def test_41r1_02_no_refusal_repeats_what_was_supplied(tmp_path, capsys, settings):
+    """``run`` and ``resume`` of the same settings: the whole of what they print is searched."""
+    problem = simulated.settings_problem(settings, manifest())
+    assert problem is not None and MARKER not in problem
+    assert MARKER not in (simulated.settings_problem(settings) or ""), (
+        "nor without a platform to hold to"
+    )
+    with pytest.raises(worker_base.SettingsError) as refusal:
+        SimWorker(tmp_path / "worker", manifest(), settings)
+    assert MARKER not in str(refusal.value)
+    (tmp_path / "run").mkdir()
+    command, root = sim_command(tmp_path / "run", settings)
+    assert main(command) == 2
+    printed = capsys.readouterr()
+    assert "the worker's settings cannot be used" in printed.err
+    assert MARKER not in printed.err + printed.out
+    assert not root.exists()
+    root = in_flight_on_disk(tmp_path)
+    save_settings(root, settings)
+    before = on_disk(root)
+    assert main(["resume", str(root)]) == 2
+    printed = capsys.readouterr()
+    assert "the worker's settings cannot be used" in printed.err
+    assert "run.json" in printed.err and "pilot resume" in printed.err
+    assert MARKER not in printed.err + printed.out
+    assert on_disk(root) == before
+
+
+def test_41r1_02_the_marker_stood_in_every_setting_and_every_fault_member():
+    """A setting or a fault member added later must be added to the list above."""
+    written = json.dumps(MARKED)
+    for name in simulated.SETTINGS:
+        assert f'"{name}": "{MARKER}"' in written or f'"{name}": ["{MARKER}"]' in written, name
+    members = {member for kind in simulated.FAULT_MEMBERS.values() for member in kind}
+    passed_on = {"code", "transient", "value", "unit"}  # only handed to the controller
+    for name in (members | {"hang", "kind", "attempt"}) - passed_on:
+        assert f'"{name}": "{MARKER}"' in written or f'"{name}": ["{MARKER}"]' in written, name
+
+
+MARKED_FILES = [
+    # The whole file, where it is not the settings object that was asked for.
+    MARKER,
+    json.dumps(MARKER),
+    json.dumps([MARKER]),
+    f'{{"{MARKER}": 1, "{MARKER}": 2}}',
+    f'{{"environment": {{"{MARKER}": "{MARKER}", "{MARKER}": 0}}}}',
+    f'{{"noise": {MARKER}}}',
+    f'{{"environment": {{"tool": "{MARKER}\\ud800"}}}}',  # an unpaired surrogate
+]
+
+
+@pytest.mark.parametrize("text", MARKED_FILES, ids=lambda value: str(value)[:48])
+def test_41r1_02_a_file_that_cannot_be_read_is_not_repeated_either(tmp_path, capsys, text):
+    (tmp_path / "run").mkdir()
+    command, root = sim_command(tmp_path / "run", None, text)
+    assert main(command) == 2
+    printed = capsys.readouterr()
+    assert MARKER not in printed.err + printed.out and "Traceback" not in printed.err
+    assert not root.exists()
+    root = in_flight_on_disk(tmp_path)
+    save_raw(root, text)
+    before = on_disk(root)
+    assert main(["resume", str(root)]) == 2
+    printed = capsys.readouterr()
+    assert "run.json" in printed.err and "Traceback" not in printed.err
+    assert MARKER not in printed.err + printed.out
+    assert on_disk(root) == before
+
+
+@pytest.mark.parametrize(
+    "member",
+    [
+        {"worker": MARKER},
+        {"worker": [MARKER]},
+        {"worker": {"kind": MARKER, "config": {}}},
+        {"worker": {"kind": "sim", "config": MARKER}},
+        {"worker": {"kind": "sim", "config": {}, MARKER: MARKER}, "policy": MARKER},
+        {"policy": [MARKER, 1]},
+        {"policy": {MARKER: MARKER}},
+        {"poll_interval": MARKER},
+        {"poll_interval": [MARKER]},
+    ],
+    ids=lambda value: str(value)[:48],
+)
+def test_41r1_02_nor_is_any_other_member_of_the_binding(tmp_path, capsys, member):
+    root = in_flight_on_disk(tmp_path)
+    binding = json.loads((root / "run.json").read_text(encoding="utf-8"))
+    (root / "run.json").write_text(json.dumps({**binding, **member}), encoding="utf-8")
+    before = on_disk(root)
+    assert main(["resume", str(root)]) == 2
+    printed = capsys.readouterr()
+    assert "run.json" in printed.err and MARKER not in printed.err + printed.out
+    assert on_disk(root) == before
+
+
+def test_41r1_02_a_refusal_still_says_where_and_what_and_what_to_do(tmp_path, capsys):
+    """The setting, the entry's index, what is expected, and the way on."""
+    settings = a_marked_rule(above=MARKER)
+    assert simulated.settings_problem(settings, manifest()) == (
+        '"violations" entry 2: "above" must be a finite number of magnitude at most '
+        "9007199254740991"
+    )
+    assert simulated.settings_problem(a_marked_fault("cancel_slow", polls=MARKER), manifest()) == (
+        '"faults" entry 1: "polls" must be a whole number from 0 to 9007199254740991'
+    )
+    assert simulated.settings_problem({MARKER: 1, "seed": 2, "noise": 0}, manifest()) == (
+        "unknown settings: the worker reads only duration_polls, cpu_seconds, wall_seconds, "
+        "optimum, defaults, noise, violations, faults, environment; 2 other members were given"
+    )
+    assert simulated.settings_problem(a_marked_fault("hang", **{MARKER: 1}), manifest()) == (
+        '"faults" entry 1: a "hang" fault reads only attempt, kind, hang, exit_code; '
+        "1 other member was given"
+    )
+    assert simulated.settings_problem({"optimum": {MARKER: 0.5}}, manifest()) == (
+        '"optimum" names a knob the platform does not have; its knobs are place.density, '
+        "route.antenna_repair, synth.strategy"
+    )
+    root = in_flight_on_disk(tmp_path)
+    save_settings(root, settings)
+    assert main(["resume", str(root)]) == 2
+    error = capsys.readouterr().err
+    assert '"violations" entry 2: "above" must be a finite number' in error
+    assert "No job was started; correct them in run.json, then run 'pilot resume'" in error
+
+
+def test_41r1_02_only_a_worker_s_own_refusal_is_printed(tmp_path, capsys, monkeypatch):
+    """Any other exception may carry what was supplied in its text, so its text is not shown."""
+
+    def refuse(self, *_args, **_kwargs):
+        raise TypeError(f"unhashable value: {MARKER}")
+
+    saved = in_flight_on_disk(tmp_path)
+    before = on_disk(saved)
+    monkeypatch.setattr(SimWorker, "__init__", refuse)
+    (tmp_path / "run").mkdir()
+    command, root = sim_command(tmp_path / "run", {})
+    assert main(command) == 2
+    printed = capsys.readouterr()
+    assert "the worker's settings cannot be used" in printed.err and MARKER not in printed.err
+    assert not root.exists()
+    root = saved
+    assert main(["resume", str(root)]) == 2
+    printed = capsys.readouterr()
+    assert "the worker's settings cannot be used" in printed.err and MARKER not in printed.err
+    assert on_disk(root) == before
+
+
+def test_41r1_02_the_engine_document_states_the_rule():
+    text = " ".join((DOCS / "engine.md").read_text(encoding="utf-8").split())
+    for phrase in (
+        "**A refusal names the setting and never repeats what was supplied.**",
+        "It holds no value from the settings and no name from them either",
+        "An unknown setting is counted, not named",
+    ):
+        assert phrase in text, phrase
+
+
+# == 41 r1-03 == the overlap at one and a half steps reaches both ways =======================
+
+
+@pytest.mark.parametrize(
+    ("baseline", "candidate", "one", "two"),
+    [
+        # Just below one and a half steps, inside the first interval: the allowance of the
+        # two-step statement reaches in here, so both pass.
+        (3, 2 + ALLOWANCE, True, True),  # 1.4999999999973 steps
+        (3, 2 + 2 * ALLOWANCE, True, True),  # the inside edge of the overlap
+        (3, 2 + 4 * ALLOWANCE, True, False),  # further inside: one step, and only one
+        (149, 100, True, False),
+        # The same distances above it, where the one-step statement reaches out.
+        (3, 2 - ALLOWANCE, True, True),
+        (3, 2 - 2 * ALLOWANCE, True, True),
+        (3, 2 - 4 * ALLOWANCE, False, True),
+        (151, 100, False, True),
+    ],
+)
+def test_41r1_03_both_statements_pass_within_the_allowance_on_either_side(
+    baseline, candidate, one, two
+):
+    assert accepted_both_ways(steps_of(baseline, candidate, 1)) is one
+    assert accepted_both_ways(steps_of(baseline, candidate, 2)) is two
+
+
+def test_41r1_03_the_overlap_is_the_same_at_the_next_midpoint():
+    assert [accepted_both_ways(steps_of(5, 2 + ALLOWANCE, n)) for n in (2, 3)] == [True, True]
+    assert [accepted_both_ways(steps_of(5, 2 + 8 * ALLOWANCE, n)) for n in (2, 3)] == [True, False]
+
+
+def test_41r1_03_far_up_the_relative_tolerance_reaches_further_than_half_a_step():
+    """Two billion steps: one part in a billion of that is two steps."""
+    passed = [
+        stated
+        for stated in range(2_000_000_000 - 4, 2_000_000_000 + 5)
+        if accepted_both_ways(steps_of(2_000_000_000, 1, stated))
+    ]
+    assert passed == list(range(2_000_000_000 - 2, 2_000_000_000 + 3))
+    # Where half a step is still the wider of the two, only the nearest statement passes.
+    assert [accepted_both_ways(steps_of(1000, 1, n)) for n in (999, 1000, 1001)] == [
+        False,
+        True,
+        False,
+    ]
+
+
+def test_41r1_03_the_guide_and_the_docstring_say_so():
+    from pilot.contracts import semantic
+
+    text = (DOCS / "contracts.md").read_text(encoding="utf-8")
+    rule = text.split("**The smallest gain.**", 1)[1].split("\nA stated `gain`", 1)[0]
+    assert "and no other statement of it is accepted" not in rule
+    for phrase in (
+        "except within the allowance at its upper end",
+        "two steps are accepted from `(3/2) / (1 + 2^-38)` steps",
+        "within 3.6e-12 of one and a half steps, on either side",
+        "just below one and a half, two steps are accepted as well as one",
+        "At 1.4999999999973 steps both pass",
+        "at 1.49999999999 steps for example, only one step does",
+        "or within one part in a billion of the stated gain, whichever reaches further",
+        "a gain of two billion steps may be stated up to two steps off, and not three",
+    ):
+        assert phrase in rule, phrase
+    said = " ".join(semantic._underflows.__doc__.split())
+    assert "every gain from half a step up" not in said
+    assert "from half a step to one and a half steps" in said
+
+
+# == 42 == a job saved by an older version with a fault this version refuses =================
+
+JOB_OF_6F1B758 = (
+    '{"job": "job-lease-3f518893fe79f6cf029d", "lease": "lease-3f518893fe79f6cf029d", '
+    '"spec": "sha256:8ddb67e45f8c34ca87a692f679f356869a0b83c7fbc8d1e34be50dcb1fd68767", '
+    '"record": {"campaign": "demo-01", "manifest": '
+    '"sha256:d418cc6b39a41a682cfd0cf66133262a3c394d6979a4ac650cd9252ad4fb610d", '
+    '"attempt": "base.0", "purpose": "baseline", "parent": null, "config": {}, "seed": 1}, '
+    '"polls": 1, "state": "succeeded", "fault": {"kind": "check_fail", "attempt": "base.0"}, '
+    '"exit_code": 0}'
+)
+"""The job file the reproduction of the issue left behind on 6f1b758, byte for byte."""
+
+
+def in_flight_at(tmp_path, attempt: str, record: dict | None = None) -> Path:
+    """A campaign directory as a run leaves it when it dies with the job of ``attempt`` running."""
+    record = record or manifest()
+    binding = {
+        "policy": POLICY,
+        "worker": {"kind": "sim", "config": FIVE_POLLS},
+        "poll_interval": 0.01,
+    }
+
+    def begun(root) -> Path:
+        store = CampaignStore.create(root, record)
+        (root / "run.json").write_text(json.dumps(binding, indent=2) + "\n", encoding="utf-8")
+        freeze(store, 1)
+        store.close()
+        return root
+
+    def run_in(store, root):
+        worker = SimWorker(root / "worker", record, FIVE_POLLS)
+        Engine(store, worker, POLICY, poll_interval=0.001).run()
+
+    # Where that dispatch stands in the ledger: the same in every run of this campaign.
+    reference = begun(tmp_path / "reference")
+    store = CampaignStore.open(reference)
+    try:
+        run_in(store, reference)
+        at = next(
+            event["sequence"]
+            for event in store.events()
+            if event["kind"] == "dispatch" and event["attempt"] == attempt
+        )
+    finally:
+        store.close()
+    root = begun(tmp_path / "campaign")
+    store = CrashingStore.open(root)
+    store.crash_at, store.mode = at, "after"
+    try:
+        with pytest.raises(Crash, match="dispatch"):
+            run_in(store, root)
+    finally:
+        store.close()
+    return root
+
+
+def as_an_older_version_saved(root, attempt: str, fault, state: str = "succeeded") -> dict:
+    """Rewrite the job of ``attempt`` as 6f1b758 left one: its fault saved unchecked.
+
+    ``succeeded`` is a job that version polled to its end before it read the
+    fault and raised. ``running`` is one it had only just submitted.
+    """
+    for path in (root / "worker").glob("*.json"):
+        job = json.loads(path.read_text(encoding="utf-8"))
+        if job["record"]["attempt"] == attempt:
+            break
+    else:
+        raise AssertionError(f"no job of {attempt}")
+    saved = {**job, "fault": fault}
+    if state == "succeeded":
+        saved.update(polls=1, state="succeeded", exit_code=0)
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    return saved
+
+
+def ended(events, attempt: str) -> list[dict]:
+    return [
+        event["payload"]
+        for event in events
+        if event["kind"] == "completion" and event.get("attempt") == attempt
+    ]
+
+
+def dispatched(events) -> list[str]:
+    return [event["attempt"] for event in events if event["kind"] == "dispatch"]
+
+
+def resumed_to_one_outcome(root, attempt: str, saved: dict) -> list[dict]:
+    """Three resumes. The first records the one outcome; the others add nothing."""
+    before = on_disk(root)
+    assert main(["resume", str(root)]) == 0
+    first = on_disk(root)
+    events = first["events"]
+    assert events[: len(before["events"])] == before["events"]
+    assert ended(events, attempt) == [
+        {
+            "code": "infrastructure.tool_error",
+            "job": saved["job"],
+            "result": ended(events, attempt)[0]["result"],
+            "status": "failed",
+            "transient": False,
+        }
+    ], "one completion, under the job it was started as, failed for the tool's reasons"
+    assert dispatched(events).count(attempt) == 1, "no second job for the attempt"
+    assert len(dispatched(events)) == len(set(dispatched(events))) == len(first["jobs"])
+    for name, text in before["jobs"].items():
+        assert first["jobs"][name] == text, "the job file is the evidence, and is not changed"
+    added = [event["kind"] for event in events[len(before["events"]) :]]
+    assert added.count("preflight") == 1, "one resume, one preflight"
+    assert events[-1]["kind"] == "nomination"
+    for _again in range(2):
+        assert main(["resume", str(root)]) == 0
+        assert on_disk(root) == first, "the ledger is stable after the one recorded outcome"
+    return events
+
+
+def test_42_the_fixture_is_a_job_file_as_the_older_version_wrote_it(tmp_path):
+    root = in_flight_on_disk(tmp_path)
+    saved = as_an_older_version_saved(root, "base.0", {"kind": "check_fail", "attempt": "base.0"})
+    old = json.loads(JOB_OF_6F1B758)
+    assert list(saved) == list(old) and list(saved["record"]) == list(old["record"])
+    for member in ("polls", "state", "fault", "exit_code"):
+        assert saved[member] == old[member], member
+    assert simulated._fault_problem(old["fault"]) == '"check" must name the check that fails'
+
+
+def test_42_the_reproduction_of_the_issue(tmp_path, capsys):
+    """Begun on 6f1b758 with a ``check_fail`` fault without its check, binding since corrected."""
+    root = in_flight_on_disk(tmp_path)
+    save_settings(root, {})
+    saved = as_an_older_version_saved(root, "base.0", {"kind": "check_fail", "attempt": "base.0"})
+    events = resumed_to_one_outcome(root, "base.0", saved)
+    assert "Traceback" not in capsys.readouterr().err
+    assert [event["kind"] for event in events[4:]] == [
+        "preflight",
+        "reconciliation",
+        "completion",
+        "nomination",
+    ]
+    assert events[-1]["payload"] == {"improved": False, "reason": "infrastructure"}
+    assert not [event for event in events if event["kind"] == "baseline"], "no report was made up"
+
+
+REFUSED_NOW = [
+    # The three of the issue.
+    {"kind": "check_fail"},
+    {"kind": "measure", "metric": "cell_area", "unit": "um^2"},
+    {"kind": "unmetered", "times": None},
+    # And the rest of what that version saved without a word.
+    {"kind": "check_fail", "check": None},
+    {"kind": "measure"},
+    {"kind": "unmetered", "times": "cpu_seconds"},
+    {"kind": "explode"},
+    {"kind": None},
+    {"kind": "no_promotion", "atempt": "base.0"},
+    {"kind": "wrong_identity", "where": "read"},
+    {"kind": "wrong_identity", "where": ["poll"]},
+    {"kind": "cancel_slow", "polls": "2"},
+    {"kind": "cancel_error", "times": None},
+    {"kind": "read_error", "times": 1.5},
+    {"kind": "patch_report"},
+    {"kind": "patch_report", "patch": [["promoted", False]]},
+    {"kind": "bad_report", "hang": 0},
+    {"kind": "forget", "polls": 10**400},
+]
+
+
+@pytest.mark.parametrize("state", ["succeeded", "running"])
+@pytest.mark.parametrize("fault", REFUSED_NOW, ids=lambda value: str(value)[:44])
+def test_42_a_baseline_with_a_fault_this_version_refuses_is_recorded_once(tmp_path, fault, state):
+    root = in_flight_on_disk(tmp_path)
+    saved = as_an_older_version_saved(root, "base.0", {**fault, "attempt": "base.0"}, state)
+    events = resumed_to_one_outcome(root, "base.0", saved)
+    assert events[-1]["payload"] == {"improved": False, "reason": "infrastructure"}
+
+
+@pytest.mark.parametrize("state", ["succeeded", "running"])
+@pytest.mark.parametrize("fault", REFUSED_NOW[:3], ids=lambda value: str(value)[:44])
+def test_42_a_later_attempt_is_recorded_once_and_the_campaign_goes_on(tmp_path, fault, state):
+    root = in_flight_at(tmp_path, "var.1")
+    saved = as_an_older_version_saved(root, "var.1", {**fault, "attempt": "var.1"}, state)
+    events = resumed_to_one_outcome(root, "var.1", saved)
+    assert dispatched(events)[:2] == ["base.0", "var.1"] and len(dispatched(events)) > 2
+    later = [ended(events, attempt)[0]["status"] for attempt in dispatched(events)[2:]]
+    assert later and set(later) == {"succeeded"}, "the attempts after it ran as usual"
+    assert events[-1]["payload"]["reason"] == "stopped"
+
+
+@pytest.mark.parametrize(
+    ("attempt", "fault", "kinds"),
+    [
+        # The valid controls: the same files with a fault this version accepts, or none.
+        ("base.0", None, ["preflight", "reconciliation", "completion", "baseline"]),
+        (
+            "base.0",
+            {"kind": "check_fail", "attempt": "base.0", "check": "sta.setup"},
+            ["preflight", "reconciliation", "completion", "baseline", "nomination"],
+        ),
+        (
+            "var.1",
+            {"kind": "check_fail", "attempt": "var.1", "check": "sta.setup"},
+            ["preflight", "reconciliation", "completion", "visible_grade"],
+        ),
+        (
+            "var.1",
+            {"kind": "measure", "attempt": "var.1", "metric": "cell_area", "value": 1, "unit": "m"},
+            ["preflight", "reconciliation", "completion", "visible_grade"],
+        ),
+        (
+            "var.1",
+            {"kind": "unmetered", "attempt": "var.1", "times": []},
+            ["preflight", "reconciliation", "completion", "visible_grade"],
+        ),
+    ],
+    ids=lambda value: str(value)[:44],
+)
+def test_42_a_saved_fault_this_version_accepts_acts_as_it_always_did(
+    tmp_path, attempt, fault, kinds
+):
+    root = in_flight_at(tmp_path, attempt)
+    saved = as_an_older_version_saved(root, attempt, fault)
+    before = on_disk(root)
+    assert main(["resume", str(root)]) == 0
+    first = on_disk(root)
+    events = first["events"]
+    assert [event["kind"] for event in events[len(before["events"]) :]][: len(kinds)] == kinds
+    (completion,) = ended(events, attempt)
+    assert completion["status"] == "succeeded" and completion["job"] == saved["job"]
+    assert len(dispatched(events)) == len(set(dispatched(events)))
+    assert events[-1]["kind"] == "nomination"
+    assert main(["resume", str(root)]) == 0
+    assert on_disk(root) == first
+
+
+def a_spec(attempt: str = "var.1", **config) -> JobSpec:
+    return JobSpec("demo-01", "sha256:" + "ab" * 32, attempt, "variant", "base.0", config, 1)
+
+
+def a_job(worker, lease: str = "lease-1", attempt: str = "var.1"):
+    spec = a_spec(attempt)
+    return spec, worker.submit(lease, spec)
+
+
+def job_file(worker) -> Path:
+    (path,) = worker.root.glob("*.json")
+    return path
+
+
+@pytest.mark.parametrize("state", ["succeeded", "running"])
+@pytest.mark.parametrize("fault", REFUSED_NOW, ids=lambda value: str(value)[:44])
+def test_42_the_worker_never_acts_on_a_saved_fault_it_would_refuse(tmp_path, fault, state):
+    """Every call answers, the same way each time, and the file stays as it was found."""
+    worker = SimWorker(tmp_path / "worker", manifest(), {"duration_polls": 3})
+    spec, status = a_job(worker)
+    saved = json.loads(job_file(worker).read_text(encoding="utf-8"))
+    saved["fault"] = {**fault, "attempt": "var.1"}
+    if state == "succeeded":
+        saved.update(polls=3, state="succeeded", exit_code=0)
+    job_file(worker).write_text(json.dumps(saved), encoding="utf-8")
+    found = job_file(worker).read_bytes()
+    answers = []
+    for again in (worker, SimWorker(tmp_path / "worker", manifest(), {"duration_polls": 0})):
+        answers += [
+            again.lookup("lease-1"),
+            again.submit("lease-1", spec),
+            again.poll(status.job),
+            again.poll(status.job),
+            again.cancel(status.job),
+            again.lookup("lease-1"),
+        ]
+        with pytest.raises(WorkerError) as unread:
+            again.read("var.1", "var.1/sta/setup")
+        assert unread.value.transient is False
+    assert all(answer == answers[0] for answer in answers)
+    answer = answers[0]
+    assert (answer.job, answer.lease, answer.spec) == (status.job, "lease-1", status.spec)
+    assert (answer.state, answer.code, answer.transient) == (
+        "failed",
+        "infrastructure.tool_error",
+        False,
+    )
+    assert answer.report is None and answer.exit_code is None
+    assert identity_problem(answer, "lease-1", spec.digest(), status.job) is None
+    assert job_file(worker).read_bytes() == found, "never advanced, stopped or rewritten"
+    assert again.submissions == [], "and never submitted again"
+
+
+@pytest.mark.parametrize(
+    ("state", "fault", "members"),
+    [
+        # As an older version left them (review round 4 of pull request 41 holds a file to
+        # that): it failed a job only under a "fail" fault, with the outcome that fault
+        # names, and it cancelled a job under any fault, with no outcome.
+        (
+            "failed",
+            {
+                "kind": "fail",
+                "code": "infrastructure.timeout",
+                "transient": True,
+                "exit_code": 7,
+                "nonsense": 1,
+            },
+            {"polls": 1, "code": "infrastructure.timeout", "transient": True, "exit_code": 7},
+        ),
+        ("cancelled", {"kind": "check_fail"}, {"cancel_requested": True}),
+    ],
+)
+def test_42_a_job_that_had_already_ended_badly_is_answered_as_it_was_saved(
+    tmp_path, state, fault, members
+):
+    worker = SimWorker(tmp_path / "worker", manifest(), {})
+    _spec, status = a_job(worker)
+    saved = json.loads(job_file(worker).read_text(encoding="utf-8"))
+    saved.update(state=state, fault={**fault, "attempt": "var.1"}, **members)
+    assert simulated._fault_problem(saved["fault"]) is not None
+    job_file(worker).write_text(json.dumps(saved), encoding="utf-8")
+    found = job_file(worker).read_bytes()
+    answer = worker.poll(status.job)
+    assert answer == worker.lookup("lease-1") == worker.cancel(status.job)
+    assert answer.state == state and answer.report is None
+    if state == "failed":
+        assert (answer.code, answer.transient, answer.exit_code) == (
+            "infrastructure.timeout",
+            True,
+            7,
+        )
+    assert job_file(worker).read_bytes() == found
+
+
+NOT_AS_THE_WORKER_WRITES_IT = [
+    # Members of a job file, other than its fault, that the worker computes with.
+    {"polls": "1"},
+    {"polls": -1},
+    {"polls": None},
+    {"polls": 1.0},
+    {"polls": 10**400},
+    {"state": "done"},
+    {"state": None},
+    {"state": ["running"]},
+    {"fault": "hang"},
+    {"fault": []},
+    {"cancel_errors": "1"},
+    {"read_errors": [1]},
+    {"stopping": 1.5},
+    {"stopping": True},
+]
+
+
+def unlike_the_worker_s(path: Path, members: dict) -> bytes:
+    job = {**json.loads(path.read_text(encoding="utf-8")), **members}
+    path.write_text(json.dumps(job), encoding="utf-8")
+    return path.read_bytes()
+
+
+@pytest.mark.parametrize("members", NOT_AS_THE_WORKER_WRITES_IT, ids=str)
+def test_42_nor_on_any_other_member_it_computes_with(tmp_path, members):
+    """The state and the counts, as the fault: checked before they are read."""
+    worker = SimWorker(tmp_path / "worker", manifest(), {"duration_polls": 2})
+    spec, status = a_job(worker)
+    found = unlike_the_worker_s(job_file(worker), members)
+    answers = [
+        worker.lookup("lease-1"),
+        worker.submit("lease-1", spec),
+        worker.poll(status.job),
+        worker.cancel(status.job),
+    ]
+    assert all(answer == answers[0] for answer in answers)
+    assert (answers[0].state, answers[0].code, answers[0].transient, answers[0].report) == (
+        "failed",
+        "infrastructure.tool_error",
+        False,
+        None,
+    )
+    assert (answers[0].job, answers[0].lease, answers[0].spec) == (
+        status.job,
+        "lease-1",
+        status.spec,
+    )
+    with pytest.raises(WorkerError):
+        worker.read("var.1", "var.1/sta/setup")
+    assert job_file(worker).read_bytes() == found
+
+
+@pytest.mark.parametrize("missing", ["polls", "state", "fault"])
+def test_42_nor_on_a_job_file_that_lacks_one_of_them(tmp_path, missing):
+    worker = SimWorker(tmp_path / "worker", manifest(), {})
+    _spec, status = a_job(worker)
+    job = json.loads(job_file(worker).read_text(encoding="utf-8"))
+    del job[missing]
+    job_file(worker).write_text(json.dumps(job), encoding="utf-8")
+    found = job_file(worker).read_bytes()
+    answer = worker.poll(status.job)
+    assert answer == worker.lookup("lease-1") == worker.cancel(status.job)
+    assert (answer.state, answer.code, answer.transient) == (
+        "failed",
+        "infrastructure.tool_error",
+        False,
+    )
+    assert job_file(worker).read_bytes() == found
+
+
+@pytest.mark.parametrize("members", [{"polls": "1"}, {"state": "done"}, {"stopping": 1.5}], ids=str)
+def test_42_such_a_job_is_recorded_once_as_well(tmp_path, members):
+    root = in_flight_on_disk(tmp_path)
+    (path,) = (root / "worker").glob("*.json")
+    unlike_the_worker_s(path, members)
+    events = resumed_to_one_outcome(root, "base.0", json.loads(path.read_text(encoding="utf-8")))
+    assert events[-1]["payload"] == {"improved": False, "reason": "infrastructure"}
+
+
+NAMES_NO_JOB = [
+    "",
+    "{",
+    "[]",
+    "null",
+    '{"job": 1}',
+    '{"job": "job-lease-1", "lease": "lease-1", "spec": "sha256:00"}',
+    '{"job": "job-lease-1", "lease": "lease-1", "spec": "sha256:00", "record": {"attempt": 1}}',
+    '{"job": "job-lease-2", "lease": "lease-2", "spec": "sha256:00", '
+    '"record": {"attempt": "var.1", "config": {}, "seed": 1}}',  # another lease's
+]
+
+
+@pytest.mark.parametrize("text", NAMES_NO_JOB, ids=lambda value: str(value)[:40])
+def test_42_a_file_that_names_no_job_is_not_guessed_at(tmp_path, text):
+    """The worker cannot say what it holds, and says that: the one error its callers expect."""
+    worker = SimWorker(tmp_path / "worker", manifest(), {})
+    spec, status = a_job(worker)
+    job_file(worker).write_text(text, encoding="utf-8")
+    for call in (
+        lambda: worker.lookup("lease-1"),
+        lambda: worker.submit("lease-1", spec),
+        lambda: worker.poll(status.job),
+        lambda: worker.cancel(status.job),
+        lambda: worker.read("var.1", "var.1/sta/setup"),
+    ):
+        with pytest.raises(WorkerError) as refusal:
+            call()
+        assert refusal.value.transient is False
+    assert job_file(worker).read_text(encoding="utf-8") == text
+    assert worker.submissions == ["lease-1"], "and nothing is started in its place"
+
+
+def test_42_the_controller_stops_for_such_a_file_and_starts_nothing(tmp_path, capsys):
+    """Not knowing is a reason to stop, not to guess: a stop, with its status, and no job."""
+    root = in_flight_on_disk(tmp_path)
+    (path,) = (root / "worker").glob("*.json")
+    original = path.read_bytes()
+    path.write_text("{", encoding="utf-8")
+    before = on_disk(root)
+    for _again in range(2):
+        assert main(["resume", str(root)]) == 4
+        error = capsys.readouterr().err
+        assert "the worker cannot say what it holds for base.0" in error
+        assert "the ledger is intact" in error and "Traceback" not in error
+    now = on_disk(root)
+    assert now["jobs"] == before["jobs"] and dispatched(now["events"]) == ["base.0"]
+    added = [event["kind"] for event in now["events"][len(before["events"]) :]]
+    assert added == ["preflight", "preflight"], "what every stopped resume records, and no more"
+    path.write_bytes(original)  # the file back as it was: the job is found and finishes, once
+    assert main(["resume", str(root)]) == 0
+    events = ledger_of(root)
+    assert dispatched(events).count("base.0") == 1 and ended(events, "base.0")[0]["status"] == (
+        "succeeded"
+    )
+
+
+def test_42_the_saved_fault_is_held_to_the_rule_for_a_supplied_one(tmp_path):
+    """One rule: what ``--worker-config`` would refuse is what a job file is not trusted with."""
+    worker = SimWorker(tmp_path / "worker", manifest(), {})
+    a_job(worker)
+    saved = json.loads(job_file(worker).read_text(encoding="utf-8"))  # a job, whole
+    for fault in REFUSED_NOW:
+        entry = {**fault, "attempt": "var.1"}
+        assert simulated._fault_problem(entry) is not None, fault
+        assert simulated.settings_problem({"faults": [entry]}, manifest()) is not None, fault
+        assert not SimWorker._usable({**saved, "fault": entry}), fault
+    assert SimWorker._usable({**saved, "fault": None})
+    forget = {"kind": "forget", "attempt": "var.1"}
+    assert SimWorker._usable({**saved, "polls": 3, "fault": forget})  # it only counts calls
+
+
+def test_42_the_engine_document_tells_the_two_repairs_apart():
+    """R1-04: correcting the binding is one thing, a job with a saved fault is another."""
+    text = " ".join((DOCS / "engine.md").read_text(encoding="utf-8").split())
+    assert "Correcting the settings in `run.json` makes the campaign resumable again." not in text
+    for phrase in (
+        "**Correcting the binding does not correct a job.**",
+        "[#42](https://github.com/shalan/sipath-pilot/issues/42)",
+        "a `check_fail` without its `check`, a `measure` without its `value`, an `unmetered` "
+        "fault whose `times` is `null`",
+        "answered as `failed` with `infrastructure.tool_error`, not transient",
+        "Its file is not changed",
+        "no second job is dispatched for the attempt",
+        "Another `resume` adds nothing",
+        "cannot be corrected and is not to be edited",
+        "it holds the state and the counts of the file to what it writes itself",
+        "A file in the worker's directory that names no job at all",
+        "the controller stops with exit status 4",
+    ):
+        assert phrase in text, phrase
+
+
+test_41r1_04_the_repair_instructions_tell_the_binding_from_a_saved_job = (
+    test_42_the_engine_document_tells_the_two_repairs_apart
+)
+
+
+def test_41r1_04_the_reproduction_of_the_finding(tmp_path, capsys):
+    """An older campaign, its binding corrected: the saved job no longer raises on resume."""
+    root = in_flight_on_disk(tmp_path)
+    save_settings(root, a_fault("check_fail"))  # as the older version saved it, unchecked
+    as_an_older_version_saved(root, "base.0", {"kind": "check_fail", "attempt": "base.0"})
+    before = on_disk(root)
+    assert main(["resume", str(root)]) == 2, "first the binding: nothing happens until it is right"
+    error = capsys.readouterr().err
+    assert '"faults" entry 0: "check" must name the check that fails' in error
+    assert on_disk(root) == before
+    save_settings(root, {})
+    for _again in range(2):
+        assert main(["resume", str(root)]) == 0, "then the job: recorded, not raised"
+    events = ledger_of(root)
+    added = [event["kind"] for event in events[len(before["events"]) :]]
+    assert added == ["preflight", "reconciliation", "completion", "nomination"]
+    assert ended(events, "base.0")[0]["code"] == "infrastructure.tool_error"
+
+
+# == 43 == the numbers the simulated costs are computed from, taken together =================
+
+
+def narrow() -> dict:
+    """The campaign of the issue: a legal knob whose range is 1e-155 wide."""
+    record = manifest()
+    record["platform"]["knobs"][0].update(min=0, max=1e-155)
+    return record
+
+
+def run_of(tmp_path, record, settings) -> tuple[list[str], Path]:
+    command, root = sim_command(tmp_path, settings)
+    (tmp_path / "manifest.json").write_bytes(canonical_bytes(record))
+    return command, root
+
+
+def in_flight_with(tmp_path, record, settings) -> Path:
+    """A campaign of ``record`` with its first job in flight and ``settings`` saved for it.
+
+    The job is started by a worker with no settings, as a version that did
+    not check would have started it with these.
+    """
+    root = tmp_path / "campaign"
+    binding = {
+        "policy": SIM_POLICY,
+        "worker": {"kind": "sim", "config": settings},
+        "poll_interval": 0.01,
+    }
+    store = CampaignStore.create(root, record)
+    (root / "run.json").write_text(json.dumps(binding, indent=2) + "\n", encoding="utf-8")
+    freeze(store, 1)
+    store.close()
+    store = CrashingStore.open(root)
+    store.crash_at, store.mode = 3, "after"
+    try:
+        with pytest.raises(Crash, match="dispatch"):
+            Engine(store, SimWorker(root / "worker", record, {}), SIM_POLICY).run()
+    finally:
+        store.close()
+    return root
+
+
+def test_43_the_reproduction_of_the_issue(tmp_path, capsys):
+    """The initial run and two resumes of the example, and what they leave."""
+    record, settings = narrow(), {"optimum": {"place.density": 1}}
+    assert check_record(record) == [], "the campaign is a legal one"
+    (tmp_path / "run").mkdir()
+    command, root = run_of(tmp_path / "run", record, settings)
+    assert main(command) == 2
+    error = capsys.readouterr().err
+    assert "the worker's settings cannot be used" in error and "Traceback" not in error
+    assert "the simulated costs could exceed 1000000000000000" in error
+    assert 'The knob farthest from its optimum is "place.density"' in error
+    assert not root.exists(), "refused before anything was started"
+    # A campaign an older version began with them, its first job in flight.
+    root = in_flight_with(tmp_path, record, settings)
+    before = on_disk(root)
+    error = refused_twice(root, capsys, "the simulated costs could exceed")
+    assert "No job was started" in error
+    # Brought nearer, the optimum is usable, and the job that was in flight finishes once.
+    save_settings(root, {"optimum": {"place.density": 1e-150}})
+    goes_on_from(root, before)
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {},
+        {"optimum": {"place.density": 5e-156}},
+        {"optimum": {"place.density": 1e-150}, "noise": 0.05},  # a hundred thousand spans out
+        {"defaults": {"place.density": 1e-155}, "duration_polls": 2},
+    ],
+    ids=str,
+)
+def test_43_the_narrow_campaign_runs_with_settings_at_its_own_scale(tmp_path, settings):
+    command, root = run_of(tmp_path, narrow(), settings)
+    assert main(command) == 0
+    events = ledger_of(root)
+    assert events[-1]["kind"] == "nomination" and len(dispatched(events)) > 1
+    assert {ended(events, attempt)[0]["status"] for attempt in dispatched(events)} == {"succeeded"}
+    for _again in range(2):
+        assert main(["resume", str(root)]) == 0
+        assert ledger_of(root) == events
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        # Ordinary optima outside the range of the knob, which is 0.3 to 0.9.
+        {"optimum": {"place.density": 5.0}},
+        {"optimum": {"place.density": -3}},
+        {"optimum": {"place.density": 1000.0}, "noise": 0.1},
+        {"optimum": {"place.density": 1_000_000}},
+        {"defaults": {"place.density": 400.0}},
+    ],
+    ids=str,
+)
+def test_43_the_well_scaled_control_with_an_optimum_outside_the_range(tmp_path, settings):
+    command, root = sim_command(tmp_path, settings)
+    assert main(command) == 0
+    events = ledger_of(root)
+    assert events[-1]["kind"] == "nomination"
+    assert {ended(events, attempt)[0]["status"] for attempt in dispatched(events)} == {"succeeded"}
+    assert main(["resume", str(root)]) == 0
+    assert ledger_of(root) == events
+
+
+def knob_of(low, high, kind: str = "number") -> dict:
+    record = manifest()
+    record["platform"]["knobs"][0].update(type=kind, min=low, max=high)
+    return record
+
+
+TOGETHER = [
+    # (the knob's range, the settings, whether they can be used together)
+    ((0.3, 0.9), {"optimum": {"place.density": 0.9 + 0.6 * 1.8e6}}, True),
+    ((0.3, 0.9), {"optimum": {"place.density": 0.9 + 0.6 * 1.9e6}}, False),
+    ((0.3, 0.9), {"optimum": {"place.density": 0.3 - 0.6 * 1.9e6}}, False),
+    ((0.3, 0.9), {"optimum": {"place.density": 0.9 + 0.6 * 1.0e6}, "noise": 0.5}, True),
+    ((0.3, 0.9), {"optimum": {"place.density": 0.9 + 0.6 * 1.0e6}, "noise": 9.0}, False),
+    ((0.3, 0.9), {"noise": 9.0e11}, True),
+    ((0.3, 0.9), {"noise": 1.1e12}, False),
+    ((0.3, 0.9), {"defaults": {"place.density": 0.6 + 0.6 * 1.8e6}}, True),
+    ((0.3, 0.9), {"defaults": {"place.density": 0.6 - 0.6 * 1.9e6}}, False),
+    ((0, 1e-155), {"optimum": {"place.density": 1}}, False),
+    ((0, 1e-155), {"optimum": {"place.density": 1e-149}}, True),
+    ((0, 1e-155), {"optimum": {"place.density": 1e-148}}, False),
+    ((0, 5e-324), {}, True),
+    ((0, 5e-324), {"optimum": {"place.density": 5e-318}}, True),
+    ((0, 5e-324), {"optimum": {"place.density": 1e-300}}, False),
+    ((-(2**53 - 1), 2**53 - 1), {"optimum": {"place.density": 2**53 - 1}}, True),
+    ((2**53 - 2, 2**53 - 1), {"optimum": {"place.density": -(2**53 - 1)}}, False),
+    # A knob with one value only has a span of one, as the costs take it.
+    ((0.5, 0.5), {"optimum": {"place.density": 1.0e6}}, True),
+    ((0.5, 0.5), {"optimum": {"place.density": 2.0e6}}, False),
+    ((7, 7), {"defaults": {"place.density": 2_000_000}}, False),
+]
+
+
+@pytest.mark.parametrize(("bounds", "settings", "usable"), TOGETHER, ids=lambda value: str(value))
+def test_43_the_bounds_the_optimum_the_defaults_and_the_noise_are_checked_together(
+    tmp_path, bounds, settings, usable
+):
+    """And where they are accepted, the costs at the ends of the range are what was promised."""
+    record = knob_of(
+        *bounds, "integer" if all(isinstance(end, int) for end in bounds) else "number"
+    )
+    problem = simulated.settings_problem(settings, record)
+    assert (problem is None) is usable, problem
+    if not usable:
+        assert "the simulated costs could exceed 1000000000000000" in problem
+        # Noise that is too much by itself is said to be that, and no knob is to blame.
+        assert '"place.density"' in problem or "even with every knob at its optimum" in problem
+        with pytest.raises(worker_base.SettingsError):
+            SimWorker(tmp_path / "worker", record, settings)
+        return
+    worker = SimWorker(tmp_path / "worker", record, settings)
+    for value in (*bounds, None):
+        config = {} if value is None else {"place.density": value}
+        for seed in (1, 2, 3):
+            for metric in worker._measure(config, seed):
+                assert math.isfinite(metric["value"]) and abs(metric["value"]) <= 2**53 - 1
+
+
+def test_43_settings_that_pass_each_alone_are_what_the_rule_is_for():
+    """Every number of the issue is an ordinary one. Only together are they out of reach."""
+    settings = {"optimum": {"place.density": 1}}
+    assert simulated.settings_problem(settings) is None
+    assert simulated.settings_problem(settings, manifest()) is None
+    assert simulated.settings_problem({}, narrow()) is None
+    assert simulated.settings_problem(settings, narrow()) is not None
+
+
+def uncomputable(*_args, **_kwargs):
+    raise OverflowError("(34, 'Result too large')")
+
+
+def by_zero(*_args, **_kwargs):
+    raise ZeroDivisionError("float division by zero")
+
+
+def no_value(*_args, **_kwargs):
+    raise ValueError("math domain error")
+
+
+def infinite(*_args, **_kwargs):
+    return [{"name": "cell_area", "value": math.inf, "unit": "um^2"}]
+
+
+def not_a_number(*_args, **_kwargs):
+    return [{"name": "cell_area", "value": math.nan, "unit": "um^2"}]
+
+
+def test_43_a_job_whose_costs_cannot_be_computed_fails_and_the_command_does_not(
+    tmp_path, capsys, monkeypatch
+):
+    """The second line, with the first taken away: the example of the issue, run and resumed."""
+    monkeypatch.setattr(simulated, "_domain_problem", lambda *_args: None, raising=False)
+    command, root = run_of(tmp_path, narrow(), {"optimum": {"place.density": 1}})
+    assert main(command) == 0
+    assert "Traceback" not in capsys.readouterr().err
+    first = on_disk(root)
+    events = first["events"]
+    assert [event["kind"] for event in events[3:]] == ["dispatch", "completion", "nomination"]
+    (completion,) = ended(events, "base.0")
+    assert (completion["status"], completion["code"], completion["transient"]) == (
+        "failed",
+        "infrastructure.tool_error",
+        False,
+    )
+    assert events[-1]["payload"] == {"improved": False, "reason": "infrastructure"}
+    for _again in range(2):
+        assert main(["resume", str(root)]) == 0
+        assert on_disk(root) == first, "the same answer on every replay, and nothing added"
+
+
+@pytest.mark.parametrize("failure", [uncomputable, by_zero, no_value, infinite, not_a_number])
+def test_43_no_call_of_the_worker_raises_for_arithmetic(tmp_path, monkeypatch, failure):
+    """Whatever the arithmetic does, ``submit``, ``lookup``, ``poll`` and ``cancel`` answer."""
+    worker = SimWorker(tmp_path / "worker", manifest(), {"duration_polls": 1})
+    spec, status = a_job(worker)
+    assert status.state == "running"
+    monkeypatch.setattr(SimWorker, "_costs", failure)
+    answers = [worker.poll(status.job)]
+    ended_as = job_file(worker).read_bytes()
+    assert json.loads(ended_as)["state"] == "succeeded", "the job itself ran to its end"
+    for again in (worker, SimWorker(tmp_path / "worker", manifest(), {"duration_polls": 1})):
+        answers += [
+            again.lookup("lease-1"),
+            again.submit("lease-1", spec),
+            again.poll(status.job),
+            again.cancel(status.job),
+        ]
+        with pytest.raises(WorkerError) as unread:
+            again.read("var.1", "var.1/sta/setup")
+        assert unread.value.transient is False
+    assert all(answer == answers[0] for answer in answers), "deterministic"
+    answer = answers[0]
+    assert (answer.state, answer.code, answer.transient, answer.report, answer.exit_code) == (
+        "failed",
+        "infrastructure.tool_error",
+        False,
+        None,
+        None,
+    )
+    assert (answer.job, answer.lease) == (status.job, "lease-1")
+    assert job_file(worker).read_bytes() == ended_as
+
+
+def test_43_a_configuration_beyond_the_platform_s_range_is_a_failed_job_too(tmp_path):
+    """The real arithmetic, not a stand-in: what the check cannot see is caught when it happens."""
+    record = narrow()
+    worker = SimWorker(tmp_path / "worker", record, {})
+    spec = a_spec("var.1", **{"place.density": 1.0})
+    status = worker.submit("lease-1", spec)
+    for _poll in range(3):
+        status = worker.poll(status.job)
+    assert (status.state, status.code, status.transient) == (
+        "failed",
+        "infrastructure.tool_error",
+        False,
+    )
+    inside = a_spec("var.2", **{"place.density": 5e-156})
+    status = worker.submit("lease-2", inside)
+    assert worker.poll(status.job).state == "succeeded"
+
+
+def test_43_a_time_that_has_no_finite_value_is_left_out(tmp_path):
+    worker = SimWorker(tmp_path / "worker", manifest(), {})
+    _spec, status = a_job(worker)
+    worker.config["cpu_seconds"] = 10**400  # behind the worker's back
+    worker.config["wall_seconds"] = math.inf
+    assert worker.poll(status.job).costs == {}
+    worker.config["wall_seconds"] = 4
+    assert worker.poll(status.job).costs == {"wall_seconds": 4.0}
+
+
+def test_43_the_engine_document_states_the_rule_and_the_second_line():
+    text = " ".join((DOCS / "engine.md").read_text(encoding="utf-8").split())
+    for phrase in (
+        "**The settings and the platform are checked together.**",
+        "exactly, in rational arithmetic",
+        "at either end of its range or at its default",
+        "Settings are refused unless that is at most 10^15",
+        "about 1.8 million spans beyond the range",
+        "**A job whose costs cannot be computed fails; the call does not.**",
+        "no exception leaves `submit`, `lookup`, `poll` or `cancel`",
+        "in the same way on every call and in every later process",
+    ):
+        assert phrase in text, phrase
