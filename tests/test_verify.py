@@ -30,7 +30,7 @@ from pilot.canonical import canonical_bytes, digest, strict_loads
 from pilot.cli.main import EXIT_INVALID, EXIT_OK, EXIT_USAGE, main
 from pilot.contracts.evidence import inventory_digest, seal
 from pilot.controller.state import replay
-from support.graded import grade_campaign
+from support.graded import grade_campaign, simulated_artifacts
 from support.harness import GRID, Campaign, manifest, scripted, variant
 from support.sipath import Fake
 from support.sipath import manifest as sipath_manifest
@@ -525,6 +525,154 @@ def test_a_cost_the_carried_reports_do_not_give_is_named(bundle):
 def test_a_grade_may_leave_a_cost_out(bundle):
     regraded(bundle, lambda costs: costs.pop(0))
     assert bundle.check(False).integrity.status == OK
+
+
+def reverdicted(bundle, change, costs=None) -> tuple[int, str]:
+    """Change the first verdict and make everything that names it name the changed one.
+
+    The verdict is written under its new digest, the index lists it, the final
+    grade cites it, the chain is sealed again and the inventory taken anew:
+    what is left to find is what the changed verdict says.
+    """
+    listed = bundle.index["verdicts"][0]
+    record = strict_loads((bundle.bundle / listed["path"]).read_bytes())
+    change(record)
+    name = digest(record)
+    path = f"verdicts/{name.removeprefix('sha256:')}.json"
+    (bundle.bundle / listed["path"]).unlink()
+    (bundle.bundle / path).write_bytes(canonical_bytes(record))
+    events = bundle.events
+    graded = next(e["sequence"] for e in events if e["payload"].get("verdict") == listed["digest"])
+    payload = copy.deepcopy(events[graded]["payload"])
+    payload["verdict"] = name
+    if costs is not None:
+        costs(payload["costs"])
+    events[graded] = {**events[graded], "payload": payload}
+    events = rechained(events, graded)
+    bundle.write_events(events)
+
+    def update(index):
+        index["verdicts"][0] = {**index["verdicts"][0], "digest": name, "path": path}
+        index["ledger"]["head"] = events[-1]["digest"]
+
+    bundle.reindex(update)
+    return graded, path
+
+
+@pytest.fixture
+def eligible(tmp_path):
+    """The bundle of an L0 grade that made its candidate eligible, both reports carried."""
+    run = Campaign(tmp_path, manifest(), scripted(tmp_path / "s", [variant(0.6), STOP]))
+    run.run()
+    store = run.store()
+    try:
+        grade_campaign(store, artifact=simulated_artifacts(store))
+        done = export(store, tmp_path / "bundle", run.worker.artifact, at=AT)
+    finally:
+        store.close()
+    bundle = Exported(done.out, done.review)
+    assert bundle.check().verified
+    return bundle
+
+
+def asked_higher(record):
+    """An optional check is said to have been asked at L1; nothing reached above L0."""
+    (check,) = [c for c in record["checks"] if not c["required"]]
+    assert (check["requested"], check["achieved"]) == ("L0", "L0")
+    check["requested"] = "L1"
+    assert (record["level"], record["eligible"]) == ("L0", True)
+
+
+# Second early look at 0568f96, point E10: a request above L0 on one check switched the
+# comparison of every cost off.
+def test_a_request_above_l0_is_no_evidence_that_the_costs_were_measured_again(eligible):
+    def halved(costs):
+        costs[0]["candidate"] = costs[0]["candidate"] / 2
+
+    # The changed cost alone is found as the cost of an L0 grade.
+    graded = regraded(eligible, halved)
+    where = f"ledger.ndjson line {graded + 1} (event {graded}) /payload/costs/0"
+    failed(eligible.check(False), "integrity", where, "is not what the carried reports")
+    # With the request raised as well it is still not taken for a measurement of a rerun.
+    graded, _ = reverdicted(eligible, asked_higher)
+    report = eligible.check(False)
+    failed(report, "integrity", where, "cites no report of a rerun")
+    # The record kept outside the bundle shows the rewrite too.
+    assert eligible.check().anchor.status == FAILED
+
+
+def test_costs_of_a_grade_asked_above_l0_need_a_rerun_the_verdict_cites(eligible):
+    # The costs are the stored reports' own. What the verdict says of them is not: asked
+    # above L0, with no check that reached above it on a report of a rerun.
+    graded, _ = reverdicted(eligible, asked_higher)
+    where = f"ledger.ndjson line {graded + 1} (event {graded}) /payload/costs/0"
+    failed(eligible.check(False), "integrity", where, "cites no report of a rerun")
+
+
+# Second early look at 0568f96, point E11: a verdict was held to its candidate by the
+# attempt alone.
+def other_run(record):
+    record["candidate"]["run"] = record["candidate"]["run"] + "-other"
+
+
+def other_graph(record):
+    record["candidate"]["graph"] = record["candidate"]["graph"] + "-other"
+
+
+def other_artifact(record):
+    record["candidate"]["artifacts"][0]["bytes"] += 1
+
+
+def one_artifact_more(record):
+    first = record["candidate"]["artifacts"][0]
+    record["candidate"]["artifacts"].append({**first, "role": "def"})
+
+
+def one_artifact_less(record):
+    assert len(record["candidate"]["artifacts"]) > 1
+    record["candidate"]["artifacts"].pop()
+
+
+@pytest.mark.parametrize(
+    ("change", "member", "words"),
+    [
+        (other_run, "/candidate/run", "is not the run the carried job report"),
+        (other_graph, "/candidate/graph", "is not the graph the carried job report"),
+        (other_artifact, "/candidate/artifacts/0", "is not the artifact the carried job report"),
+        (one_artifact_more, "/candidate/artifacts/1", "is not the artifact the carried job"),
+    ],
+    ids=["run", "graph", "artifact", "one-more-artifact"],
+)
+def test_a_verdict_that_names_another_object_than_the_candidates_report_is_named(
+    eligible, change, member, words
+):
+    _, path = reverdicted(eligible, change)
+    report = eligible.check(False)
+    failed(report, "integrity", f"{path} {member}", words)
+    assert eligible.check().anchor.status == FAILED
+
+
+def test_a_verdict_of_files_that_are_kept_is_held_to_the_candidates_report_too(physical, tmp_path):
+    bundle = physical["full"].copy(tmp_path)
+    _, path = reverdicted(bundle, one_artifact_less)
+    where = f"{path} /candidate/artifacts"
+    failed(bundle.check(False), "integrity", where, "where the carried job report")
+
+
+def test_a_verdict_is_not_held_to_a_report_the_bundle_withholds(tmp_path):
+    run = Campaign(tmp_path, manifest(), scripted(tmp_path / "s", [variant(0.6), STOP]))
+    run.run()
+    store = run.store()
+    try:
+        grade_campaign(store)
+        kept = export(store, tmp_path / "bundle", run.worker.artifact, withhold=["job_report"])
+    finally:
+        store.close()
+    bundle = Exported(kept.out, kept.review, kept.redaction)
+    reverdicted(bundle, other_run)
+    # Nothing the bundle carries says otherwise; the record kept outside it does.
+    assert bundle.check(False).integrity.status == OK
+    assert bundle.check().anchor.status == FAILED
 
 
 def test_costs_are_not_compared_where_a_report_is_withheld(tmp_path):

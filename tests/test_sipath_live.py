@@ -8,9 +8,15 @@ SKY130 PDK. It runs about seven real jobs on GCD8, most of them only as far as
 placement, and takes a few minutes. ``PILOT_SIPATH_THREADS`` sets the thread
 count (default 4).
 
+One test runs a whole campaign on GCD8 with each command in a process of its
+own: three jobs through signoff, the final grade at level L1, which runs the
+nominated attempt's checks again, the export and the verification of the
+bundle. It takes about as long as the rest together.
+
 The last test is the IHP SG13G2 fixture: one job through signoff, under a
-minute, which needs the locked IHP-Open-PDK tree as well. ``-rP`` shows the
-line it prints: the wall time and what was measured.
+minute, which needs the locked IHP-Open-PDK tree as well, and the refusal to
+run that job's checks again. ``-rP`` shows the lines the two print: the wall
+times, the peak memory where SiPath reports it, and what was measured.
 """
 
 from __future__ import annotations
@@ -26,11 +32,16 @@ from pathlib import Path
 import pytest
 
 from conftest import ROOT
-from pilot.canonical import digest
-from pilot.contracts import check_record
+from pilot.bundle import INDEX
+from pilot.bundle.export import review_path
+from pilot.canonical import digest, strict_loads
+from pilot.contracts import check_record, qualify_verdict
 from pilot.controller.grade import cost
-from pilot.workers.base import JobSpec, report_problem
+from pilot.controller.state import replay
+from pilot.controller.store import CampaignStore
+from pilot.workers.base import JobSpec, WorkerError, report_problem
 from pilot.workers.sipath import SiPathWorker, jobs
+from support.harness import GRID
 
 PYTHON = os.environ.get("PILOT_SIPATH_PYTHON")
 THREADS = int(os.environ.get("PILOT_SIPATH_THREADS", "4"))
@@ -200,6 +211,127 @@ def test_a_killed_runner_leaves_nothing_running(tmp_path, built):
     assert not jobs.same_process(state["server"]["pid"], state["server"]["started"])
 
 
+# -- the final grade at level L1 ------------------------------------------------
+
+
+def pilot(*argv: str, timeout: float = 3600.0) -> tuple[subprocess.CompletedProcess, float]:
+    """The command in a process of its own, and how long it took."""
+    env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
+    started = time.monotonic()
+    done = subprocess.run(
+        [sys.executable, "-m", "pilot", *argv],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=timeout,
+        env=env,
+    )
+    return done, time.monotonic() - started
+
+
+def files(folder: Path) -> dict[str, tuple[int, int]]:
+    """Every file below a directory with its length and the time it was last written."""
+    return {
+        str(path.relative_to(folder)): (path.stat().st_size, path.stat().st_mtime_ns)
+        for path in sorted(folder.rglob("*"))
+        if path.is_file()
+    }
+
+
+def test_a_campaign_is_graded_at_l1_exported_and_verified(tmp_path, built):
+    manifest, settings = built
+    (tmp_path / "campaign.json").write_text(json.dumps(manifest))
+    (tmp_path / "worker.json").write_text(json.dumps(settings))
+    root, out = tmp_path / "campaign", tmp_path / "bundle"
+    policy = [sys.executable, str(GRID), "--name", "grid", "--points", "2", "--build", "0.1.0"]
+    ran, run_seconds = pilot(
+        "run",
+        str(tmp_path / "campaign.json"),
+        "--dir",
+        str(root),
+        "--worker",
+        "sipath",
+        "--worker-config",
+        str(tmp_path / "worker.json"),
+        "--",
+        *policy,
+    )
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+
+    kept = files(root / "worker" / "jobs")
+    graded, grade_seconds = pilot("grade", str(root), "--level", "L1")
+    assert graded.returncode == 0, graded.stdout + graded.stderr
+    assert "asked at L1, reached L1, eligible" in graded.stdout, graded.stdout
+    # The run the checks were made on again was only read, and nothing of the rerun stays.
+    assert files(root / "worker" / "jobs") == kept
+    assert list((root / "worker" / "regrades").iterdir()) == []
+
+    store = CampaignStore.open(root)
+    try:
+        state = replay(store.events())
+        nominated = state.nomination["attempt"]
+        stored = store.get_record(state.attempts[nominated].report)
+        payload = state.final_grades["development"]
+        verdict = store.get_record(payload["verdict"])
+        rerun = store.get_record(verdict["checks"][0]["evidence"][0])
+        signoff = json.loads(
+            store.get_bytes(next(c for c in verdict["checks"] if c["name"] == "drc")["evidence"][1])
+        )
+    finally:
+        store.close()
+    assert qualify_verdict(verdict, manifest) == []
+    assert (verdict["level"], verdict["eligible"], verdict["score"]) == ("L1", True, None)
+    assert [check["name"] for check in verdict["checks"]] == [
+        check["name"] for check in manifest["task"]["checks"]
+    ]
+    for check in verdict["checks"]:
+        assert (check["requested"], check["achieved"], check["status"]) == ("L1", "L1", "pass")
+    engines = {check["name"]: check.get("engine") for check in verdict["checks"]}
+    assert engines["drc"] == engines["lvs"] == engines["density"] == "KLayout"
+    assert engines["setup"] == engines["hold"] == "OpenSTA"
+    assert signoff["verification_scope"]["drc"]["engine"] == "KLayout"
+    # The rerun was made on the candidate's own layout and netlist.
+    assert check_record(rerun, "pilot.job-report/v1") == []
+    ours = {item["role"]: item["digest"] for item in stored["artifacts"]}
+    theirs = {item["role"]: item["digest"] for item in rerun["artifacts"]}
+    assert (theirs["def"], theirs["netlist"]) == (ours["def"], ours["netlist"])
+    # What it measured again is what the search measured: the tools are deterministic here.
+    objective = manifest["measurement"]["objective"]["costs"]
+    assert [cost(rerun, wanted) for wanted in objective] == [
+        cost(stored, wanted) for wanted in objective
+    ]
+    assert [entry["candidate"] for entry in payload["costs"]] == [
+        cost(rerun, wanted) for wanted in objective
+    ]
+    home = str(Path.home())
+    assert str(tmp_path) not in json.dumps(signoff) and home not in json.dumps(signoff)
+
+    exported, _ = pilot("export", "--dir", str(root), "--out", str(out))
+    assert exported.returncode == 0, exported.stdout + exported.stderr
+    index = strict_loads((out / INDEX).read_bytes())
+    (entry,) = index["verdicts"]
+    qualified, _ = pilot(
+        "qualify", str(out / entry["path"]), "--campaign", str(out / "manifest.json")
+    )
+    assert qualified.returncode == 0, qualified.stdout + qualified.stderr
+    checked, verify_seconds = pilot(
+        "verify", str(out), "--review", str(review_path(out)), "--format", "json"
+    )
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    report = json.loads(checked.stdout)
+    assert {report[part]["status"] for part in ("integrity", "anchor", "evidence")} == {"ok"}
+
+    # Asked again at another level, the scope keeps the grade it has.
+    again, _ = pilot("grade", str(root), "--level", "L0")
+    assert again.returncode == 2 and "a scope is graded once" in again.stderr
+    rerun_line = next(line for line in graded.stdout.splitlines() if line.startswith("rerun"))
+    print(
+        f"gcd8 campaign at {THREADS} threads: run {run_seconds:.1f} s (3 jobs), grade at L1 "
+        f"{grade_seconds:.1f} s, verify {verify_seconds:.1f} s, nominated {nominated}; "
+        f"{rerun_line}"
+    )
+
+
 # -- IHP SG13G2 ----------------------------------------------------------------
 
 
@@ -241,7 +373,18 @@ def test_the_ihp_fixture_is_built_and_its_baseline_passes_signoff(tmp_path):
     assert set(slack) == {"tt_nom", "ss_nom", "ff_nom"} and min(slack.values()) > 0
     assert {a["role"] for a in report["artifacts"]} >= {"gds", "def", "netlist", "spef", "graph"}
     tool = next(m["value"] for m in report["measurements"] if m["name"] == "tool_seconds")
+
+    # The checks of a run on this PDK cannot be run again on its stored layout: SiPath
+    # records rule deck files as inputs it could not verify and forks no such run. The
+    # worker says so without running anything, and a regrade that is asked for all the
+    # same is refused and leaves nothing.
+    refusal = w.regrade_refusal("base.0", report, "L1")
+    assert refusal is not None and "rule deck file" in refusal and "not verified" in refusal
+    assert str(tmp_path) not in refusal and str(Path.home()) not in refusal
+    with pytest.raises(WorkerError, match="not verified"):
+        w.regrade("base.0", report, "L1")
+    assert not (tmp_path / "worker" / "regrades").exists()
     print(
         f"ihp add8 baseline: wall {wall:.1f} s, tool {tool:.1f} s, threads {THREADS}, "
-        f"costs {costs}, setup slack {slack}, checks {stated}"
+        f"costs {costs}, setup slack {slack}, checks {stated}; no regrade: {refusal}"
     )

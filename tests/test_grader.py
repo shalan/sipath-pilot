@@ -627,3 +627,230 @@ def test_run_grade_qualify_export_and_verify_each_in_a_process_of_its_own(tmp_pa
     assert checked.returncode == EXIT_OK, checked.stdout + checked.stderr
     report = json.loads(checked.stdout)
     assert {report[part]["status"] for part in ("integrity", "anchor", "evidence")} == {OK}
+
+
+# -- second early look at 0568f96: E7, E8, E9, E12 ------------------------------------
+
+
+def other_revision(monkeypatch) -> None:
+    """Make this build one of the next contract revision, as another build would be."""
+    from pilot.contracts import registry
+
+    ours = registry.contract_identity()
+    other = {"revision": ours["revision"] + 1, "digest": "sha256:" + "0" * 64}
+    monkeypatch.setattr(registry, "contract_identity", lambda: other)
+
+
+# E7: a grade appends to the ledger, and a ledger is extended under its own revision only.
+def test_a_ledger_of_another_contract_revision_is_not_graded(run, store, monkeypatch):
+    count, before = store.count, objects(run)
+    other_revision(monkeypatch)
+    with pytest.raises(GradeError, match="written under contract revision") as refused:
+        grade(store, simulated_artifacts(store), "development", at=AT)
+    assert not refused.value.usage and "will not extend it" in str(refused.value)
+    assert store.count == count and objects(run) == before
+    monkeypatch.undo()
+    assert grade(store, simulated_artifacts(store), "development", at=AT).appended
+
+
+def test_the_command_does_not_grade_a_ledger_of_another_revision(tmp_path, capsys, monkeypatch):
+    root = started(tmp_path)
+    count = count_of(root)
+    other_revision(monkeypatch)
+    capsys.readouterr()
+    assert main(["grade", str(root)]) == EXIT_INVALID
+    said = capsys.readouterr()
+    assert "written under contract revision" in said.err and "Nothing was written" in said.err
+    assert said.out == "" and count_of(root) == count
+
+
+def count_of(root: Path) -> int:
+    store = CampaignStore.open(root)
+    try:
+        return store.count
+    finally:
+        store.close()
+
+
+# E8: a file that could not be read is not a file that is not kept.
+def flaky(monkeypatch, path: Path, times: int = 1) -> list[Path]:
+    """Make the next ``times`` reads of ``path`` fail as a device that did not answer."""
+    import errno
+
+    failed: list[Path] = []
+    read = Path.read_bytes
+
+    def read_bytes(self):
+        if self == path and len(failed) < times:
+            failed.append(self)
+            raise OSError(errno.EIO, "Input/output error")
+        return read(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    return failed
+
+
+def kept_file(root: Path, item: dict) -> Path:
+    hexa = item["digest"].removeprefix("sha256:")
+    return root / "worker" / "artifacts" / "sha256" / hexa[:2] / hexa
+
+
+def test_an_artifact_that_could_not_be_read_leaves_the_scope_ungraded(tmp_path, monkeypatch):
+    run = SiPathCampaign(tmp_path, Fake(tmp_path / "fake"), sipath_manifest(), points=2)
+    run.run()
+    store = run.store()
+    try:
+        _, report, _ = reports(store)
+        gds = next(item for item in report["artifacts"] if item["role"] == "gds")
+        count, before = store.count, objects(run)
+        worker = run.new_worker()
+
+        failed = flaky(monkeypatch, kept_file(tmp_path, gds))
+        with pytest.raises(GradeError, match="could not be read") as fault:
+            grade(store, worker.artifact, "development", at=AT)
+        assert failed and not fault.value.usage
+        assert "gds artifact" in str(fault.value) and "Input/output error" in str(fault.value)
+        assert "development scope is not graded" in str(fault.value)
+        assert store.count == count and objects(run) == before
+        assert replay(store.events()).final_grades == {}
+
+        # The next read gives the bytes, and the grade is the one of a healthy campaign.
+        done = grade(store, worker.artifact, "development", at=LATER)
+        assert done.appended and done.unusable == () and done.payload["eligible"] is True
+
+        # An export is held to the same: the artifact is not declared withheld for a fault.
+        out = tmp_path / "bundle"
+        failed = flaky(monkeypatch, kept_file(tmp_path, gds))
+        count = store.count
+        with pytest.raises(Exception, match="could not be read") as fault:
+            export(store, out, worker.artifact, at=LATER)
+        assert failed and type(fault.value).__name__ == "ExportError" and not fault.value.usage
+        assert store.count == count and not out.exists() and not review_path(out).exists()
+        bundle = export(store, out, worker.artifact, at=LATER)
+        entry = next(e for e in bundle.index["artifacts"] if e["digest"] == gds["digest"])
+        assert "path" in entry and "withheld" not in entry
+        assert verify(bundle.out, bundle.review.read_bytes()).full_audit
+    finally:
+        store.close()
+
+
+def test_the_command_fails_on_an_artifact_it_could_not_read_and_grades_on_the_retry(
+    tmp_path, capsys, monkeypatch
+):
+    from test_regrade import started as started_on_sipath
+
+    root = started_on_sipath(tmp_path, Fake(tmp_path / "fake"))
+    store = CampaignStore.open(root)
+    try:
+        _, report, _ = reports(store)
+        count = store.count
+    finally:
+        store.close()
+    gds = next(item for item in report["artifacts"] if item["role"] == "gds")
+    capsys.readouterr()
+    flaky(monkeypatch, kept_file(root, gds))
+    assert main(["grade", str(root), "--level", "L0"]) == EXIT_INVALID
+    said = capsys.readouterr()
+    assert "could not be read" in said.err and said.out == ""
+    assert count_of(root) == count
+    assert main(["grade", str(root), "--level", "L0"]) == EXIT_OK
+    assert "reached L0, eligible" in capsys.readouterr().out
+
+
+def test_the_artifact_store_tells_a_file_that_is_not_kept_from_one_it_could_not_read(
+    tmp_path, monkeypatch
+):
+    from pilot.workers.base import WorkerError
+    from pilot.workers.sipath.artifacts import read
+
+    content = b"layout\n"
+    name = digest_bytes(content)
+    hexa = name.removeprefix("sha256:")
+    assert read(tmp_path, name) is None and read(tmp_path, "sha256:zz") is None
+    (tmp_path / hexa[:2]).mkdir()
+    path = tmp_path / hexa[:2] / hexa
+    path.write_bytes(content)
+    assert read(tmp_path, name) == content
+    flaky(monkeypatch, path)
+    with pytest.raises(WorkerError, match="is kept and could not be read") as fault:
+        read(tmp_path, name)
+    assert fault.value.transient and str(tmp_path) not in str(fault.value)
+    assert read(tmp_path, name) == content
+    # A directory in the file's place is not an absent file either.
+    path.unlink()
+    path.mkdir()
+    with pytest.raises(WorkerError):
+        read(tmp_path, name)
+
+
+# E9: the second grade is refused on entry, for as long as the first command is at work.
+@pytest.mark.parametrize("paused", ["_verdict", "_say"], ids=["in-a-scope", "between-scopes"])
+def test_a_second_grade_is_refused_while_the_first_command_is_at_work(
+    tmp_path, capsys, monkeypatch, paused
+):
+    import threading
+
+    from pilot.cli import grading
+    from pilot.evaluation import grader
+
+    root = started(tmp_path)
+    count = count_of(root)
+    entered, release, outcome = threading.Event(), threading.Event(), {}
+    module = grader if paused == "_verdict" else grading
+    original = getattr(module, paused)
+
+    def waits(*args, **kwargs):
+        first = threading.current_thread() is thread and not entered.is_set()
+        if first:
+            entered.set()
+            assert release.wait(60)
+        return original(*args, **kwargs)
+
+    def first_command():
+        outcome["status"] = main(["grade", str(root)])
+
+    monkeypatch.setattr(module, paused, waits)
+    thread = threading.Thread(target=first_command)
+    thread.start()
+    try:
+        assert entered.wait(60)
+        held_at = count_of(root)
+        capsys.readouterr()
+        for scope in ("development", "final"):
+            assert main(["grade", str(root), "--scope", scope]) == 4
+            said = capsys.readouterr()
+            assert "another grade or export is at work" in said.err and said.out == ""
+        assert main(["export", "--dir", str(root), "--out", str(tmp_path / "bundle")]) == 4
+        # The second command read nothing and wrote nothing.
+        assert count_of(root) == held_at and not (tmp_path / "bundle").exists()
+    finally:
+        release.set()
+        thread.join(60)
+    # The first command was not disturbed: it graded both scopes.
+    assert outcome == {"status": EXIT_OK} and count_of(root) == count + 2
+
+
+# E12: a verdict that could not be written is an error of the command, not a traceback.
+def test_a_verdict_that_could_not_be_written_is_told_and_the_retry_grades(
+    tmp_path, capsys, monkeypatch
+):
+    import errno
+    import tempfile
+
+    root = started(tmp_path)
+    count = count_of(root)
+
+    def full(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    capsys.readouterr()
+    with monkeypatch.context() as patch:
+        patch.setattr(tempfile, "mkstemp", full)
+        assert main(["grade", str(root), "--scope", "final"]) == EXIT_INVALID
+    said = capsys.readouterr()
+    assert "the verdict of the final scope could not be written" in said.err
+    assert "No space left on device" in said.err and "can be run again" in said.err
+    assert "Traceback" not in said.err and said.out == ""
+    assert count_of(root) == count
+    assert main(["grade", str(root), "--scope", "final"]) == EXIT_OK
+    assert count_of(root) == count + 1

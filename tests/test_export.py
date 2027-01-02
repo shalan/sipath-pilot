@@ -813,3 +813,23 @@ def test_the_command_refuses_what_it_cannot_export(tmp_path, capsys):
     (root / "run.json").unlink()
     assert main(["export", "--dir", str(root), "--out", str(out)]) == EXIT_USAGE
     assert "run.json" in capsys.readouterr().err
+
+
+# Second early look at 0568f96, point E7: an export appends an event, and a ledger is
+# extended under the contract revision it was frozen under and no other.
+def test_a_ledger_of_another_contract_revision_is_not_exported(run, store, tmp_path, monkeypatch):
+    from pilot.contracts import registry
+
+    out = tmp_path / "bundle"
+    count = store.count
+    ours = registry.contract_identity()
+    other = {"revision": ours["revision"] + 1, "digest": "sha256:" + "0" * 64}
+    monkeypatch.setattr(registry, "contract_identity", lambda: other)
+    with pytest.raises(ExportError, match="written under contract revision") as refused:
+        export(store, out, run.worker.artifact, at=AT)
+    assert not refused.value.usage and "Nothing was written" in str(refused.value)
+    # Neither the campaign nor the destination was touched.
+    assert store.count == count and not out.exists() and not review_path(out).exists()
+    assert staged(tmp_path) == []
+    monkeypatch.undo()
+    assert export(store, out, run.worker.artifact, at=AT).out == out
