@@ -63,6 +63,7 @@ from pilot.canonical import digest
 from pilot.contracts import check_record
 from pilot.evaluation.calibrate import binding_problems
 from pilot.workers.sipath import SiPathWorker
+from pilot.workers.sipath.binding import files_digest
 
 MODE = "func"
 KNOBS = [
@@ -80,8 +81,12 @@ def sha256_file(path: Path) -> str:
 
 
 def sha256_files(root: Path, names: list[str]) -> str:
-    """One digest for a set of files: the digest of their names and digests."""
-    return digest({name: sha256_file(root / name) for name in sorted(names)})
+    """One digest for a set of files: the digest of their names and digests.
+
+    The worker holds the profile to this form at its probe, with the names
+    the worker's settings give it (``platform_files``).
+    """
+    return files_digest({name: sha256_file(root / name) for name in sorted(names)})
 
 
 def sipath_package(python: str) -> tuple[Path, dict[str, Any]]:
@@ -292,6 +297,12 @@ def main(
         "design": design,
         "threads": args.threads,
         "mode": MODE,
+        # Which files the profile's set digests are of. The worker's probe holds
+        # the profile to what SiPath read of them.
+        "platform_files": {
+            "libraries": {table["library"]: table["libraries"]},
+            "rules": table["rules"],
+        },
         "env": {"PDK_ROOT": str(pdk_root)},
     }
     if args.pythonpath:

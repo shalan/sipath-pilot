@@ -204,9 +204,14 @@ def test_the_ihp_manifest_states_the_platform_as_installed(installed, add8):
         "design": "ihp_add8",
         "threads": THREADS,
         "mode": "func",
+        # The files the profile's set digests are of, for the worker's probe to hold.
+        "platform_files": {
+            "libraries": {"sg13g2_stdcell": ihp.PLATFORM["libraries"]},
+            "rules": ihp.PLATFORM["rules"],
+        },
         "env": {"PDK_ROOT": str(installed["pdk_root"])},
     }
-    assert record["execution"]["runtimes"]["pdk"].startswith("ihp-sg13g2@")
+    assert record["execution"]["runtimes"]["pdk"] == f"ihp-sg13g2@{installation.IHP_RELEASE}"
 
 
 def test_the_ihp_task_ranks_area_and_wirelength_and_requires_no_equivalence(installed, add8):

@@ -121,6 +121,13 @@ def package(root: Path) -> Path:
 
 def interpreter(root: Path, fake: Fake) -> Path:
     """A script that runs this Python with the pretend package and the stand-in's scenario."""
+    # The stand-in reads the installed trees as SiPath does: the decks the
+    # package keeps, and each PDK at the release the lock names.
+    fake.defaults.update(
+        package=str(root / "sipath"),
+        releases={"sky130A": SKY130_RELEASE, "ihp-sg13g2": IHP_RELEASE},
+    )
+    fake.set(**{k: v for k, v in fake.scenario.items() if k != "log" and k not in fake.defaults})
     path = root / "python"
     settings = f"PYTHONPATH={shlex.quote(str(root))} FAKE_SIPATH={shlex.quote(str(fake.path))}"
     path.write_text(f'#!/bin/sh\n{settings} exec {shlex.quote(sys.executable)} "$@"\n')

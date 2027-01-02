@@ -18,12 +18,13 @@ from typing import Any
 from pilot.canonical import FormatError, digest, strict_loads
 from pilot.conformance import run_conformance
 from pilot.contracts import check_record
+from pilot.contracts.manifest import execution_mismatch
 from pilot.controller.clock import MAX_POLL_SECONDS, interval_problem
 from pilot.controller.engine import Engine, EngineError, PreflightFailed, freeze, unmetered_limit
 from pilot.controller.state import LedgerError, State, replay
 from pilot.controller.store import LEDGER_FILE, CampaignStore, StoreError
 from pilot.evaluation import calibrate
-from pilot.workers.base import SettingsError, Worker, WorkerError
+from pilot.workers.base import NotThisCampaign, SettingsError, Worker, WorkerError
 from pilot.workers.sim import SimWorker
 from pilot.workers.sipath import SiPathWorker
 
@@ -218,16 +219,21 @@ def _run(args: argparse.Namespace) -> int:
     saved, problem = _as_saved(binding)
     if problem:
         return _fail(problem, EXIT_USAGE)
-    report = None
-    if args.calibration:
-        report, fault = _calibration(Path(args.calibration), manifest, args.worker, config)
-        if fault:
-            return _fail(f"{args.calibration}: {fault}", EXIT_PREFLIGHT)
-    elif args.worker != "sim" and manifest["task"]["tolerance_report"] is not None:
+    if (
+        not args.calibration
+        and args.worker != "sim"
+        and manifest["task"]["tolerance_report"] is not None
+    ):
         # A tolerance nobody can check is a claim. With a real tool it must be shown.
         return _fail(
             "the task cites a tolerance report; give it with --calibration", EXIT_PREFLIGHT
         )
+    # With a real tool, the worker is asked before anything exists whether it
+    # can run this campaign: its probe holds the design and the platform to
+    # the manifest, and its environment must be the one the manifest declares.
+    report, refusal = _admission(args.calibration, manifest, args.worker, config)
+    if refusal:
+        return _fail(refusal, EXIT_PREFLIGHT)
     if report is not None:
         # So that a later resume knows a report belongs to this campaign,
         # whatever worker it runs on and whatever is left in the directory.
@@ -510,25 +516,82 @@ def _setup_fault(
     return "; ".join(calibrate.binding_problems(manifest, report, kind, setup)) or None
 
 
-def _calibration(
-    path: Path, manifest: dict[str, Any], worker: str, config: Any
-) -> tuple[dict[str, Any] | None, str | None]:
-    """Whether a report can stand behind a campaign, told before the campaign exists.
+def _unadmitted(manifest: dict[str, Any], worker: Worker) -> str | None:
+    """Why a worker that runs a real tool cannot run this campaign. None if it can.
 
-    A worker is made in a directory of its own, which is removed again, and
-    asked for its setup. This is the early refusal that leaves nothing
-    behind. It does not admit the campaign: the worker that runs it is held
-    to the report again when it is made.
+    The worker is asked for its environment, which for SiPath takes its probe
+    run: the probe refuses a design source that is not the task's and a
+    platform that is not the manifest's, in name, release or content. What the
+    worker then states must be what the manifest declares: the tool image,
+    SiPath's version and code, the PDK and its release, the threads and the
+    architecture. The members that differ are
+    named, and no value of either side is repeated.
+
+    Only what shows that no run here could be the manifest's is refused. A
+    worker that could not be asked (a server that does not start, a design it
+    does not find) is a fault of the run: the campaign is created, the fault
+    is told where the run meets it, and the campaign can be resumed.
     """
-    report, fault = _report(path, manifest, worker)
-    if report is None or fault:
-        return report, fault
+    try:
+        effective = worker.environment()
+    except NotThisCampaign as exc:
+        return f"refused: the worker cannot run this campaign: {exc}. Nothing was created"
+    except WorkerError:
+        return None
+    mismatch = execution_mismatch(manifest["execution"], effective)
+    if mismatch:
+        return (
+            "refused: the worker's environment is not the one the manifest declares. It "
+            f"differs in {', '.join(mismatch)}. Nothing was created"
+        )
+    return None
+
+
+def _admission(
+    calibration: str | None, manifest: dict[str, Any], worker: str, config: Any
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Whether a campaign can start on this worker, told before the campaign exists.
+
+    Returns the calibration report, if one was given, and why the campaign
+    is refused, if it is. A worker is made in a directory of its own, which
+    is removed again. With a real tool it is asked whether it can run the
+    campaign at all (``_unadmitted``); with a report it is asked for its
+    setup, which the report must have been measured with. This is the early
+    refusal that leaves nothing behind. It does not admit the campaign: the
+    worker that runs it is held to all of it again when it is made.
+
+    The simulation runs nothing and states the environment its manifest
+    declares unless it is set up to state another, which is then recorded as
+    the preflight of the campaign. It is not asked here.
+    """
+    report = None
+    if calibration:
+        report, fault = _report(Path(calibration), manifest, worker)
+        if report is None or fault:
+            return report, f"{calibration}: {fault}"
+    elif worker == "sim":
+        return None, None
     try:
         with tempfile.TemporaryDirectory() as scratch:
             made = WORKERS[worker](Path(scratch) / "worker", manifest, config)
-            return report, _setup_fault(manifest, report, worker, made)
+            if worker != "sim":
+                refusal = _unadmitted(manifest, made)
+                if refusal:
+                    return report, refusal
+            if report is not None:
+                fault = _setup_fault(manifest, report, worker, made)
+                if fault:
+                    return report, f"{calibration}: {fault}"
     except (ValueError, TypeError, OSError) as exc:
-        return report, f"what the worker's results depend on could not be established: {exc}"
+        if report is None:
+            return None, (
+                "refused: whether the worker can run this campaign could not be established: "
+                f"{_unusable(exc)}. Nothing was created"
+            )
+        return report, (
+            f"{calibration}: what the worker's results depend on could not be established: {exc}"
+        )
+    return report, None
 
 
 def _write_whole(path: Path, text: str) -> None:
@@ -583,6 +646,7 @@ def _calibrate(args: argparse.Namespace) -> int:
             problems.append(str(exc))
     if args.out and not out.parent.is_dir():
         problems.append(f"--out: the directory {out.parent} does not exist")
+    refused = None
     if not problems:
         try:
             with tempfile.TemporaryDirectory() as scratch:
@@ -596,8 +660,24 @@ def _calibrate(args: argparse.Namespace) -> int:
                             "empty), so a seed range cannot be measured"
                         )
                         break
+                    if args.worker != "sim" and count == declared:
+                        # With a real tool, the worker is asked before a directory
+                        # exists whether what it resolves is the manifest's platform.
+                        # Any other fault is told by the run that meets it.
+                        try:
+                            tried.environment()
+                        except NotThisCampaign as exc:
+                            refused = str(exc)
+                            break
+                        except WorkerError:
+                            pass
         except (ValueError, TypeError) as exc:
             problems.append(f"the worker's settings cannot be used: {_unusable(exc)}")
+    if refused is not None and not problems:
+        return _fail(
+            f"refused: the worker cannot run this manifest: {refused}. Nothing was created",
+            EXIT_PREFLIGHT,
+        )
     if problems or plan is None:
         return _fail("cannot calibrate: " + "; ".join(problems), EXIT_USAGE)
 

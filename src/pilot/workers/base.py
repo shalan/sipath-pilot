@@ -40,6 +40,20 @@ class WorkerError(Exception):
         self.transient = transient
 
 
+class NotThisCampaign(WorkerError):
+    """What the worker resolves is not what the manifest states.
+
+    The worker reached its tool, and the tool's own record shows another
+    design source, another platform, or another content of one, than the
+    campaign declares. Asking again gives the same answer, and no run of the
+    campaign could be attributed to its manifest. A campaign that does not
+    exist yet is not created for it.
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, transient=False)
+
+
 class SettingsError(ValueError):
     """The worker's settings cannot be used.
 
