@@ -80,7 +80,7 @@ The digest of the frozen campaign manifest identifies the campaign. Every ledger
 - A contract name ends in its major version, such as `/v1`. A reader refuses a name it does not know.
 - Any change that a strict reader could notice is a new major version: a new member, a new enum value or a tighter rule. There are no minor versions, because unknown members are refused.
 - The policy wire protocol has its own version, `pilot.policy/v1`. The controller offers versions in `hello`; the policy picks one in `ready`.
-- **The v1 contracts are provisional until the Phase A acceptance report.** PRs A2 to A4 may amend them without a version change. After acceptance they are frozen.
+- **The v1 contracts are provisional through Phase B.** PRs A2 to A4 amended them without a version change, and Phase B does so again for the records it adds. They are frozen at Phase B's report at the earliest ([contract status](phase-a-acceptance.md#contract-status)).
 
 ### Revisions while v1 is provisional
 
@@ -216,7 +216,7 @@ While v1 is provisional a revision may change or remove what an earlier one allo
 - A record is valid or invalid under one revision. The examples in this repository are regenerated for the current one; three examples of revision 1 are not valid under revision 2 and later, and every campaign and result example of revision 3 needs the members added in revision 4.
 - A ledger states the revision it was written under in its first event. It can always be read, and its chain verified, by any build. It can be replayed and continued only by a build of the same revision; another build refuses and appends nothing.
 - A bundle states the revision of the records it carries, so a reader knows which rules to hold them to.
-- Once v1 is frozen at the Phase A acceptance report, a change that is not additive requires `v2`, and the rules under [Versioning](#versioning) apply.
+- Once v1 is frozen, which is at Phase B's report at the earliest, a change that is not additive requires `v2`, and the rules under [Versioning](#versioning) apply.
 
 ## Campaign manifest
 
@@ -674,7 +674,7 @@ The plan leaves these open. Each is a choice to review, and each can still chang
 - **`remaining` is checked by the controller, not the schema.** That an optional budget's member is present exactly when the task sets it is enforced by the controller that writes the observation, and by a test of it.
 - **The bundle verifier covers what the exporter writes.** `pilot verify` checks a bundle on disk ([`docs/bundle.md`](bundle.md)). It verifies full intervals of the contract revision it was built with, and it does not check a field a redaction record replaces: the contract allows a segment and a replaced field, and nothing writes either yet.
 - **One ledger payload is still open:** `charge`, which no component writes yet. `final_grade` and `export` are defined in revision 7.
-- **The grader is L0.** `pilot grade` recomputes a verdict from the stored reports and holds the candidate's artifacts to their digests. It reruns nothing, so no verdict it writes carries a score, and the `score` of a verdict is so far written by the examples only. The costs of a grade whose checks were asked above L0 are not compared with anything by `pilot verify`.
+- **The grader reaches L1 where the worker can run checks again, and no further.** `pilot grade` writes an L0 verdict from the stored reports, or an L1 verdict when the SiPath worker has run the nominated attempt's checks again on the stored layout ([`docs/grader.md`](grader.md)). A `score` is written only for an eligible L1 verdict of a task with a tolerance report and one cost each of energy, performance and area. L2, a second engine, is not implemented. On IHP SG13G2 the worker cannot run checks again, so every verdict there is L0.
 - **The calibration binding is checked by the command, not recorded in the ledger.** `pilot run --calibration` and `pilot resume` check the report against the manifest and keep a copy in the campaign directory. The ledger has no event for it. With the simulated worker the check is optional.
 - **A calibration report is checked against the samples it lists, not against the runs behind them.** Validation recomputes every gain, range, resolution and tolerance from the measurements each listed run carries, and refuses a report that states anything else. It does not open the job reports and artifacts those measurements were taken from. Verifying that evidence independently belongs to the grader of A4; the L0 grader does not open a calibration report.
 - **A platform profile is built, not stored.** `benchmarks/sky130.py` produces the SKY130 profile from the installed PDK tree, so its digests are those of the files a run reads. `benchmarks/ihp.py` does the same for IHP SG13G2 from PR A4. The profile in the examples still has placeholder digests.
