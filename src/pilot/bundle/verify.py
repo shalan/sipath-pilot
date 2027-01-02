@@ -371,8 +371,55 @@ def _integrity(root: Path, index: dict[str, Any]) -> _Held:
         name = found.relative_to(root).as_posix()
         if name not in listed:
             raise _Bad(name, "is in the bundle and not listed in the index")
+    _candidate(root, index, state, nominated, verdicts)
     _costs(root, index, manifest, state, events, verdicts)
     return _Held(root, index, events, verdicts, len(listed))
+
+
+def _candidate(
+    root: Path,
+    index: dict[str, Any],
+    state: State,
+    nominated: str,
+    verdicts: dict[str, tuple[str, dict[str, Any]]],
+) -> None:
+    """Hold what each verdict says its candidate is to the candidate's carried job report.
+
+    A verdict names its candidate by attempt, run, attempt graph and
+    artifacts. The grader takes the last three from the job report the ledger
+    records for the nominated attempt, at every level, so a verdict that
+    names another run, graph or artifact grades something else under the
+    candidate's name.
+    """
+    name = state.attempts[nominated].report
+    path = next(
+        (e["path"] for e in index["artifacts"] if e["digest"] == name and "path" in e), None
+    )
+    if path is None:
+        return  # The report is withheld: declared, unverified, and counted as such.
+    report = _parse(_read(root, path), path)
+    _first(check_record(report, "pilot.job-report/v1"), path)
+    for where, verdict in verdicts.values():
+        stated = verdict["candidate"]
+        for member in ("run", "graph"):
+            if stated[member] != report[member]:
+                raise _Bad(
+                    f"{where} /candidate/{member}",
+                    f"is not the {member} the carried job report of the candidate states",
+                )
+        ours, theirs = stated["artifacts"], report["artifacts"]
+        for number, item in enumerate(ours):
+            if number >= len(theirs) or item != theirs[number]:
+                raise _Bad(
+                    f"{where} /candidate/artifacts/{number}",
+                    "is not the artifact the carried job report of the candidate names there",
+                )
+        if len(ours) != len(theirs):
+            raise _Bad(
+                f"{where} /candidate/artifacts",
+                f"names {len(ours)} artifacts where the carried job report of the candidate "
+                f"names {len(theirs)}",
+            )
 
 
 def _costs(
@@ -427,6 +474,15 @@ def _costs(
                 "the carried report of the baseline and a report of the rerun that the "
                 "verdict cites"
             )
+            if event["payload"]["costs"] and not measured:
+                # Asked above L0, and no check reached above it on a report of a rerun:
+                # nothing says these costs were measured again, and they are not taken
+                # as if they had been.
+                raise _Bad(
+                    f"{where} /payload/costs/0",
+                    "is a cost of a grade asked above L0 whose verdict cites no report of a "
+                    "rerun for a check that reached above L0",
+                )
         given = []
         for wanted in manifest["measurement"]["objective"]["costs"]:
             before = cost(baseline, wanted)
