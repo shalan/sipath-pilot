@@ -35,7 +35,10 @@ of, its fault is one this version accepts and the fault of its attempt, and
 its counts are ones it can have reached. Any other job, and a job whose
 costs cannot be computed, is answered for as failed with
 ``infrastructure.tool_error``, and its file is left as it was found: see
-``SimWorker._status``.
+``SimWorker._status``. Such a file does not decide how its job ended
+either (``_ended_as_saved``). A report is made from the canonical form of
+the record (``_canonical``), so it does not depend on how a file spells a
+number.
 """
 
 from __future__ import annotations
@@ -312,10 +315,10 @@ def _record_problem(job: Mapping[str, Any], fault: Mapping[str, Any] | None) -> 
         same = digest(record) == job["spec"]
     except (ValueError, TypeError, RecursionError):
         same = False
-    deliberate = fault is not None and fault["kind"] == "corrupt" and job["spec"] == ANOTHER
+    deliberate = fault is not None and fault.get("kind") == "corrupt" and job["spec"] == ANOTHER
     if not (same or deliberate):
         return '"record" is not the record of the specification the job was started with'
-    if fault is not None and fault["attempt"] != record.get("attempt"):
+    if fault is not None and fault.get("attempt") != record.get("attempt"):
         return '"fault" is the fault of another attempt'
     return None
 
@@ -331,7 +334,7 @@ def _count_problem(job: Mapping[str, Any], fault: Mapping[str, Any] | None) -> s
     is cancelled by the poll that takes it to zero or, when it started at
     zero, to -1.
     """
-    kind = fault["kind"] if fault is not None else None
+    kind = fault.get("kind") if fault is not None else None
     if "cancel_requested" in job and job["cancel_requested"] is not True:
         return '"cancel_requested" must be true where it is stated'
     for name, writer, default in OCCURRENCES:
@@ -339,19 +342,55 @@ def _count_problem(job: Mapping[str, Any], fault: Mapping[str, Any] | None) -> s
             continue
         times = fault.get("times", default) if kind == writer else None
         seen = job[name]
-        if times is None or not _count_of(seen, least=0) or 0 <= times < seen:
+        if not _count_of(times, least=-1) or not _count_of(seen, least=0) or 0 <= times < seen:
             return f'"{name}" is not a count this job can have reached'
     if "stopping" in job:
         polls = fault.get("polls", 2) if kind == "cancel_slow" else None
         left = job["stopping"]
         asked = job.get("cancel_requested") is True
-        if polls is None or not asked or not _count_of(left, least=-1):
+        if not _count_of(polls, least=0) or not asked or not _count_of(left, least=-1):
             return '"stopping" is not a count this job can have reached'
         waiting = job["state"] == "running" and (left == polls == 0 or 1 <= left <= polls)
         stopped = job["state"] == "cancelled" and left == (0 if polls else -1)
         if not (waiting or stopped):
             return '"stopping" is not a count this job can have reached'
     return None
+
+
+def _shape_problem(job: Mapping[str, Any]) -> str | None:
+    """Why a saved job is not in the form the worker writes. None if it is."""
+    if getattr(job, "repeated", False):
+        return "the file repeats a key"
+    if not _count_of(job.get("polls"), least=0):
+        return '"polls" must be a whole number of at least 0'
+    if not isinstance(job.get("state"), str) or job["state"] not in STATES:
+        return f'"state" must be one of {", ".join(STATES)}'
+    if "fault" not in job:
+        return '"fault" must be a fault or null'
+    return None
+
+
+def _evidence_problem(job: Mapping[str, Any]) -> str | None:
+    """Why a saved job is not evidence of the job that was started. None if it is.
+
+    Everything a saved job is held to, except whether this version would
+    accept its fault as a setting:
+
+    * the file states every member once, the state is one of ``STATES`` and
+      the polls are a count (``_shape_problem``);
+    * the record is the one the job was started with, and the fault, if
+      there is one, is the fault of that attempt (``_record_problem``);
+    * the counts are ones the job can have reached (``_count_problem``).
+
+    A fault is read here member by member and only for what these rules
+    need, so a job whose fault ``_fault_problem`` refuses is still told
+    apart from a file that is not that job's own.
+    """
+    problem = _shape_problem(job)
+    if problem:
+        return problem
+    fault = job["fault"] if isinstance(job["fault"], Mapping) else None
+    return _record_problem(job, fault) or _count_problem(job, fault)
 
 
 def _saved_problem(job: Mapping[str, Any]) -> str | None:
@@ -362,27 +401,50 @@ def _saved_problem(job: Mapping[str, Any]) -> str | None:
     the worker computes with is checked every time a job is asked about, and
     before any of it is read:
 
-    * the file states every member once;
+    * the file is in the form the worker writes (``_shape_problem``);
     * the fault is one the rule for a supplied fault accepts
-      (``_fault_problem``), and the fault of this attempt;
-    * the record is the one the job was started with (``_record_problem``);
-    * the state is one of ``STATES``, and the counts are ones the job can
-      have reached (``_count_problem``).
+      (``_fault_problem``);
+    * the file is evidence of the job that was started: its record, the
+      attempt of its fault and its counts (``_evidence_problem``).
     """
-    if getattr(job, "repeated", False):
-        return "the file repeats a key"
-    if not _count_of(job.get("polls"), least=0):
-        return '"polls" must be a whole number of at least 0'
-    if not isinstance(job.get("state"), str) or job["state"] not in STATES:
-        return f'"state" must be one of {", ".join(STATES)}'
-    if "fault" not in job:
-        return '"fault" must be a fault or null'
-    fault = job["fault"]
-    if fault is not None:
-        problem = _fault_problem(fault)
+    problem = _shape_problem(job)
+    if problem:
+        return problem
+    if job["fault"] is not None:
+        problem = _fault_problem(job["fault"])
         if problem:
             return f'"fault": {problem}'
-    return _record_problem(job, fault) or _count_problem(job, fault)
+    return _evidence_problem(job)
+
+
+def _ended_as_saved(job: Mapping[str, Any]) -> bool:
+    """Whether a job the worker cannot act on is answered with the outcome it was saved with.
+
+    One case only: a job an earlier version ran to its end, as failed or
+    cancelled, under a fault that this version refuses as a setting. Its
+    file is the job's own in every other respect (``_evidence_problem``),
+    so the outcome it states is the one that job had, and it is not made a
+    different failure after the fact.
+
+    Nothing else about a file may decide how its job ended. A file that
+    states a member twice, whose record is another job's or whose counts
+    cannot have been reached says nothing that can be relied on, and that
+    includes its state, its failure code and whether the failure was
+    transient: a retry is not spent on which of two values a reader keeps.
+    """
+    return job.get("state") in ("failed", "cancelled") and _evidence_problem(job) is None
+
+
+def _canonical(record: Mapping[str, Any]) -> dict[str, Any]:
+    """A saved record with every member as the canonical form has it.
+
+    A record is the record of a specification when the two have the same
+    canonical form, and a number has one canonical form and many spellings:
+    a seed of ``1`` may be saved as ``1.0e0``. What is made from a record is
+    made from this, so that the same record gives the same report, byte for
+    byte, however a file spells it.
+    """
+    return json.loads(canonical_bytes(record))
 
 
 def _bowl(knob: Mapping[str, Any], optimum: Mapping[str, Any]) -> tuple[Any, Any]:
@@ -730,9 +792,11 @@ class SimWorker:
         transient, with no report and no exit status:
 
         * a job the worker cannot act on as it is saved (``_usable``): its
-          fault is one this version refuses, or its state or a count is not
-          what the worker writes. One that already ended as failed or
-          cancelled is answered as it was saved;
+          fault is one this version refuses, or the file is not evidence of
+          the job that was started. One whose only fault is that fault and
+          that already ended as failed or cancelled is answered as it was
+          saved (``_ended_as_saved``). No other file decides how its job
+          ended;
         * a job that ended well and whose report cannot be made: its costs
           have no finite value, or what is saved of it cannot be computed
           with (``_Uncomputable``).
@@ -748,7 +812,7 @@ class SimWorker:
         if fault.get("kind") == "wrong_identity" and fault.get("where", "poll") == where:
             named = {"job": "job-of-another-attempt", "lease": "lease-of-another-attempt"}
         state, report = job.get("state"), None
-        if not usable and state not in ("failed", "cancelled"):
+        if not usable and not _ended_as_saved(job):
             state = "unusable"
         elif state == "succeeded":
             try:
@@ -802,7 +866,7 @@ class SimWorker:
             raise _Uncomputable from None
 
     def _written(self, job: Mapping[str, Any]) -> dict[str, Any]:
-        record = job["record"]
+        record = _canonical(job["record"])
         fault = job["fault"] or {}
         config = record["config"]
         attempt = record["attempt"]
