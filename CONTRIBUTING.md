@@ -9,7 +9,7 @@ From PR A3 on, the author and the reviewer are two software agents that work thr
 | Role | Does |
 | --- | --- |
 | Owner | Approves scope and phases. Answers escalations. Is not needed for a review round or a merge. |
-| Author | Implements the change, opens the pull request, answers every review finding and merges once the conditions hold. |
+| Author | Implements the change, opens the pull request, answers every review finding and merges once the conditions hold. Decides whether to merge when the [round limit](#the-round-limit-and-the-authors-decision) is reached. |
 | Reviewer | Reviews and tests the pull request independently, posts findings on it and gives the verdict. |
 
 The author and the reviewer are never the same party for one pull request. Both may act through the same GitHub account, so a comment's account says nothing about who wrote it: the role is stated by the marker that opens the comment.
@@ -21,7 +21,7 @@ The author and the reviewer are never the same party for one pull request. Both 
 3. **One branch per pull request.** It is cut from `main` and named for its content, for example `phase-a/a3-sipath-worker`. A branch for [dependent work](#dependent-work) is cut from the branch it depends on.
 4. **The branch is deleted after the merge**, on the remote and locally. A branch that exists has an open pull request, which may be a draft.
 5. **The review happens on the pull request.** Findings, answers and decisions are posted there, so the record stays with the change.
-6. **Only the author writes to the branch. Only the reviewer gives a verdict.** The reviewer does not push fixes. The author does not set `review:approved`. Neither edits or deletes the other's comments.
+6. **Only the author writes to the branch. Only the reviewer gives a verdict.** The reviewer does not push fixes. The author does not set `review:approved`: its [decision at the round limit](#the-round-limit-and-the-authors-decision) is stated as its own and is not a verdict. Neither edits or deletes the other's comments.
 7. **A verdict is about one commit.** An approval of a commit that is no longer the head approves nothing.
 
 ## The automated loop
@@ -33,6 +33,7 @@ The state of a pull request is its label. Exactly one of the first three is set 
 | `review:requested` | The head commit is ready to be reviewed. | Reviewer |
 | `review:changes-requested` | Findings are open on the reviewed commit. | Author |
 | `review:approved` | The reviewed commit is approved. | Author, to merge |
+| `author:decided` | The round limit was reached and the author decided to merge. Replaces the state label. | Author, to merge |
 | `needs-owner` | A decision is needed that neither agent may take. Set beside the state label. | Owner |
 
 Each agent finds its work by polling for its label, about every ten minutes while it is waiting:
@@ -52,6 +53,7 @@ Every comment that is part of the loop opens with a marker on its first line. Th
 <!-- pilot-review: verdict=changes-requested sha=<40 hex digits> round=<n> -->
 <!-- pilot-review: verdict=approved sha=<40 hex digits> round=<n> -->
 <!-- pilot-author: action=dispositions sha=<40 hex digits> round=<n> -->
+<!-- pilot-author: action=decision sha=<40 hex digits> round=<n> -->
 <!-- pilot-escalation: from=author|reviewer -->
 ```
 
@@ -93,13 +95,27 @@ The reviewer then posts one comment with the verdict marker and sets the matchin
 
 | Priority | Meaning | Must be resolved |
 | --- | --- | --- |
-| P1 | A contract or result can be wrong in a way later work depends on. | Before merge. |
-| P2 | Incorrect or inconsistent behaviour. | Before merge. |
-| P3 | Documentation or example inconsistency. | Before merge, unless the reviewer agrees to defer it to a tracked issue. |
+| P1 | A contract or result can be wrong in a way later work depends on, in a case that is [in scope](#what-a-review-is-held-to). | Before merge, always. |
+| P2 | Incorrect or inconsistent behaviour in a case that is in scope. | Before merge, up to the [round limit](#the-round-limit-and-the-authors-decision). After it, in a follow-up. |
+| P3 | Documentation or example inconsistency, or a defect in a case that is out of scope. | In the pull request if it is quick, otherwise in a follow-up. It never holds a merge. |
+
+Each finding names the acceptance criterion, the contract or the boundary it is about. One that can name none is a P3.
 
 The reviewer also rules on each decision the description put to it: accepted, or a finding.
 
 A review with no open finding is an approval. The reviewer approves when the acceptance criteria of the increment are met with evidence it reproduced, CI passes on the reviewed commit, and the limitations are stated. It does not withhold approval for work that belongs to a later increment.
+
+### What a review is held to
+
+A review decides whether the increment does what its acceptance criteria say, with evidence. It is not a search for every state the code could be put in. These limits keep a pull request from going round without end:
+
+- **Round 1 is the whole review.** The reviewer reports everything it finds in round 1. A later round covers the fixes, what the fixes broke, and any P1. A P2 or P3 found after round 1 in something the fixes did not change is filed as a [follow-up](#follow-ups) and does not hold the pull request.
+- **In scope:** the acceptance criteria and the boundaries; what the user supplies (manifests, settings, arguments), which is validated; what an outside tool answers, which is not trusted; and what happens in operation: a process that dies at any point, a write that fails, a tool that fails or runs out of time, a command that is run again.
+- **Saved state is taken to be what this program wrote**, whole or cut short by one of the events above. A case that needs a saved file to be edited, replaced or planted by other means is out of scope, unless the plan names that file as evidence to be checked against change: the ledger chain, and a bundle for offline verification.
+- **Two commands on one directory:** the second is refused. Beyond that refusal, what two commands could do to each other is out of scope.
+- **A fix closes its finding.** The author does not widen a fix into a rewrite during review, and the reviewer does not ask for one. A wider change is a follow-up.
+
+A case that is out of scope may still be reported. It is a P3.
 
 ### 3. Respond
 
@@ -117,17 +133,27 @@ When every finding is answered and CI passes on the new head, the author posts o
 
 ### 4. Retest
 
-The reviewer reviews the new head: the changes since the commit it last reviewed, every earlier finding with the test that found it, and anything the fixes could have disturbed. It then approves or posts further findings. Steps 2 to 4 repeat until no finding is open.
+The reviewer reviews the new head: the changes since the commit it last reviewed, every earlier finding with the test that found it, and anything the fixes could have disturbed. It then approves or posts further findings, within [what a later round covers](#what-a-review-is-held-to). A retest does not repeat the whole review. Steps 2 to 4 repeat until no finding is open or the [round limit](#the-round-limit-and-the-authors-decision) is reached.
 
-A declined finding is settled in one exchange. The reviewer either withdraws it or upholds it once with its reasons. If the author still declines, the pull request is [escalated](#escalation).
+A declined finding is settled in one exchange. The reviewer either withdraws it or upholds it once with its reasons. If the author still declines, a P1 is [escalated](#escalation), and a P2 or P3 becomes a [follow-up](#follow-ups): it stays on record and does not hold the pull request.
+
+### The round limit and the author's decision
+
+A pull request gets three rounds. If the review of round 3 is not an approval, the author answers it once, as in any round, and then decides. The reviewer does not review that answer before the merge.
+
+- The author posts a `decision` comment. It lists every finding still open, with the commit and test that fix it or the follow-up issue that carries it, and says why nothing listed holds the merge.
+- It sets `author:decided` in place of the state label and merges when the other [merge conditions](#5-merge) hold.
+- What the answer to round 3 changed is reviewed after the merge, as merged work: a defect in it is an [issue](#findings-after-a-merge).
+- **A P1 is never carried over.** If round 3 leaves a P1 open, its fix gets one more review, of that fix alone. If the P1 is still open after it, the owner decides.
+
+Before the limit the author may also stop a round that is not converging: it declines the findings it holds to be out of scope or not worth the round, as above, and the loop goes on with the rest.
 
 ### 5. Merge
 
 The author merges a pull request when all of these hold:
 
-- the label is `review:approved` and `needs-owner` is not set;
-- the latest `approved` marker names the head commit;
-- no finding is open and every deferred P3 has its issue;
+- `needs-owner` is not set, and either the label is `review:approved` and the latest `approved` marker names the head commit, or the label is `author:decided` and the `decision` marker names the head commit;
+- no P1 is open, and every finding that is not fixed has its follow-up issue;
 - CI passes on the head commit;
 - the pull request it depends on, if any, is merged.
 
@@ -143,7 +169,15 @@ If `main` moved and the branch must be updated before it can merge, the author m
 
 ## Findings after a merge
 
-A defect found in merged work is an issue, not a comment on the closed pull request. The reviewer opens it with the label `post-merge-finding`, the priority, the reproduction and the correction requested. The author fixes it in its own pull request, through the same loop. An open P1 or P2 issue with that label blocks the merge of any later increment.
+A defect found in merged work is an issue, not a comment on the closed pull request. The reviewer opens it with the label `post-merge-finding`, the priority, the reproduction and the correction requested. The author fixes it in its own pull request, through the same loop. An open P1 issue with that label blocks the merge of any later increment. A P2 or P3 does not: it is handled as a [follow-up](#follow-ups).
+
+### Follow-ups
+
+A finding that does not hold a merge is an issue labelled `follow-up`, opened by whoever defers it, with the priority, the reproduction and the pull request it came from.
+
+- A follow-up blocks no merge.
+- The author fixes follow-ups in pull requests of their own, several at a time where they belong together, in the time it waits for a review. Those pull requests go through the same loop and the same round limit.
+- The acceptance report of a phase lists the follow-ups still open, as known limitations.
 
 ## Escalation
 
@@ -157,8 +191,8 @@ These go to the owner:
 - a push to another repository, or an issue or comment filed on one;
 - rewriting history on `main` or on a branch under review;
 - a change to repository settings, branch protection, secrets or the CI provider's configuration;
-- a finding the author declined and the reviewer upheld;
-- a pull request still not approved after five rounds;
+- a P1 the author declined and the reviewer upheld;
+- a P1 still open after the one further review the round limit allows;
 - CI that fails for a reason outside the repository.
 
 An agent that is unsure whether something is on this list escalates.
@@ -192,7 +226,7 @@ The author may start the next approved increment while the previous one is still
 - When the dependency changes in review, the author merges it into the draft's branch.
 - The draft stays a draft until its dependency is merged. The author then merges `main` into the branch, so the diff shows only the increment's own changes, marks the pull request ready for review, and posts the `ready` comment with `review:requested` once CI passes. Round 1 starts there.
 - Only an increment the owner has approved is started this way, and one at a time: the increment after it is not started before the first of the two is merged.
-- An open P1 or P2 issue labelled `post-merge-finding` blocks its merge as it blocks any other.
+- An open P1 issue labelled `post-merge-finding` blocks its merge as it blocks any other.
 
 ## Contract changes
 
