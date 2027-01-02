@@ -52,7 +52,9 @@ def gain_step(
     compares in. The bound is ``-ln(1 - step / value)``, which exists only
     while one step is smaller than the value. Where a cost has no resolution,
     or one step reaches the reference value, there is no bound, and None is
-    returned: the composite is then not calibrated.
+    returned: the composite is then not calibrated. The same holds where a
+    positive step is so small beside the value that the bound is not a
+    positive double: a resolution is never reported as zero.
     """
     if reference is None:
         return None
@@ -67,8 +69,15 @@ def gain_step(
         step = resolution.get(wanted["metric"])
         if len(matching) != 1 or step is None or not 0 < step < matching[0]["value"]:
             return None
-        terms.append(-math.log1p(-step / matching[0]["value"]))
-    return sum(terms) / len(terms)
+        term = -math.log1p(-step / matching[0]["value"])
+        if not term > 0:
+            # The step is positive and too small beside the value for a
+            # double to tell the two apart. A bound of zero would say that
+            # the report resolves every difference, which it does not.
+            return None
+        terms.append(term)
+    bound = sum(terms) / len(terms)
+    return bound if bound > 0 else None
 
 
 def derive(

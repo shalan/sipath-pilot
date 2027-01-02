@@ -27,11 +27,16 @@ the raw runs and can be interrupted and started again.
 
 from __future__ import annotations
 
+import contextlib
+import json
+import os
+import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
-from pilot.canonical import digest
+from pilot.canonical import FormatError, digest, strict_loads
 from pilot.contracts import noise
 from pilot.contracts.manifest import execution_mismatch
 from pilot.contracts.registry import contract_identity
@@ -147,6 +152,113 @@ def _overran(status: Any, limit: float) -> bool:
     return isinstance(used, int | float) and not isinstance(used, bool) and used > limit
 
 
+EXCLUDED_FILE = "calibration.excluded"
+"""Kept in the worker's own directory, beside its jobs: the leases whose jobs
+ran past the step limit. The name does not end in ``.json`` on purpose, so that
+no worker takes it for one of its job files."""
+
+
+class _Excluded:
+    """The leases of a worker whose jobs ran past their time limit, kept across calls.
+
+    A run that is stopped for its time may answer the stop with a success
+    and a short wall time. Within one call that answer is discarded. A later
+    call finds the same lease, and without a record it would find a finished
+    job that looks like any other. So the lease is written down before the
+    stop is asked for, in the directory the worker keeps its jobs in, and
+    every call reads that list first.
+
+    A worker without a directory of its own has nothing that outlasts a
+    call, so the list is kept for the call only.
+    """
+
+    def __init__(self, worker: Any) -> None:
+        root = getattr(worker, "root", None)
+        self.path = Path(root) / EXCLUDED_FILE if isinstance(root, str | Path) else None
+        self.leases: list[str] = []
+        if self.path is None:
+            return
+        try:
+            kept = strict_loads(self.path.read_bytes())
+        except FileNotFoundError:
+            return
+        except (OSError, FormatError):
+            kept = None
+        if not isinstance(kept, list) or not all(isinstance(lease, str) for lease in kept):
+            raise CalibrationError(
+                f"{self.path.name} in the worker's directory cannot be read, so which runs "
+                "passed their time limit is not known; nothing is started"
+            )
+        self.leases = kept
+
+    def __contains__(self, lease: str) -> bool:
+        return lease in self.leases
+
+    def add(self, lease: str) -> str | None:
+        """Record a lease. Returns why it could not be written, or None."""
+        if lease in self.leases:
+            return None
+        self.leases.append(lease)
+        if self.path is None:
+            return None
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            handle, name = tempfile.mkstemp(dir=self.path.parent, prefix=f".{self.path.name}.")
+            try:
+                with os.fdopen(handle, "w", encoding="utf-8") as out:
+                    json.dump(self.leases, out)
+                    out.flush()
+                    os.fsync(out.fileno())
+                os.replace(name, self.path)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    os.unlink(name)
+                raise
+        except OSError as exc:
+            return exc.strerror or type(exc).__name__
+        return None
+
+
+def _confirm_stopped(
+    worker: Any, lease: str, wanted: str, poll_seconds: float, sleep: Any, clock: Any
+) -> None:
+    """Make sure the job of an excluded lease no longer runs. Its result is not looked at.
+
+    The process that excluded it may have ended before the job did, or before
+    the stop was asked for. So the job is looked up, asked to stop if it
+    still runs, and waited for at most ``STOP_SECONDS``. Anything else ends
+    the call: nothing is started beside a job that may still run.
+    """
+    held = worker.lookup(lease)
+    if held is None:
+        return
+    asked: float | None = None
+    job: str | None = None
+    while True:
+        problem = identity_problem(held, lease, wanted, job)
+        if problem is not None:
+            raise CalibrationError(
+                f"{lease}: its job ran past the time limit earlier, and the worker's answer "
+                f"about it is not about that job ({problem}); nothing more is started while "
+                "it may still run"
+            )
+        job = held.job
+        if held.state in FINAL:
+            return
+        now = clock()
+        if asked is None:
+            asked = now
+            held = worker.cancel(job)
+        elif now - asked >= STOP_SECONDS:
+            raise CalibrationError(
+                f"{lease}: the job passed its time limit and has not stopped; "
+                "nothing more is started while it may still run"
+            )
+        else:
+            sleep(min(poll_seconds, asked + STOP_SECONDS - now))
+            held = worker.poll(job)
+
+
 def setup_of(worker: Any) -> Any:
     """What a worker says its results depend on beyond the manifest, or None."""
     stated = getattr(worker, "fixture", None)
@@ -156,20 +268,30 @@ def setup_of(worker: Any) -> Any:
 # -- from raw runs to a report ------------------------------------------------
 
 
-def _usable(task: Mapping[str, Any], run: Mapping[str, Any]) -> bool:
+def _usable(task: Mapping[str, Any], run: Mapping[str, Any], limit: float) -> bool:
     """Whether a run may stand among the observations.
 
     It succeeded, its report is one, every required check passed, and the
     seed it ran at is the seed it was scheduled for. A run whose seed cannot
-    be established measures nothing about seeds, whatever it reports.
+    be established measures nothing about seeds, whatever it reports. It
+    also states no failure: a run recorded with a code, such as the one for
+    a passed time limit, or with a wall time above the step limit, is not a
+    sample, whatever else is recorded of it.
     """
     report = run.get("report")
     return (
         run.get("state") == "succeeded"
+        and not run.get("code")
+        and not _too_long(run.get("wall_seconds"), limit)
         and report_problem(report) is None
         and not failed_checks(task, report)
         and run.get("applied_seed") == run["seed"]
     )
+
+
+def _too_long(wall: Any, limit: float) -> bool:
+    """Whether a recorded wall time says the run took longer than the step limit."""
+    return isinstance(wall, int | float) and not isinstance(wall, bool) and wall > limit
 
 
 def _profile(
@@ -182,7 +304,7 @@ def _profile(
     listed = []
     for run in sorted(raw["runs"], key=lambda run: run["index"]):
         report = run.get("report")
-        usable = _usable(task, run)
+        usable = _usable(task, run, manifest["measurement"]["timeouts"]["step_seconds"])
         entry = {
             "index": run["index"],
             "seed": run["seed"],
@@ -307,6 +429,26 @@ def binding_problems(
     task, measurement = manifest["task"], manifest["measurement"]
     if task["tolerance_report"] != digest(report):
         problems.append("the task cites another tolerance report")
+    # A report is evidence under the contracts it was written with. One of
+    # another revision, or of other schemas under the same number, can still
+    # be read and validated as a record; it cannot stand behind a campaign
+    # that runs under these.
+    if report["contracts"] != contract_identity():
+        problems.append(
+            "the report was written under other contracts than the ones this version runs under"
+        )
+    # Every sample must have been taken within the time the campaign allows
+    # a job. A run that took longer is one the campaign would have stopped.
+    limit = measurement["timeouts"]["step_seconds"]
+    if any(
+        run["usable"] and _too_long(run["wall_seconds"], limit)
+        for profile in report["profiles"]
+        for run in profile["runs"]
+    ):
+        problems.append(
+            "the report counts a run that took longer than the manifest's step limit "
+            f"of {limit:g} s"
+        )
     fixture = report["fixture"]
     if worker is not None and fixture["worker"] != worker:
         problems.append(
@@ -440,6 +582,7 @@ def measure(
             raise CalibrationError(f"the worker did not come up with {threads} threads")
         stated = setup_of(worker)
         details = getattr(worker, "details", None)
+        excluded = _Excluded(worker)
         runs = []
         order = schedule(plan["repeated_seed"], plan["other_seeds"], plan["repeats"])
         for index, (seed, repeat) in enumerate(order):
@@ -468,6 +611,12 @@ def measure(
                 lease = f"cal-{tag}-t{threads}-s{seed}-r{repeat}" + (f"-a{again}" if again else "")
                 job, timed_out, fresh = None, False, False
                 try:
+                    if lease in excluded:
+                        # Its job ran past the limit, in this call or an earlier
+                        # one. Nothing of it is ever used, whatever it says now,
+                        # and nothing is made while it may still run.
+                        _confirm_stopped(worker, lease, wanted, poll_seconds, sleep, clock)
+                        continue
                     held = worker.lookup(lease)
                     if held is None:
                         if made > RETRIES:
@@ -493,7 +642,17 @@ def measure(
                         ):
                             timed_out, asked = True, now
                             progress(f"{label}: passed the step limit of {limit:g} s; stopping it")
+                            # Recorded before the stop is asked for: whatever the
+                            # stop finds, and whenever this process ends, the
+                            # lease stays excluded.
+                            unrecorded = excluded.add(lease)
                             held = worker.cancel(job)
+                            if unrecorded:
+                                raise CalibrationError(
+                                    f"{lease}: the job passed its time limit and was asked to "
+                                    f"stop, but that could not be recorded ({unrecorded}); "
+                                    "nothing more is started"
+                                )
                         elif asked is not None and now - asked >= STOP_SECONDS:
                             raise CalibrationError(
                                 f"{lease}: the job passed its time limit and has not stopped; "
@@ -524,6 +683,12 @@ def measure(
                     # run an earlier call stopped too late, which is made anew
                     # like any stopped run, or one made just now, which stands.
                     timed_out = True
+                    unrecorded = excluded.add(lease)
+                    if unrecorded:
+                        raise CalibrationError(
+                            f"{lease}: the job ran past its time limit, but that could not "
+                            f"be recorded ({unrecorded}); nothing more is started"
+                        )
                     if fresh:
                         break
                     progress(f"{label}: ran past the step limit earlier; making it again")
@@ -536,7 +701,11 @@ def measure(
                     progress(f"{label}: was stopped earlier; making it again")
                     continue
                 break
-            assert status is not None  # the first lease is always looked up or made
+            if status is None:
+                raise CalibrationError(
+                    f"{label}: every lease of this run holds a job that ran past the time "
+                    "limit; nothing more is made for it"
+                )
             run: dict[str, Any] = {"index": index, "seed": seed, "repeat": repeat}
             if problem is not None:
                 # Not news of this run. The job asked about is named, never the one answered for.

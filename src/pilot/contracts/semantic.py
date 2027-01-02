@@ -791,6 +791,11 @@ def check_calibration(report: Mapping[str, Any]) -> list[Issue]:
                 run["state"] != "succeeded" or run["report"] is None or run["run"] is None
             ):
                 out.append(_issue("unusable_run", (*where, "usable"), "has no result"))
+            if run["usable"] and run.get("code") is not None:
+                # A code says how a run failed or why it is not to be used.
+                out.append(
+                    _issue("unusable_run", (*where, "code"), "is stated for a run that is usable")
+                )
             if run["usable"] and run["applied_seed"] != run["seed"]:
                 out.append(
                     _issue(
