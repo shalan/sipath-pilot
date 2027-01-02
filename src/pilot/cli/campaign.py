@@ -49,13 +49,33 @@ def _policy_argv(words: list[str]) -> list[str]:
     """
     out = []
     for index, word in enumerate(words):
-        if Path(word).exists():
+        if word and Path(word).exists():  # an empty argument is an argument, not this directory
             out.append(os.path.abspath(word))
         elif index == 0 and (found := shutil.which(word)):
             out.append(found)
         else:
             out.append(word)
     return out
+
+
+def _policy_problem(policy: Any) -> str | None:
+    """Why these words cannot be started as a policy command. None if they can be tried.
+
+    Told from the words alone, so before anything is started: the command
+    is a list of words, its first word names the program and so is not
+    empty, and no word holds a NUL character, which no argument of a
+    process can. A later word may be empty. Whether the program exists and
+    whether it speaks the protocol is found out by starting it, and is
+    reported as that. The answer completes a sentence whose subject the
+    caller names, and repeats none of the words.
+    """
+    if not (isinstance(policy, list) and policy and all(isinstance(word, str) for word in policy)):
+        return "must be the policy command, a list of words"
+    if not policy[0]:
+        return "must be the policy command, and its first word, the program, is empty"
+    if any("\0" in word for word in policy):
+        return "must be the policy command, and one of its words holds a NUL character"
+    return None
 
 
 def _worker(root: Path, store: CampaignStore, binding: dict[str, Any]) -> SimWorker:
@@ -108,10 +128,20 @@ def _execute(root: Path, store: CampaignStore, binding: dict[str, Any]) -> int:
     return EXIT_OK
 
 
+def _command(words: list[str]) -> tuple[list[str], str | None]:
+    """The policy command given after ``--``, and why it cannot be used."""
+    if not words:
+        return [], "give the policy command after '--'"
+    problem = _policy_problem(list(words))
+    if problem:
+        return [], f"what follows '--' {problem}"
+    return _policy_argv(words), None
+
+
 def _run(args: argparse.Namespace) -> int:
-    policy = _policy_argv(args.policy)
-    if not policy:
-        return _fail("give the policy command after '--'", EXIT_USAGE)
+    policy, problem = _command(args.policy)
+    if problem:
+        return _fail(problem, EXIT_USAGE)
     try:
         manifest = strict_loads(Path(args.manifest).read_bytes())
     except OSError as exc:
@@ -146,10 +176,15 @@ def _run(args: argparse.Namespace) -> int:
         "worker": {"kind": "sim", "config": config},
         "poll_interval": args.poll_interval,
     }
+    # The binding is checked as the file it will be, before anything exists:
+    # what ``resume`` could not read back must never be written.
+    saved, problem = _as_saved(binding)
+    if problem:
+        return _fail(problem, EXIT_USAGE)
     store = None
     try:
         store = CampaignStore.create(root, manifest)
-        (root / BINDING).write_text(json.dumps(binding, indent=2) + "\n", encoding="utf-8")
+        (root / BINDING).write_text(saved, encoding="utf-8")
         freeze(store, seed)
     except (StoreError, EngineError, ValueError, OSError) as exc:
         if store is not None:
@@ -203,9 +238,9 @@ def _binding_problem(binding: dict[str, Any]) -> str | None:
     problem = interval_problem(binding.get("poll_interval", 0.5))
     if problem:
         return f'"poll_interval" in {BINDING} {problem}'
-    policy = binding.get("policy")
-    if not (isinstance(policy, list) and policy and all(isinstance(word, str) for word in policy)):
-        return f'"policy" in {BINDING} must be the policy command, a list of words'
+    problem = _policy_problem(binding.get("policy"))
+    if problem:
+        return f'"policy" in {BINDING} {problem}'
     worker = binding.get("worker")
     if not isinstance(worker, dict) or not isinstance(worker.get("config"), dict):
         return f"the worker's settings cannot be used: {WORKER_SHAPE}"
@@ -215,6 +250,38 @@ def _binding_problem(binding: dict[str, Any]) -> str | None:
             "no worker of this version"
         )
     return None
+
+
+def _as_saved(binding: dict[str, Any]) -> tuple[str, str | None]:
+    """The text ``run`` saves a binding as, and why ``resume`` could not use it.
+
+    The settings file was read by the strict rules as a document of its own.
+    In ``run.json`` it stands two levels down, so settings that were just
+    shallow enough by themselves are too deep there, and a policy word can
+    hold what JSON text cannot carry. So the whole binding is written and
+    read back with the reader ``resume`` uses, and must come back as it
+    went in.
+    """
+    try:
+        text = json.dumps(binding, indent=2) + "\n"
+    except (ValueError, TypeError, RecursionError):
+        return "", f"cannot start the campaign: {BINDING} could not be written. Nothing was created"
+    again, problem = _read(text.encode("utf-8"), "would not be strict JSON")
+    if problem is None and again != binding:
+        problem = f"{BINDING} would not read back as it was written"
+    if problem is None:
+        return text, None
+    hint = ""
+    if "nesting is too deep" in problem:
+        hint = (
+            f" The worker's settings are saved two levels down in {BINDING}, which is read "
+            "by the same strict rules as the settings file: settings nested to the limit of "
+            "those rules by themselves are nested too deeply there."
+        )
+    return text, (
+        f"cannot start the campaign: as it would be saved for 'pilot resume', {problem}. "
+        f"Nothing was created.{hint}"
+    )
 
 
 def _saved(root: Path) -> tuple[dict[str, Any], str | None]:
@@ -237,6 +304,16 @@ def _saved(root: Path) -> tuple[dict[str, Any], str | None]:
         return {}, None
     except OSError as exc:
         return {}, f"{BINDING} cannot be read: {exc.strerror}"
+    return _read(data)
+
+
+def _read(
+    data: bytes, said: str = "is not the strict JSON that 'pilot run' wrote"
+) -> tuple[dict[str, Any], str | None]:
+    """A binding from the bytes of ``run.json``, and why it cannot be used.
+
+    ``said`` is what is said of bytes the strict reader refuses.
+    """
     try:
         binding = strict_loads(data)
     except FormatError as exc:
@@ -248,7 +325,7 @@ def _saved(root: Path) -> tuple[dict[str, Any], str | None]:
             problem = interval_problem(loose.get("poll_interval", 0.5))
             if problem:
                 return {}, f'"poll_interval" in {BINDING} {problem}'
-        return {}, f"{BINDING} is not the strict JSON that 'pilot run' wrote ({exc})"
+        return {}, f"{BINDING} {said} ({exc})"
     if not isinstance(binding, dict):
         return {}, f"{BINDING} must hold an object"
     return binding, _binding_problem(binding)
@@ -393,9 +470,9 @@ def _inspect(args: argparse.Namespace) -> int:
 
 
 def _conformance(args: argparse.Namespace) -> int:
-    policy = _policy_argv(args.policy)
-    if not policy:
-        return _fail("give the policy command after '--'", EXIT_USAGE)
+    policy, problem = _command(args.policy)
+    if problem:
+        return _fail(problem, EXIT_USAGE)
     checks = run_conformance(policy, deadline=args.deadline)
     if args.format == "json":
         json.dump([check.__dict__ for check in checks], sys.stdout, indent=2)
