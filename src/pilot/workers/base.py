@@ -122,6 +122,64 @@ class JobStatus:
         return self.state != "running"
 
 
+LEVELS = ("L0", "L1", "L2")
+"""The verification levels of the plan's section 5, lowest first."""
+
+
+@dataclass(frozen=True)
+class Regrade:
+    """What a worker found when it ran the checks of a finished attempt again.
+
+    ``report`` is a ``pilot.job-report/v1`` of the rerun. It states only what
+    was decided again: the checks the rerun decided and the measurements it
+    took. A check or a measurement the rerun did not repeat is absent from
+    it, so that nothing read from the attempt's first report passes for a
+    result of the rerun.
+
+    ``levels`` gives, for each check of the report, the level it reached.
+    ``engines`` names the tool that decided a check, where the worker knows
+    it. ``evidence`` names, per check, the objects its result rests on, by
+    the keys of ``objects``, which holds their bytes.
+
+    ``unusable`` says why the rerun is not a rerun of this attempt's own
+    objects. If it is not empty, the rerun says nothing about the attempt.
+    ``resources`` is what the rerun took, for the record.
+    """
+
+    report: Mapping[str, Any]
+    levels: Mapping[str, str]
+    engines: Mapping[str, str] = field(default_factory=dict)
+    evidence: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    objects: Mapping[str, bytes] = field(default_factory=dict)
+    unusable: tuple[str, ...] = ()
+    resources: Mapping[str, Any] = field(default_factory=dict)
+
+
+class Regrader(Protocol):
+    """The optional capability of a worker to run an attempt's checks again.
+
+    A worker that has it is asked by the independent grader for a grade above
+    L0. A worker without it is graded at L0, from its stored reports. The
+    attempt is named together with the job report the ledger records for it:
+    the worker regrades the run that made that report and no other.
+    """
+
+    def regrade_refusal(self, attempt: str, report: Mapping[str, Any], level: str) -> str | None:
+        """Why the attempt cannot be regraded at ``level``. None if it can.
+
+        Nothing is run and nothing is written to find this out.
+        """
+        ...
+
+    def regrade(self, attempt: str, report: Mapping[str, Any], level: str) -> Regrade:
+        """Run the attempt's checks again at ``level``, in processes of their own.
+
+        The run the attempt left is not changed. Raise ``WorkerError`` if the
+        rerun could not be made, which says nothing about the attempt.
+        """
+        ...
+
+
 def is_id(value: Any) -> bool:
     """Whether ``value`` can be written where a record holds an identifier."""
     return isinstance(value, str) and _ID.fullmatch(value) is not None

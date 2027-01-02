@@ -60,12 +60,14 @@ from pilot.workers.base import (
     JobStatus,
     LeaseConflict,
     NotThisCampaign,
+    Regrade,
     SettingsError,
     WorkerError,
     is_id,
 )
 from pilot.workers.sipath import binding, jobs
 from pilot.workers.sipath import flow as mapping
+from pilot.workers.sipath import regrade as again
 from pilot.workers.sipath.artifacts import read as read_artifact
 from pilot.workers.sipath.flow import flow_names, provenance_of
 
@@ -442,6 +444,16 @@ class SiPathWorker:
     def artifact(self, digest: str) -> bytes | None:
         """The bytes of an artifact a report of this worker names, or None if none are kept."""
         return read_artifact(self.root / "artifacts" / "sha256", digest)
+
+    # -- the regrade capability (pilot.workers.base.Regrader) ----------------
+
+    def regrade_refusal(self, attempt: str, report: Mapping[str, Any], level: str) -> str | None:
+        """Why the attempt's checks cannot be run again at ``level``. None if they can."""
+        return again.refusal(self, attempt, report, level)
+
+    def regrade(self, attempt: str, report: Mapping[str, Any], level: str) -> Regrade:
+        """Run the attempt's checks again in a new server process (``regrade`` beside this)."""
+        return again.regrade(self, attempt, report, level)
 
     # -- job directories ----------------------------------------------------
 

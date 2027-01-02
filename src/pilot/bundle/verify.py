@@ -18,9 +18,11 @@ Three things are reported separately.
     verdict qualifies against the manifest and says what the final grade
     that cites it says. Every included file has the length and the digest the
     index states, and the directory holds no file the index does not list.
-    Each cost a final grade at level L0 states is the one the carried job
-    reports of the baseline and of the candidate give; where one of the two
-    reports is withheld, the costs are not compared.
+    Each cost a final grade states is the one the carried job reports give:
+    at level L0 those of the baseline and of the candidate, above it that of
+    the baseline and the report of the rerun the verdict cites. A score's
+    terms are costs the grade states. Where a report that is needed is
+    withheld, the costs are not compared.
 
 ``anchor``
     The bundle is the one that was exported. A review record, kept where the
@@ -381,41 +383,94 @@ def _costs(
     events: list[dict[str, Any]],
     verdicts: dict[str, tuple[str, dict[str, Any]]],
 ) -> None:
-    """Hold the costs of each final grade at level L0 to the carried job reports.
+    """Hold the costs of each final grade to the job reports the bundle carries.
 
-    An L0 grade recomputes from the stored reports, so the bundle holds all
-    it takes to compute its costs again. A grade may leave a cost out; one it
-    states must be the one the reports give. A grade whose checks were asked
-    above L0 took its costs from a rerun, which is not repeated here.
+    A grade asked at L0 recomputes from the stored reports: both sides of a
+    cost are what the reports the ledger records for the baseline and for the
+    candidate give. A grade asked above L0 ran the candidate's checks again:
+    the candidate's side is what a report of the rerun gives, which is a job
+    report one of the verdict's checks that reached above L0 cites, and the
+    baseline's side is what the baseline's stored report gives, as at L0. A
+    grade may leave a cost out; one it states must be so derived. A score is
+    held to the costs: each of its terms is one of them.
+
+    The rerun itself is not repeated here. What is shown is that the event
+    and the verdict say what the carried report of the rerun says.
     """
     carried = {entry["digest"]: entry["path"] for entry in index["artifacts"] if "path" in entry}
+
+    def report_at(name: str | None) -> dict[str, Any] | None:
+        path = carried.get(name) if name is not None else None
+        if path is None:
+            return None
+        report = _parse(_read(root, path), path)
+        _first(check_record(report, "pilot.job-report/v1"), path)
+        return report
+
     for position, event in enumerate(events):
         if event["kind"] != "final_grade" or event["payload"]["verdict"] not in verdicts:
             continue
         verdict = verdicts[event["payload"]["verdict"]][1]
-        if any(check["requested"] != "L0" for check in verdict["checks"]):
-            continue
-        reports = []
-        for attempt in (state.baseline, event["attempt"]):
-            path = carried.get(state.attempts[attempt].report)
-            if path is not None:
-                report = _parse(_read(root, path), path)
-                _first(check_record(report, "pilot.job-report/v1"), path)
-                reports.append(report)
-        if len(reports) != 2:
+        where = _event(index, position, event["sequence"])
+        baseline = report_at(state.attempts[state.baseline].report)
+        if baseline is None:
             continue  # A report is withheld: declared, unverified, and counted as such.
+        if all(check["requested"] == "L0" for check in verdict["checks"]):
+            candidate = report_at(state.attempts[event["attempt"]].report)
+            if candidate is None:
+                continue
+            measured = [candidate]
+            source = "the carried reports of the baseline and of the candidate"
+        else:
+            measured = _reruns(root, carried, verdict)
+            source = (
+                "the carried report of the baseline and a report of the rerun that the "
+                "verdict cites"
+            )
         given = []
         for wanted in manifest["measurement"]["objective"]["costs"]:
-            before, after = cost(reports[0], wanted), cost(reports[1], wanted)
-            if before is not None and after is not None:
-                given.append({**wanted, "baseline": before, "candidate": after})
-        for number, stated in enumerate(event["payload"]["costs"]):
+            before = cost(baseline, wanted)
+            for report in measured:
+                after = cost(report, wanted)
+                if before is not None and after is not None:
+                    given.append({**wanted, "baseline": before, "candidate": after})
+        stated_costs = event["payload"]["costs"]
+        for number, stated in enumerate(stated_costs):
             if stated not in given:
                 raise _Bad(
-                    f"{_event(index, position, event['sequence'])} /payload/costs/{number}",
-                    "is not what the carried reports of the baseline and of the candidate "
-                    "give for that cost",
+                    f"{where} /payload/costs/{number}", f"is not what {source} give for that cost"
                 )
+        score = verdict["score"]
+        for term in ("energy", "performance", "area") if score is not None else ():
+            sides = {member: score[term][member] for member in ("baseline", "candidate", "unit")}
+            if not any(
+                all(stated.get(member) == value for member, value in sides.items())
+                for stated in stated_costs
+            ):
+                raise _Bad(
+                    f"{verdicts[event['payload']['verdict']][0]} /score/{term}",
+                    "is not a cost the final grade states for this verdict",
+                )
+
+
+def _reruns(root: Path, carried: Mapping[str, str], verdict: Mapping[str, Any]) -> list[Any]:
+    """The job reports of a rerun that a verdict's checks above L0 cite and the bundle carries."""
+    found: dict[str, Any] = {}
+    for check in verdict["checks"]:
+        if check["achieved"] in (None, "L0"):
+            continue
+        for name in check["evidence"]:
+            path = carried.get(name)
+            if path is None or name in found:
+                continue
+            try:
+                record = strict_loads(_read(root, path))
+            except FormatError:
+                continue  # Evidence that is no record: a log, a tool's own file.
+            if isinstance(record, dict) and record.get("schema") == "pilot.job-report/v1":
+                _first(check_record(record, "pilot.job-report/v1"), path)
+                found[name] = record
+    return list(found.values())
 
 
 def _event(index: Mapping[str, Any], position: int, sequence: Any = None) -> str:
