@@ -22,6 +22,11 @@ OPEN_BY_DESIGN = {
     ("campaign", "sampling"),
     ("result", "settings"),
     ("ledger-event", "config"),
+    ("calibration", "config"),
+    ("calibration", "resolution"),
+    # What a worker states its results depend on: each kind of worker names its own.
+    ("calibration", "settings"),
+    ("calibration", "inputs"),
     # Payloads of the kinds written by later components: charge, final_grade, export.
     ("ledger-event", "payload"),
 }

@@ -302,7 +302,10 @@ Nothing from such an answer is used: no report, no measurement, no cost. The tri
 ## Commands
 
 ```text
-pilot run MANIFEST --dir DIR [--seed N] [--worker-config FILE] [--poll-interval SECONDS] -- POLICY ...
+pilot run MANIFEST --dir DIR [--seed N] [--worker sim|sipath] [--worker-config FILE]
+          [--calibration FILE] [--poll-interval SECONDS] -- POLICY ...
+pilot calibrate MANIFEST --dir DIR [--worker sim|sipath] [--worker-config FILE]
+          [--alternative THREADS ...] [--repeats N] [--poll-interval SECONDS]
 pilot resume DIR
 pilot inspect DIR [--events] [--format json]
 pilot cancel DIR
@@ -312,6 +315,7 @@ pilot conformance [--deadline SECONDS] -- POLICY ...
 | Command | Exit status |
 | --- | --- |
 | `run`, `resume` | 0 nominated, 1 invalid manifest or ledger, 2 usage, 3 refused at preflight, 4 stopped and resumable, 130 interrupted |
+| `calibrate` | 0 every profile calibrated, 1 not calibrated or invalid manifest, 2 usage, 4 stopped and resumable |
 | `inspect` | 0 the chain verifies and replays, 1 it does not |
 | `conformance` | 0 every probe passed, 1 at least one failed |
 
@@ -407,7 +411,9 @@ One case is left to the operator. A file in the worker's directory that names no
 
 It can be told to misbehave for a named attempt: fail, hang, fail a check, lose a submit reply, forget a job, return a malformed report or a report with chosen members replaced, report an extra measurement in any unit, report success with a failing exit status, with or without calling it transient, leave a time unreported, hold the wrong specification, answer about another job at any of the four calls, refuse, delay or ignore a cancellation, or fail a read. The header of [`sim.py`](../src/pilot/workers/sim.py) lists the settings.
 
-The SiPath MCP worker of PR A3 implements the same interface: `environment`, `lookup`, `submit`, `poll`, `cancel` and `read`.
+The SiPath worker implements the same interface: `environment`, `lookup`, `submit`, `poll`, `cancel` and `read`. It is described in [`sipath-worker.md`](sipath-worker.md).
+
+A worker may declare times it cannot report in an `unmetered` attribute. Preflight refuses a task that limits such a time: the SiPath worker reports no CPU time, so a task with `max_cpu_seconds` cannot run on it. A limit that could never be reached would otherwise look enforced.
 
 ## Decisions made in A2
 
@@ -444,7 +450,7 @@ The plan leaves these open. Each is a choice to review.
 
 ## Known limitations
 
-- **Simulated worker only.** Nothing here runs SiPath. That is PR A3.
+- **Two workers.** The simulation, and the SiPath worker added in PR A3 with its own [limitations](sipath-worker.md#known-limitations).
 - **The visible grade is L0.** There is no independent regrade, no final grade, no export and no `pilot verify`. That is PR A4.
 - **No sandbox.** A policy runs with the operator's privileges. The operating system does not stop it opening files or sockets. Phase A policies are local scripts that need neither. Confining a model-backed policy to a brokered endpoint is later work.
 - **POSIX only.** Process groups and signals are used to end a policy. Linux and macOS are tested; Windows is not supported.
@@ -452,11 +458,10 @@ The plan leaves these open. Each is a choice to review.
 - **One trial per variant.** A proposal's `max_trials` is validated and not yet used to run more than one.
 - **A restarted policy loses its search position.** After a controller restart the policy process is new and has no memory of the episode. The controller's own state is recovered exactly, but a stateful policy such as the grid policy starts its sequence again, so a resumed episode can propose different points than an uninterrupted one would. The review of A2 recommends a policy-state restoration or replay mechanism before comparative optimization campaigns begin. Until it exists, an episode that was resumed mid-search must not be compared with one that was not. The replay, Optuna, human and Pi adapters named in §5 are not part of this increment.
 - **Single writer by detection.** A second controller on the same directory fails at its first append after the other one wrote. It is not prevented from starting. The lease rule still keeps a job from running twice.
-- **The tolerance is a manifest value.** It is not yet tied to a calibration report (PR A3).
+- **The tolerance is bound by the command, not by the engine.** `pilot run --calibration` checks the manifest against its calibration report. The engine itself still reads the tolerance from the manifest.
 - **Token and spend accounting is unused.** The fields exist and stay at zero without a model.
-- **An unknown time is not charged.** If a worker reports no CPU or wall time, the time budgets cannot count it. The result shows the gap as `null`. Whether a real worker can leave a time unreported is settled with the SiPath worker in PR A3.
+- **An unknown time is not charged.** If a worker reports no CPU or wall time, the time budgets cannot count it. The result shows the gap as `null`. The SiPath worker reports no CPU time and says so, and preflight refuses a task that limits a time its worker declares unreported. A worker that omits a time without declaring it is not caught.
 - **No migration between contract revisions.** A ledger written under an earlier revision can be read and verified, and cannot be resumed by a later build.
-- **The job report has no schema.** Its shape is checked in code until the SiPath worker fixes it.
 - **Units are a closed table.** Time, energy, power and area convert. Any other unit compares only with itself, so a cost in such a unit must be reported in exactly the declared unit.
 - **A cancellation the worker never confirms keeps the campaign open.** The controller stops and says so at every resume; it does not decide on its own that a job is gone. Clearing that state when a worker is permanently lost is an operator action that does not exist yet.
 - **A read keeps at most 65,536 characters.** The rest is not stored; the completion says the text was truncated.

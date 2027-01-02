@@ -1,0 +1,79 @@
+{
+  "schema": "pilot.calibration/v1",
+  "id": "demo-01-noise",
+  "created": "2027-01-04T08:00:00Z",
+  "contracts": {
+    "revision": 6,
+    "digest": "sha256:04e94a4f4f9763c64e7201b74e955a72b4adfed2bf120b5b8c4219f86611f59b"
+  },
+  "fixture": {
+    "source": {
+      "id": "example_block",
+      "digest": "sha256:cae52d4d7574260ce9cfc2f569a575f364375ac4988b30488c92e232a5768348",
+      "top": "example_block"
+    },
+    "platform": {
+      "id": "sky130hd-example",
+      "version": "1",
+      "digest": "sha256:c09741c04876441935075060f21495e185307e957bbafe23e0dd00232e9c3a1d"
+    },
+    "task": "sha256:99a3f03950c5623cc8bf8eb4d7f6e64a675d473f20cdaee308fc4d2aaf3969b7",
+    "scorer": {
+      "name": "pilot-scorer",
+      "revision": "example"
+    },
+    "worker": "sim",
+    "config": {},
+    "setup": null
+  },
+  "objective": [
+    {
+      "metric": "effective_period",
+      "unit": "ns",
+      "corner": "tt_025C_1v80",
+      "mode": "func"
+    },
+    {
+      "metric": "cell_area",
+      "unit": "um^2"
+    }
+  ],
+  "resolution": {
+    "setup_slack": 0.001,
+    "effective_period": 0.001,
+    "cell_area": 0.01,
+    "energy_per_op": 0.001
+  },
+  "plan": {
+    "threads": [
+      4,
+      2
+    ],
+    "repeats": 5,
+    "repeated_seed": 1,
+    "other_seeds": [
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "profiles": [],
+  "between_profiles": [
+    {
+      "threads": 2,
+      "against": 4,
+      "log_gain": 0.0
+    }
+  ],
+  "gating": [
+    {
+      "threads": 4,
+      "log_gain": 0.0025713924027658264
+    },
+    {
+      "threads": 2,
+      "log_gain": 0.0022462934189678707
+    }
+  ]
+}

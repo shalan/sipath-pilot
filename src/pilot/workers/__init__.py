@@ -1,2 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""SiPath MCP worker, leases and recovery (Phase A, PR A3). Empty for now."""
+"""Workers: what runs a job for the controller.
+
+``base`` is the interface. ``sim`` runs nothing and is used offline.
+``sipath`` runs SiPath through its MCP server.
+"""

@@ -175,6 +175,7 @@ def identity_problem(status: Any, lease: str, spec: str, job: str | None) -> str
     return None
 
 
+REPORT = "pilot.job-report/v1"
 REPORT_MEMBERS = ("run", "graph", "promoted", "checks", "measurements", "artifacts", "reports")
 CONDITIONS = ("corner", "mode", "workload")
 
@@ -198,7 +199,9 @@ def report_problem(report: Any) -> str | None:
     two statements agree, and is refused whole: which one is read must never
     depend on their order.
 
-    This shape is provisional until the SiPath worker of PR A3 binds it.
+    The shape is the contract ``pilot.job-report/v1``. The checks here come
+    first because they name the fault in words; the schema then holds every
+    member to its type, so a report this function accepts is a valid record.
     """
     if not isinstance(report, Mapping):
         return "is not an object"
@@ -235,6 +238,13 @@ def report_problem(report: Any) -> str | None:
         measured.append((metric["name"], *conditions))
     if len(measured) != len(set(measured)):
         return "a measurement is reported more than once"
+    if report.get("schema") != REPORT:
+        return f"does not state the contract {REPORT}"
+    from pilot.contracts import check_record  # the contracts import nothing from here
+
+    issues = check_record(dict(report), REPORT)
+    if issues:
+        return f"is not a valid {REPORT}: {issues[0].code} at {issues[0].pointer or '/'}"
     return None
 
 

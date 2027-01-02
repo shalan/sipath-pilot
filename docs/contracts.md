@@ -24,6 +24,8 @@ Every record is a JSON object whose `schema` member names its contract.
 | `pilot.bundle/v1` | Exporter | Index of an offline evidence bundle. | §18 |
 | `pilot.review-record/v1` | Reviewer | The anchor kept outside a bundle. | §18 |
 | `pilot.redaction/v1` | Exporter | Binds a restricted export to its original. | §18 |
+| `pilot.job-report/v1` | Worker | What a job that ran to its end produced: checks, measurements, artifacts. | §4 A3 |
+| `pilot.calibration/v1` | `pilot calibrate` | The measured noise floor of a fixture, which a task cites by digest. | §4 A5 |
 
 ## Validation
 
@@ -98,6 +100,7 @@ To amend a schema: edit it, add a history entry, and copy the digest `pilot sche
 | 3 | Amendments made in PR A2, listed below. |
 | 4 | Changes from the independent review of PR A2, listed below. |
 | 5 | Changes from the retest of PR A1 and PR A2 after their merge, listed below. |
+| 6 | Two contracts added in PR A3, listed below. No existing contract changed. |
 
 ### Revision 3: amendments made in PR A2
 
@@ -138,6 +141,48 @@ Building the controller showed what the contracts lacked. Each change is additiv
 | `pilot.campaign/v1` | Semantic rule only, no schema change: a metric named in `measurement.objective.costs` has at most 118 characters (`semantic.cost_name_too_long`). A missing cost is reported as `objective.<metric>`, and that name must itself be an identifier of at most 128. A longer name validated under revision 4 and then left the baseline ungradeable. |
 | `pilot.verdict/v1` | Semantic rule only, no schema change: `score.gain` is compared with `exp(log_gain)` at the scale of the gain, and below the normal range of a double with the double nearest to it, decided in exact arithmetic. See [Score arithmetic](#score-arithmetic-revision-5). |
 | `pilot.result/v1` | Semantic rule only, no schema change: a result that says no proposal was read (`rejected_format`, `infrastructure.policy_timeout`, `infrastructure.policy_lost`) dispatched nothing, charges no proposal, trial or promotion, and is no retry (`semantic.no_proposal_with_job`, `semantic.no_proposal_charged`, `semantic.no_proposal_retry`). See [A reply that gave no proposal](#a-reply-that-gave-no-proposal-revision-5). |
+
+### Revision 6: contracts added in PR A3
+
+| Contract | Change |
+| --- | --- |
+| `pilot.job-report/v1` | **New.** The report a worker hands back for a job that ran to its end. Until now its shape was checked in code only. Both workers state the contract, and the engine refuses a report that is not a valid record. A check identity (name, corner, mode) and a measurement identity (name, corner, mode, workload) may each appear once (`semantic.duplicate_check`, `semantic.duplicate_measurement`). |
+| `pilot.calibration/v1` | **New.** The noise floor of one fixture under one toolchain. Semantic rules hold the report to itself: its profiles are the planned ones, each ran at its own thread count and records an effective environment, its runs follow the schedule, a tolerance is the largest of its two ranges and its resolution, nothing is calibrated unless every planned run is usable, the reference is the first scheduled run, and `gating` repeats each profile's tolerance. After the first review of PR A3, still within revision 6: the fixture records the scorer and the worker's setup, every run records the seed it applied, a run may be `quarantined`, a usable run recorded its scheduled seed (`semantic.seed_not_applied`), an unusable run lists no measurements (`semantic.unusable_run`), no job stands behind two runs (`semantic.duplicate_run`), and every derived value is recomputed from the listed runs (`semantic.reference_mismatch`, `gain_mismatch`, `metrics_mismatch`, `noise_mismatch`, `between_mismatch`). After the second review, with no schema changed: a value that is copied or subtracted (a reference cost, a metric's ranges, resolution and tolerance) must be the derived one exactly, and a value derived with logarithms must agree to one part in a billion of its own size. No allowance is absolute, so zero stands only for zero. After the third review, again with no schema changed: a usable run states no `code` (`semantic.unusable_run`), and a positive reporting step too small to give a positive bound leaves the composite uncalibrated instead of giving a resolution of zero. |
+
+A ledger written under revision 5 cannot be continued by this build, as for every revision change. Revision 6 changes no record a revision 5 ledger holds except that a job report now states its contract.
+
+#### Job report
+
+```json
+{
+  "schema": "pilot.job-report/v1",
+  "run": "gcd8-2442a6",
+  "graph": "signoff.0",
+  "promoted": true,
+  "checks": [{ "name": "flow", "status": "pass" }, { "name": "drc", "status": "pass" }],
+  "measurements": [
+    { "name": "effective_period", "value": 6.146, "unit": "ns", "corner": "ss_max", "mode": "func" }
+  ],
+  "artifacts": [{ "role": "gds", "digest": "sha256:…", "bytes": 418394 }],
+  "reports": ["base.0/flow/summary"]
+}
+```
+
+A report says what happened to the candidate. A report whose `flow` check failed is still a report, and the job that produced it succeeded. A job that could not run has no report: it ends `failed` with an infrastructure code.
+
+#### Calibration report
+
+A report has one entry per thread profile. Each holds the effective environment, every run in schedule order with its raw values, the two ranges per metric, and the noise of the composite log gain. `gating` lists the log-gain tolerance of each profile. A manifest takes the one of its own profile.
+
+`fixture` says what was measured: the source, the platform, the task, the scorer, the kind of worker, the baseline configuration, and the worker's `setup`. The setup is what the worker states its results depend on beyond the manifest (`settings` and `inputs`, each a map the kind of worker names), or null for a worker that states none.
+
+A run records `seed`, the seed it was scheduled at, and `applied_seed`, the seed the run itself recorded, or null where none can be established. A run is usable only where the two are equal. Its `state` is the job's, or `quarantined` with the reason in `code` where the worker's answer was not about the job.
+
+The report is derived, not asserted. `pilot.contracts.noise` computes, from the objective, the resolution, the plan and the listed runs, each run's log gain, the reference, the ranges of every metric and the composite's ranges, resolution and tolerance. The writer calls it, and validation calls it again and compares, with a relative allowance of one part in 10⁹ for the last digits of a logarithm. The composite has a resolution only where every cost has one that is smaller than the cost's reference value. Without one, the composite is uncalibrated and has no tolerance.
+
+`pilot run --calibration FILE` binds a report to a manifest. It is refused unless the report is the one the task cites, measured this task, platform, objective, scorer and resolution with the setup the campaign's worker states, holds a calibrated profile run in exactly the declared environment, and the objective's tolerance is at least that profile's gating tolerance. [The SiPath worker](sipath-worker.md#calibration) describes the measurement.
+
+The report cannot cite the manifest that cites it, so it records the digest of the task with its tolerance report cleared, and the digest of the platform profile.
 
 ### Compatibility between revisions
 
@@ -564,10 +609,9 @@ The plan leaves these open. Each is a choice to review, and each can still chang
 - **`remaining` is checked by the controller, not the schema.** That an optional budget's member is present exactly when the task sets it is enforced by the controller that writes the observation, and by a test of it.
 - **No bundle verifier.** `verify_chain`, `inventory_digest` and `anchor_mismatch` are the building blocks. Walking a bundle on disk and checking artifact bytes is `pilot verify` in A4.
 - **Three ledger payloads are still open:** `charge`, `final_grade` and `export`, which later components write.
-- **The worker's job report has no contract yet.** Its shape is checked in code and is bound to a schema with the SiPath worker in A3.
-- **The objective's tolerance is a number in the manifest.** Binding it to the calibration report it came from arrives with that report in A3.
-- **No calibration report contract.** The task cites the tolerance report by digest. Its schema arrives with the noise measurement in A3.
-- **No real platform profile.** The profile in the examples has placeholder digests. Real SKY130 and IHP profiles arrive in A3 and A4.
+- **The calibration binding is checked by the command, not recorded in the ledger.** `pilot run --calibration` and `pilot resume` check the report against the manifest and keep a copy in the campaign directory. The ledger has no event for it. With the simulated worker the check is optional.
+- **A calibration report is checked against the samples it lists, not against the runs behind them.** Validation recomputes every gain, range, resolution and tolerance from the measurements each listed run carries, and refuses a report that states anything else. It does not open the job reports and artifacts those measurements were taken from. Verifying that evidence independently belongs to the grader of A4.
+- **A platform profile is built, not stored.** `benchmarks/sky130.py` produces the SKY130 profile from the installed PDK tree, so its digests are those of the files a run reads. The profile in the examples still has placeholder digests. IHP arrives in A4.
 - **Role names are free identifiers.** The role set is fixed per campaign, not by the contract.
 - **Timestamps are UTC with a `Z` suffix only**, to at most microsecond precision.
 - **`pilot validate` reads one record per `.json` file.** It does not read a ledger stored as NDJSON.

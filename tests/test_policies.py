@@ -225,6 +225,17 @@ def test_unknown_fault_kinds_are_refused(sim):
           "measurements": [], "artifacts": [], "reports": []}, "unknown status"),
         ({"run": "r", "graph": "g", "promoted": True, "checks": {}, "measurements": [],
           "artifacts": [], "reports": []}, "'checks' is not a list"),
+        ({"run": "r", "graph": "g", "promoted": True, "checks": [], "measurements": [],
+          "artifacts": [], "reports": []}, "does not state the contract"),
+        ({"schema": "pilot.job-report/v1", "run": "r", "graph": "g", "promoted": True,
+          "checks": [], "measurements": [{"name": "area", "value": 1.0}],
+          "artifacts": [], "reports": []}, "required at /measurements/0"),
+        ({"schema": "pilot.job-report/v1", "run": "r", "graph": "g", "promoted": True,
+          "checks": [], "measurements": [], "artifacts": [{"role": "gds"}],
+          "reports": []}, "not a valid pilot.job-report/v1"),
+        ({"schema": "pilot.job-report/v1", "run": "r", "graph": "g", "promoted": True,
+          "checks": [], "measurements": [], "artifacts": [], "reports": [],
+          "extra": 1}, "not a valid pilot.job-report/v1"),
     ],
 )  # fmt: skip
 def test_a_report_is_checked_before_it_is_trusted(report, problem):

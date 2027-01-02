@@ -1,0 +1,425 @@
+{
+ "campaign": "sky130-gcd8",
+ "manifest": "sha256:3b369d156cd0940d3a9050e3fc01ba58f1ea8634b4f85b5b738d11a4e9e59f24",
+ "tolerance_report": "sha256:411382f9766b8f4b6079c0d93deba962e820e1c4ca4efa2b17ef242fc7199914",
+ "tolerance": 0.04824712641205242,
+ "events": 37,
+ "head": "sha256:9fe5cd36321af099199b33892ae4a7a9774d36e915d2ba99b1827ae93cffa9c3",
+ "baseline": "base.0",
+ "incumbent": "var.5",
+ "nomination": {
+  "attempt": "var.5",
+  "improved": true,
+  "reason": "budget"
+ },
+ "attempts": [
+  {
+   "attempt": "base.0",
+   "config": {},
+   "outcome": "baseline",
+   "leases": [
+    {
+     "lease": "lease-188d7b1fde264ff1ce2a",
+     "state": "succeeded",
+     "code": null
+    }
+   ],
+   "wall_seconds": 66.619,
+   "cpu_seconds": null,
+   "run": "gcd8-86d1c8",
+   "report": "sha256:511d926e4d7ca637722e707a9e836131397d1ba0debe45d550d69a8311a0ee22",
+   "required_not_passed": [],
+   "costs": [
+    {
+     "corner": "ss_max",
+     "metric": "effective_period",
+     "mode": "func",
+     "unit": "ns",
+     "value": 6.146383798115263
+    },
+    {
+     "metric": "cell_area",
+     "unit": "um^2",
+     "value": 1690.3712
+    }
+   ],
+   "log_gain": 0.0,
+   "artifacts": [
+    [
+     "gds",
+     "sha256:bbc4d6b212e0be0fe6b3d55bb20a291955458cfa3758463a516ba281c8a860e0"
+    ],
+    [
+     "def",
+     "sha256:7892d16e061e5bdd22ee599005d7892a12b0362fe511030c7cd13a38fa9b1b73"
+    ],
+    [
+     "netlist",
+     "sha256:5cd6a64867af3422458172071270573dd051b6a0d744f447891892c5a33af807"
+    ],
+    [
+     "signoff",
+     "sha256:1409147caab23debae3ffae10a369f39cc2e07a5735ed10d4957e2b175c49fc4"
+    ],
+    [
+     "spef",
+     "sha256:6840d6480be0939fdb7378c182b35a3c48d751406cdc9e6b29d8603a073dbf20"
+    ],
+    [
+     "spef",
+     "sha256:8208372ca81573fea497937b2269d4c24c96cb2043f7ecd86564f086a9edba3a"
+    ],
+    [
+     "spef",
+     "sha256:6d87f3344ec8814020cc7e67eb8c04ad402646fc9b053cad25ac00c725376cc9"
+    ],
+    [
+     "graph",
+     "sha256:7ceeaa39d501b7aff51e3cc85e922e43ca37dddec01fbe3269a052265e2bef41"
+    ]
+   ]
+  },
+  {
+   "attempt": "var.1",
+   "config": {
+    "place.density": 0.45
+   },
+   "outcome": "check_failed",
+   "leases": [
+    {
+     "lease": "lease-b02d717033be341ec79a",
+     "state": "succeeded",
+     "code": null
+    }
+   ],
+   "wall_seconds": 65.481,
+   "cpu_seconds": null,
+   "run": "gcd8-b9b6ce",
+   "report": "sha256:009512b3e16e63c7068cf7506b28901b7b0481b274f6ce4a27662691cec2102e",
+   "required_not_passed": [
+    "applied"
+   ],
+   "costs": [
+    {
+     "corner": "ss_max",
+     "metric": "effective_period",
+     "mode": "func",
+     "unit": "ns",
+     "value": null
+    },
+    {
+     "metric": "cell_area",
+     "unit": "um^2",
+     "value": null
+    }
+   ],
+   "log_gain": null,
+   "artifacts": [
+    [
+     "gds",
+     "sha256:28438b2a5119b8c0ec7bf64e7dddef48c284491445ba4cceb01fca95070a7bd6"
+    ],
+    [
+     "def",
+     "sha256:08d34d70ba493f4d24747eb5eb27671f18cec67ee467a511b2e7400d01e53596"
+    ],
+    [
+     "netlist",
+     "sha256:32f221cf9386ddf93d4d17c4b583cb9b67892360d7b88726482d0ab3c97b0edf"
+    ],
+    [
+     "signoff",
+     "sha256:b239efc983639903bcb8bdc177fc15c909515e5ac3c39839d4aae3724cc4bae7"
+    ],
+    [
+     "spef",
+     "sha256:c3da8e48be2df04612a4a7504ec951aa7813e9c6dbf938ecb4c962823e0b7ef9"
+    ],
+    [
+     "spef",
+     "sha256:0e7463e3726c95bd61bd980503ba277ab64b7d9db258976a332e521969b51382"
+    ],
+    [
+     "spef",
+     "sha256:fcdf17850b49df11014adfa616b7ffe1854cbbdd20d21a81bac5763f0a89f240"
+    ],
+    [
+     "graph",
+     "sha256:3ec27998e8d734ee0fc4c8d5b1ec56e0feb25d0535a0295b17071c61edf72991"
+    ]
+   ]
+  },
+  {
+   "attempt": "var.2",
+   "config": {
+    "place.density": 0.55
+   },
+   "outcome": "neutral",
+   "leases": [
+    {
+     "lease": "lease-5907add49424551ff66c",
+     "state": "succeeded",
+     "code": null
+    }
+   ],
+   "wall_seconds": 62.502,
+   "cpu_seconds": null,
+   "run": "gcd8-cd3dd2",
+   "report": "sha256:00471f6d137e0aaf76d3a4bbc29cb9bead5cf939e9c4948bba52ba00987fe994",
+   "required_not_passed": [],
+   "costs": [
+    {
+     "corner": "ss_max",
+     "metric": "effective_period",
+     "mode": "func",
+     "unit": "ns",
+     "value": 6.146383798115263
+    },
+    {
+     "metric": "cell_area",
+     "unit": "um^2",
+     "value": 1690.3712
+    }
+   ],
+   "log_gain": 0.0,
+   "artifacts": [
+    [
+     "gds",
+     "sha256:dae17bf24699bbca2ce04e574db13696cdd8468cfc97b59d9856e29076f29d06"
+    ],
+    [
+     "def",
+     "sha256:7892d16e061e5bdd22ee599005d7892a12b0362fe511030c7cd13a38fa9b1b73"
+    ],
+    [
+     "netlist",
+     "sha256:5cd6a64867af3422458172071270573dd051b6a0d744f447891892c5a33af807"
+    ],
+    [
+     "signoff",
+     "sha256:77fff9562af5f39377157505f6efbf641e91b7db7a4e4103bcbc6857724e6b3a"
+    ],
+    [
+     "spef",
+     "sha256:ac0b61844739a93af929669738699cc0b4b773133a988d9fd4bebb232f215c7a"
+    ],
+    [
+     "spef",
+     "sha256:de5617ba40b59131a93c8337efe62740fde94818f8a8657af2ebb3881ba22b2c"
+    ],
+    [
+     "spef",
+     "sha256:3f31c48f134516c764aac240c4e4d83244db116a5f631cae6692e0dad6df91a4"
+    ],
+    [
+     "graph",
+     "sha256:6404dd1dac16f3d327e2ec74b7b545e6654a28c709430ad6265124c7481b59a5"
+    ]
+   ]
+  },
+  {
+   "attempt": "var.3",
+   "config": {
+    "place.density": 0.65
+   },
+   "outcome": "neutral",
+   "leases": [
+    {
+     "lease": "lease-b4dae283308cb92fa928",
+     "state": "succeeded",
+     "code": null
+    }
+   ],
+   "wall_seconds": 62.374,
+   "cpu_seconds": null,
+   "run": "gcd8-c1a409",
+   "report": "sha256:cd58b852f7b72843ccb67a368221320b0c0f2862e7b8a9afe81e3e21a6b3ea15",
+   "required_not_passed": [],
+   "costs": [
+    {
+     "corner": "ss_max",
+     "metric": "effective_period",
+     "mode": "func",
+     "unit": "ns",
+     "value": 5.676665298501788
+    },
+    {
+     "metric": "cell_area",
+     "unit": "um^2",
+     "value": 1662.8448
+    }
+   ],
+   "log_gain": 0.04795911141401199,
+   "artifacts": [
+    [
+     "gds",
+     "sha256:d1677d6e41638af08f9da1d0d33f0bca4971fe5d54eb8e5f346193d97c583a2e"
+    ],
+    [
+     "def",
+     "sha256:2264017c58757b1e3af5b5b0d04d70c1c3c637bd7bfca6ff74536de7c37dcaee"
+    ],
+    [
+     "netlist",
+     "sha256:23456b0ab997271137bf7dd104f684ed01c50889c1f779b7fcad6af4db32b010"
+    ],
+    [
+     "signoff",
+     "sha256:d47fcf277fbdb2f2a916b450ad96e6987ec5dfa29d2a3bdd8e7eba0fc6475e2f"
+    ],
+    [
+     "spef",
+     "sha256:fee0572a66c106d436debe35c1df12d803225c24c6fbc60440c2473bf9848606"
+    ],
+    [
+     "spef",
+     "sha256:6038d4488a0a68b5c651a17a988bfcc3308311a8c862064781f0e5e9e62fe545"
+    ],
+    [
+     "spef",
+     "sha256:6c4bb6f5ed45ac426ea5a187474d7d6ccc235d8e0e98fc089c46dd94dfee54bc"
+    ],
+    [
+     "graph",
+     "sha256:7c043863278d1c8a59e16e9c755ac7d894b6654e5b2ff6da23b4cb3521c3e985"
+    ]
+   ]
+  },
+  {
+   "attempt": "var.4",
+   "config": {
+    "place.density": 0.75
+   },
+   "outcome": "neutral",
+   "leases": [
+    {
+     "lease": "lease-f61a1356974a50973da5",
+     "state": "succeeded",
+     "code": null
+    }
+   ],
+   "wall_seconds": 68.559,
+   "cpu_seconds": null,
+   "run": "gcd8-05d56b",
+   "report": "sha256:a01a66f3ab2fa649f80254168e567160f8a892673d236445a11f31cdbf4ebe97",
+   "required_not_passed": [],
+   "costs": [
+    {
+     "corner": "ss_max",
+     "metric": "effective_period",
+     "mode": "func",
+     "unit": "ns",
+     "value": 5.712414924994996
+    },
+    {
+     "metric": "cell_area",
+     "unit": "um^2",
+     "value": 1667.8496
+    }
+   ],
+   "log_gain": 0.04331753151196205,
+   "artifacts": [
+    [
+     "gds",
+     "sha256:ae64e0145b0368fb850f099f2b9765efc3c8e990cdfe3fc8b59b7a0f3dfd25fe"
+    ],
+    [
+     "def",
+     "sha256:51046edb84500ba41b8daf086a1d325a6b294e21128d4a2d16cf2b12718d29cb"
+    ],
+    [
+     "netlist",
+     "sha256:8df04bec30c21466e61afe275de3a711d9d9ba8e6dc0c07348a43bd8e641494c"
+    ],
+    [
+     "signoff",
+     "sha256:8265b6708a0d0135a280f6e2beede5e3c6351cc6e0a91c0f042503a104dd12b2"
+    ],
+    [
+     "spef",
+     "sha256:8a9fa0360d3b18a4ec93ac5a32a0233c79c78cfe7307cafb7f5a9bb4bbb0911e"
+    ],
+    [
+     "spef",
+     "sha256:6238e457b23c2e0896692dd0c8cd68f62e03c64ae309af57328801de08989aa9"
+    ],
+    [
+     "spef",
+     "sha256:5620ccc919a549714d029135bde9dd79ce84579400791a918a6fd2247050905c"
+    ],
+    [
+     "graph",
+     "sha256:57caad2eb37ec4aea67bd37ac457a3595f15f7aa851d299045727d58b1e9e7b2"
+    ]
+   ]
+  },
+  {
+   "attempt": "var.5",
+   "config": {
+    "place.density": 0.85
+   },
+   "outcome": "improved",
+   "leases": [
+    {
+     "lease": "lease-35aee4b7400cc512b55d",
+     "state": "succeeded",
+     "code": null
+    }
+   ],
+   "wall_seconds": 61.999,
+   "cpu_seconds": null,
+   "run": "gcd8-3c937f",
+   "report": "sha256:6ba12d7c5e66d640106a6759879aed0f5a151c42160954840a64fc4556d2334f",
+   "required_not_passed": [],
+   "costs": [
+    {
+     "corner": "ss_max",
+     "metric": "effective_period",
+     "mode": "func",
+     "unit": "ns",
+     "value": 5.668554452943695
+    },
+    {
+     "metric": "cell_area",
+     "unit": "um^2",
+     "value": 1661.5936
+    }
+   ],
+   "log_gain": 0.04905038891566316,
+   "artifacts": [
+    [
+     "gds",
+     "sha256:e256ad53f2a7a0b0619182e25b0e739840cbf63b026e877c1c7a94ade5b8ffbb"
+    ],
+    [
+     "def",
+     "sha256:4951178c78f3707ad1f06e7f682166dc8bf54769fe741658be6bbe876f18c9b1"
+    ],
+    [
+     "netlist",
+     "sha256:de0f882f439aa5ee07a3723935dacf0a66f80bab0667c43a28ab07d0b070d2ac"
+    ],
+    [
+     "signoff",
+     "sha256:7d71c71b331af154b721395605925abe156fba4f992c01973c101f3963a58b5f"
+    ],
+    [
+     "spef",
+     "sha256:0b15c1716b4786edeac3397fb4bcc5714fc4a137b2a94b80ce24d72107c32667"
+    ],
+    [
+     "spef",
+     "sha256:57908bfd5b8ee36e74a81deda784e6688269143daa5dcf27860c47653143cb60"
+    ],
+    [
+     "spef",
+     "sha256:b2624e100d47eee36a453840f6ce789c2d06b8ac64717606584a31e8b3564191"
+    ],
+    [
+     "graph",
+     "sha256:6b5999008f5855c78f12a55b9295ef93c40d99f50b9e8e968e573456d0a05952"
+    ]
+   ]
+  }
+ ]
+}

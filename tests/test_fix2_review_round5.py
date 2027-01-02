@@ -458,9 +458,15 @@ def test_r5_02_nothing_the_controller_can_record_comes_from_a_deeper_file(tmp_pa
     """The deepest report a result can hold, from settings given in process.
 
     A ``patch`` puts its members into the report. With a member nested 63
-    deep the report uses all 64 levels, and its job file all 66. One level
-    more and the controller cannot record the report, whatever the worker
-    answers, so the bound on a file takes nothing that was ever recorded.
+    deep the report uses all 64 levels, and its job file all 66: the worker
+    answers for it as it was saved. One level more and the file is past the
+    bound, and no controller could record the report whatever the worker
+    answered, so the bound on a file takes nothing that was ever recorded.
+
+    Since revision 6 of the contracts the controller holds a report to
+    ``pilot.job-report/v1``, which has no member a patch could add. It
+    records neither of the two reports, so where the bound lies is read
+    from the worker's own answer.
     """
     fault = {"attempt": "base.0", "kind": "patch_report", "patch": {"extra": nest(depth, 1)}}
     run = campaign(tmp_path, [STOP], sim(fault))
@@ -468,11 +474,13 @@ def test_r5_02_nothing_the_controller_can_record_comes_from_a_deeper_file(tmp_pa
     (completion,) = [
         event["payload"] for event in run.of("completion") if "job" in event["payload"]
     ]
-    assert completion["status"] == status
+    assert completion["status"] == "failed"
+    assert completion["code"] == "infrastructure.tool_error"
+    (job,) = run.jobs()
+    answer = run.new_worker().lookup(job["lease"])
+    assert answer.state == status
     if status == "succeeded":
-        (job,) = run.jobs()
-        answer = run.new_worker().lookup(job["lease"])
-        assert answer.state == "succeeded" and answer.report["extra"] == nest(depth, 1)
+        assert answer.report["extra"] == nest(depth, 1)
 
 
 def test_r5_02_the_engine_document_states_the_rule():

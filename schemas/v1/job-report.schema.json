@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sipath-pilot:v1:job-report",
+  "title": "pilot.job-report/v1",
+  "description": "What a worker hands back for a job that ran to its end: the design state it produced, the checks and measurements of that state, and what was kept of it. A report says what happened to the candidate. It is not a statement that the candidate is good: a report whose flow check failed is still a report. A job that could not run at all has no report.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "run", "graph", "promoted", "checks", "measurements", "artifacts", "reports"],
+  "properties": {
+    "schema": { "const": "pilot.job-report/v1" },
+    "run": {
+      "description": "The worker's identifier of the run the job made.",
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+    },
+    "graph": {
+      "description": "The identifier, within the run, of the last design state the job produced.",
+      "$ref": "urn:sipath-pilot:v1:common#/$defs/id"
+    },
+    "promoted": {
+      "description": "Whether the candidate advanced past placement, even if a later step failed (plan section 16).",
+      "type": "boolean"
+    },
+    "checks": {
+      "description": "One entry per check and condition. A check that was skipped, omitted or could not be decided is inconclusive. It has not passed.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "status"],
+        "properties": {
+          "name": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+          "status": { "enum": ["pass", "fail", "inconclusive"] },
+          "corner": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" },
+          "mode": { "$ref": "urn:sipath-pilot:v1:common#/$defs/id" }
+        }
+      }
+    },
+    "measurements": {
+      "description": "Each with its unit and the conditions it was taken under. A measurement is identified by its name, corner, mode and workload, and no identity may appear twice.",
+      "type": "array",
+      "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/metric" }
+    },
+    "artifacts": {
+      "description": "Files the worker kept, addressed by digest.",
+      "type": "array",
+      "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/artifact" }
+    },
+    "reports": {
+      "description": "References a policy may cite or ask to read.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "urn:sipath-pilot:v1:common#/$defs/ref" }
+    }
+  }
+}

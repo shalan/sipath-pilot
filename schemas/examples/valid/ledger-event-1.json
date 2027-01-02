@@ -6,7 +6,7 @@
   "event": "ev-0001",
   "kind": "reservation",
   "at": "2027-01-04T09:01:00Z",
-  "prev": "sha256:c46ee572fa912342d06fd0ca88ba04e7aae099f6af123a236d55980a6f2acfd8",
+  "prev": "sha256:30e7d11db5dbf1c58e83bb55ce67c705e4d0ab63fe36825688bfd11b7c982078",
   "attempt": "place.1",
   "parent_attempt": "place.0",
   "idempotency_key": "req-07-a",
@@ -25,5 +25,5 @@
     "seed": 1,
     "proposal": "sha256:bd71ed3fad11e40bfd2553cbc2ea2f62d403d0b1e8c0ec9590fc213a9d2fcb03"
   },
-  "digest": "sha256:d724544dac0996007916c1c9ea046febb0e9dfc4b4e4e0fd9c1f327534b557d1"
+  "digest": "sha256:343eeee36ad9da4f29cedce2450c4618f48a1a17d05c802bff59b457c56b01dd"
 }

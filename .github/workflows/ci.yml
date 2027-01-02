@@ -91,7 +91,8 @@ jobs:
       - name: The installed package carries its schemas
         working-directory: ${{ runner.temp }}
         run: |
-          test "$(venv/bin/pilot schemas | wc -l)" -eq 16
+          test "$(venv/bin/pilot schemas | wc -l)" -eq 18
+          venv/bin/python -c "import pilot.mcp, pilot.evaluation.calibrate, pilot.workers.sipath.runner"
           venv/bin/python -c "from pilot.contracts.registry import schema_root; assert 'site-packages' in str(schema_root())"
           venv/bin/pilot validate "$GITHUB_WORKSPACE/schemas/examples/valid"
           venv/bin/pilot schemas --revision

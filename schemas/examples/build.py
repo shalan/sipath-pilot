@@ -28,6 +28,7 @@ from typing import Any
 from pilot.canonical import digest, digest_bytes
 from pilot.contracts.evidence import GENESIS, inventory_digest, seal
 from pilot.contracts.registry import contract_identity
+from pilot.evaluation.calibrate import plan_of, schedule, summarize
 
 HERE = Path(__file__).resolve().parent
 CAMPAIGN = "demo-01"
@@ -722,7 +723,101 @@ RESULT_MODEL_BACKED["revisions"]["model"] = "example-model-2027-01"
 RESULT_MODEL_BACKED["costs"].update(tokens_in=1840, tokens_out=212)
 RESULT_MODEL_BACKED["sampling"] = {"constrained": None, "settings": {"temperature": 0}}
 
+# A job report, and the calibration report built from eighteen of them.
+
+
+def _job_report(
+    index: int, period: float, area: float, passed: bool = True, run: str | None = None
+) -> Record:
+    return {
+        "schema": "pilot.job-report/v1",
+        "run": run or f"run-{index}",
+        "graph": "signoff.0",
+        "promoted": True,
+        "checks": [
+            {"name": check["name"], "status": "pass" if passed else "fail"}
+            for check in TASK["checks"]
+        ],
+        "measurements": [
+            {"name": "effective_period", "value": period, "unit": "ns", "corner": CORNER,
+             "mode": "func"},
+            {"name": "setup_slack", "value": 10.0 - period, "unit": "ns", "corner": CORNER,
+             "mode": "func"},
+            {"name": "cell_area", "value": area, "unit": "um^2"},
+        ],
+        "artifacts": [
+            {"role": "netlist", "digest": label(f"netlist of calibration run {index}"),
+             "bytes": 37374}
+        ],
+        "reports": [f"cal.{index}/flow/summary"],
+    }  # fmt: skip
+
+
+JOB_REPORT = _job_report(0, 6.146, 1690.37)
+
+# Same-seed repeats agree exactly in one profile and not in the other; seeds differ in both.
+_NOISE = {
+    4: {"repeat": [0.0, 0.0, 0.0, 0.0, 0.0], "seed": [0.012, -0.008, 0.02, 0.004]},
+    2: {"repeat": [0.0, 0.002, 0.0, -0.001, 0.0], "seed": [0.01, -0.006, 0.018, 0.002]},
+}
+
+
+def _calibration_runs(threads: int) -> list[Record]:
+    offsets = _NOISE[threads]["repeat"] + _NOISE[threads]["seed"]
+    order = schedule(1, [2, 3, 4, 5], 5)
+    return [
+        {
+            "index": index,
+            "seed": seed,
+            "applied_seed": seed,
+            "repeat": repeat,
+            "job": f"job-cal-t{threads}-s{seed}-r{repeat}",
+            "state": "succeeded",
+            "code": None,
+            "run": f"run-t{threads}-{index}",
+            "threads": threads,
+            "wall_seconds": 49.0 + index,
+            "report": _job_report(
+                index,
+                round(6.146 + offsets[index], 3),
+                1690.37 + index % 2,
+                run=f"run-t{threads}-{index}",
+            ),
+        }
+        for index, (seed, repeat) in enumerate(order)
+    ]
+
+
+def _calibration(drop_last_in: int | None = None) -> Record:
+    manifest = copy.deepcopy(MANIFEST)
+    manifest["task"]["tolerance_report"] = None
+    manifest["measurement"]["seeds"] = [1, 2, 3, 4, 5]
+    profiles = []
+    for threads in (4, 2):
+        runs = _calibration_runs(threads)
+        if threads == drop_last_in:
+            runs[-1].update(state="failed", code="infrastructure.worker_lost", report=None)
+        execution = {**EXECUTION, "recorded": "effective", "threads_per_trial": threads}
+        execution["threads_per_tool"] = {"openroad": threads, "yosys": 1}
+        profiles.append({"threads": threads, "execution": execution, "runs": runs})
+    return summarize(
+        manifest,
+        plan_of(manifest, [4, 2], 5),
+        profiles,
+        "sim",
+        {},
+        "2027-01-04T08:00:00Z",
+        "demo-01-noise",
+    )
+
+
+CALIBRATION = _calibration()
+CALIBRATION_INCOMPLETE = _calibration(drop_last_in=2)
+
 VALID: dict[str, Record] = {
+    "job-report": JOB_REPORT,
+    "calibration": CALIBRATION,
+    "calibration-uncalibrated-profile": CALIBRATION_INCOMPLETE,
     "observation-after-read": OBSERVATION_AFTER_READ,
     "result-baseline": RESULT_BASELINE,
     "platform": PLATFORM,
@@ -818,7 +913,230 @@ def resealed(change: Callable[[Record], None]) -> Callable[[Record], None]:
 
 # name: (base example, change, stage, code, pointer)
 Case = tuple[str, Callable[[Record], None], str, str, str]
+
+
+def _repeat(path: str) -> Callable[[Record], None]:
+    """State the first entry of a list a second time."""
+
+    def change(record: Record) -> None:
+        record[path].append(copy.deepcopy(record[path][0]))
+
+    return change
+
+
+def _at(path: str, value: Any) -> Callable[[Record], None]:
+    """Set a member reached through names and list indexes, as in ``a/0/b``."""
+
+    def change(record: Record) -> None:
+        node: Any = record
+        *parents, last = path.split("/")
+        for part in parents:
+            node = node[int(part)] if isinstance(node, list) else node[part]
+        if isinstance(node, list):
+            node[int(last)] = value
+        else:
+            node[last] = value
+
+    return change
+
+
 INVALID: dict[str, Case] = {
+    # A job report.
+    "job-report-without-contract": (
+        "job-report",
+        drop("schema"),
+        "schema",
+        "format.unknown_schema",
+        "/schema",
+    ),
+    "job-report-unknown-status": (
+        "job-report",
+        _at("checks/0/status", "skipped"),
+        "schema",
+        "enum",
+        "/checks/0/status",
+    ),
+    "job-report-measurement-without-unit": (
+        "job-report",
+        _at("measurements/0", {"name": "cell_area", "value": 1.0}),
+        "schema",
+        "required",
+        "/measurements/0",
+    ),
+    "job-report-artifact-without-digest": (
+        "job-report",
+        _at("artifacts/0", {"role": "gds", "bytes": 1}),
+        "schema",
+        "required",
+        "/artifacts/0",
+    ),
+    "job-report-extra-member": (
+        "job-report",
+        put("verdict", "good"),
+        "schema",
+        "additionalProperties",
+        "",
+    ),
+    "job-report-check-stated-twice": (
+        "job-report",
+        _repeat("checks"),
+        "semantic",
+        "semantic.duplicate_check",
+        "/checks/6",
+    ),
+    "job-report-measurement-stated-twice": (
+        "job-report",
+        _repeat("measurements"),
+        "semantic",
+        "semantic.duplicate_measurement",
+        "/measurements/3",
+    ),
+    # A calibration report.
+    "calibration-without-profiles": (
+        "calibration",
+        put("profiles", []),
+        "schema",
+        "minItems",
+        "/profiles",
+    ),
+    "calibration-negative-range": (
+        "calibration",
+        _at("profiles/0/log_gain/seed_range", -0.1),
+        "schema",
+        "minimum",
+        "/profiles/0/log_gain/seed_range",
+    ),
+    "calibration-declared-environment": (
+        "calibration",
+        _at("profiles/0/execution/recorded", "declared"),
+        "semantic",
+        "semantic.declared_environment",
+        "/profiles/0/execution",
+    ),
+    "calibration-profile-at-other-threads": (
+        "calibration",
+        _at("profiles/1/execution/threads_per_trial", 4),
+        "semantic",
+        "semantic.thread_mismatch",
+        "/profiles/1/execution",
+    ),
+    "calibration-run-at-other-threads": (
+        "calibration",
+        _at("profiles/0/runs/3/threads", 8),
+        "semantic",
+        "semantic.thread_mismatch",
+        "/profiles/0/runs/3/threads",
+    ),
+    "calibration-tolerance-below-the-ranges": (
+        "calibration",
+        both(_at("profiles/0/log_gain/tolerance", 0.0), _at("gating/0/log_gain", 0.0)),
+        "semantic",
+        "semantic.tolerance_mismatch",
+        "/profiles/0/log_gain/tolerance",
+    ),
+    "calibration-gating-not-the-profile": (
+        "calibration",
+        _at("gating/1/log_gain", 0.0),
+        "semantic",
+        "semantic.gating_mismatch",
+        "/gating",
+    ),
+    "calibration-calibrated-with-a-failed-run": (
+        "calibration-uncalibrated-profile",
+        both(
+            _at("profiles/1/log_gain/calibrated", True),
+            _at("profiles/1/log_gain/repeat_range", 0.0),
+            _at("profiles/1/log_gain/seed_range", 0.0),
+        ),
+        "semantic",
+        "semantic.calibrated_without_runs",
+        "/profiles/1/log_gain/calibrated",
+    ),
+    # A report is held to the runs it lists: its conclusions are derived again.
+    "calibration-seed-range-not-the-samples": (
+        "calibration",
+        both(
+            _at("profiles/0/log_gain/seed_range", 0.0),
+            _at(
+                "profiles/0/log_gain/tolerance",
+                CALIBRATION["profiles"][0]["log_gain"]["resolution"],
+            ),
+            _at("gating/0/log_gain", CALIBRATION["profiles"][0]["log_gain"]["resolution"]),
+        ),
+        "semantic",
+        "semantic.noise_mismatch",
+        "/profiles/0/log_gain",
+    ),
+    "calibration-run-without-its-measurements": (
+        "calibration",
+        _at("profiles/0/runs/5/measurements", []),
+        "semantic",
+        "semantic.gain_mismatch",
+        "/profiles/0/runs/5/log_gain",
+    ),
+    "calibration-gain-withheld": (
+        "calibration",
+        _at("profiles/0/runs/5/log_gain", None),
+        "semantic",
+        "semantic.gain_mismatch",
+        "/profiles/0/runs/5/log_gain",
+    ),
+    "calibration-reference-names-another-run": (
+        "calibration",
+        _at("profiles/0/reference/run", "another-run"),
+        "semantic",
+        "semantic.reference_mismatch",
+        "/profiles/0/reference/run",
+    ),
+    "calibration-one-job-counted-twice": (
+        "calibration",
+        _at("profiles/1/runs/0/job", CALIBRATION["profiles"][0]["runs"][0]["job"]),
+        "semantic",
+        "semantic.duplicate_run",
+        "/profiles/1/runs/0/job",
+    ),
+    "calibration-run-at-another-seed": (
+        "calibration",
+        _at("profiles/0/runs/6/applied_seed", 1),
+        "semantic",
+        "semantic.seed_not_applied",
+        "/profiles/0/runs/6/applied_seed",
+    ),
+    "calibration-between-profiles-not-the-references": (
+        "calibration",
+        _at("between_profiles/0/log_gain", 0.5),
+        "semantic",
+        "semantic.between_mismatch",
+        "/between_profiles/0/log_gain",
+    ),
+    "calibration-without-scorer": (
+        "calibration",
+        _at("fixture/scorer", None),
+        "schema",
+        "type",
+        "/fixture/scorer",
+    ),
+    "calibration-reference-not-the-first-run": (
+        "calibration",
+        _at("profiles/0/reference/index", 3),
+        "semantic",
+        "semantic.reference_mismatch",
+        "/profiles/0/reference",
+    ),
+    "calibration-runs-out-of-schedule": (
+        "calibration",
+        _at("profiles/0/runs/5/seed", 9),
+        "semantic",
+        "semantic.schedule_mismatch",
+        "/profiles/0/runs",
+    ),
+    "calibration-profiles-not-the-plan": (
+        "calibration",
+        _at("plan/threads", [2, 4]),
+        "semantic",
+        "semantic.profile_mismatch",
+        "/profiles",
+    ),
     # Schema: shape and vocabulary.
     "proposal-extra-member": (
         "proposal-variant",
