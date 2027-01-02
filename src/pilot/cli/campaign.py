@@ -69,16 +69,28 @@ WORKERS = {"sim": SimWorker, "sipath": SiPathWorker}
 def _worker(root: Path, store: CampaignStore, binding: dict[str, Any]) -> Worker:
     kind = binding["worker"].get("kind", "sim")
     if kind not in WORKERS:
-        raise SettingsError(f"unknown worker '{kind}'")
+        raise SettingsError(f"the worker kind must be one of {', '.join(sorted(WORKERS))}")
     return WORKERS[kind](root / "worker", store.manifest, binding["worker"]["config"])
 
 
-def _execute(root: Path, store: CampaignStore, binding: dict[str, Any]) -> int:
+def _execute(
+    root: Path,
+    store: CampaignStore,
+    binding: dict[str, Any],
+    report: dict[str, Any] | None = None,
+) -> int:
     """Run the campaign in ``store`` as ``binding`` says, and close the store.
 
     ``binding`` is the one the caller checked. It is not read again from the
     directory, so what was checked is what runs. The store is closed however
     this ends, also when the worker or the engine cannot be made.
+
+    ``report`` is the calibration report the caller validated for this
+    campaign, or None if the campaign runs without one. Whether one is
+    needed is the caller's to decide, from the manifest and the worker kind,
+    and never from whether a file happens to be there when this runs. With a
+    report, the worker made here is held to it before the engine starts, and
+    the campaign's copy must still be that report.
     """
     try:
         problem = interval_problem(binding.get("poll_interval", 0.5))
@@ -100,15 +112,17 @@ def _execute(root: Path, store: CampaignStore, binding: dict[str, Any]) -> int:
         except EngineError as exc:
             # Refused by the engine before it read or wrote anything.
             return _fail(f"{root}: the campaign cannot be run as it was started: {exc}", EXIT_USAGE)
-        kept = root / CALIBRATION
-        if kept.exists():
+        if report is not None:
             # The worker that is about to run the campaign is the one held to
             # the report, not another made for the purpose: what it states
-            # here is what every job of it is then compared with.
+            # here is what every job of it is then compared with. The report
+            # is the one the caller validated. The campaign's copy is read
+            # once more only to see that it is still there and still that
+            # report: a campaign must not go on beside a copy that has been
+            # taken away or exchanged while the worker was being made.
+            kept = root / CALIBRATION
             kind = binding["worker"].get("kind", "sim")
-            report, fault = _report(kept, store.manifest, kind)
-            if report is not None and fault is None:
-                fault = _setup_fault(store.manifest, report, kind, worker)
+            fault = _copy_fault(kept, report) or _setup_fault(store.manifest, report, kind, worker)
             if fault:
                 return _fail(f"{kept}: {fault}", EXIT_PREFLIGHT)
         state = engine.run()
@@ -172,6 +186,10 @@ def _run(args: argparse.Namespace) -> int:
         "worker": {"kind": args.worker, "config": config},
         "poll_interval": args.poll_interval,
     }
+    if report is not None:
+        # So that a later resume knows a report belongs to this campaign,
+        # whatever worker it runs on and whatever is left in the directory.
+        binding["calibration"] = digest(report)
     store = None
     try:
         store = CampaignStore.create(root, manifest)
@@ -184,7 +202,7 @@ def _run(args: argparse.Namespace) -> int:
         if store is not None:
             store.close()
         return _fail(f"cannot start the campaign: {exc}", EXIT_USAGE)
-    return _execute(root, store, binding)
+    return _execute(root, store, binding, report)
 
 
 def _worker_fault(kind: str, manifest: dict[str, Any], config: Any) -> tuple[str, int] | None:
@@ -249,23 +267,25 @@ def _resume(args: argparse.Namespace) -> int:
     kind = held.get("kind", "sim") if isinstance(held, dict) else "sim"
     cited = store.manifest["task"]["tolerance_report"] is not None
     kept = root / CALIBRATION
-    if kept.exists() or (kind != "sim" and cited):
+    report = None
+    # Whether a report is needed follows from how the campaign was started
+    # and what its task cites, not from what is in the directory now.
+    if kept.exists() or binding.get("calibration") is not None or (kind != "sim" and cited):
         # The report is checked again on every resume, before anything is
         # asked of the worker or appended to the ledger. With a real tool a
         # cited report that is no longer here is a tolerance nobody can check.
         if not kept.exists():
-            fault: str | None = (
-                "the task cites a tolerance report and the campaign's copy of it is gone; "
-                "put the report back to resume"
-            )
+            fault: str | None = GONE
         else:
             # What can be told without the worker. The worker's own setup is
             # held to the report by the worker that resumes, before it runs.
-            _, fault = _report(kept, store.manifest, kind)
+            report, fault = _report(kept, store.manifest, kind)
+            if fault is None and binding.get("calibration") not in (None, digest(report)):
+                fault = "is not the report the campaign was started with"
         if fault:
             store.close()
             return _fail(f"{kept}: {fault}", EXIT_PREFLIGHT)
-    return _execute(root, store, binding)
+    return _execute(root, store, binding, report)
 
 
 def _report(
@@ -281,6 +301,25 @@ def _report(
         return None, f"is not a valid report: {issues[0].code} at {issues[0].pointer or '/'}"
     problems = calibrate.binding_problems(manifest, report, worker)
     return report, "; ".join(problems) or None
+
+
+GONE = (
+    "the task cites a tolerance report and the campaign's copy of it is gone; "
+    "put the report back to resume"
+)
+
+
+def _copy_fault(kept: Path, report: dict[str, Any]) -> str | None:
+    """Why the campaign's copy is no longer the validated report. None if it still is."""
+    try:
+        found = strict_loads(kept.read_bytes())
+    except FileNotFoundError:
+        return GONE
+    except (OSError, FormatError) as exc:
+        return f"cannot be read: {exc}"
+    if digest(found) != digest(report):
+        return "is not the report that was checked for this campaign"
+    return None
 
 
 def _setup_fault(
