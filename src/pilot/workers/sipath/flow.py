@@ -229,6 +229,15 @@ def chain_problem(
 STORED = ("step", "status", "parent", "params", "metrics")
 
 
+def stored_problem(chain: Sequence[Mapping[str, Any]], graph: Mapping[str, Any]) -> str | None:
+    """Why the graph in a run directory is not the attempts the server answered with.
+
+    For a caller that holds the order of the chain to its own record of what
+    it ran, as a regrade does for the steps it ran again.
+    """
+    return _stored_problem(chain, graph)
+
+
 def _stored_problem(chain: Sequence[Mapping[str, Any]], graph: Mapping[str, Any]) -> str | None:
     """Why the graph in the run directory is not the chain the server answered with."""
     listed = graph.get("attempts")

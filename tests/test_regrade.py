@@ -371,6 +371,64 @@ def failed_to_run(run: Run, store: CampaignStore, words: str) -> str:
     return str(failed.value)
 
 
+# E13: the attempt a step's job selected, the attempts the server lists, the graph SiPath
+# wrote and the outputs it answers with are four statements of one rerun. A grade was
+# decided from the first while a verdict cites the third.
+@pytest.mark.parametrize(
+    ("conflict", "words"),
+    [
+        (
+            {"stored": {"status": {"signoff": "failed"}}},
+            "step 'signoff': the stored graph records another status",
+        ),
+        (
+            {"stored": {"metrics": {"signoff": {"cell_area_um2": 3500.0}}}},
+            "step 'signoff': the stored graph records another metrics",
+        ),
+        (
+            {"outputs_about": {"status": "failed"}},
+            "get_outputs says the attempt the rerun ended in is 'failed'",
+        ),
+        (
+            {"outputs_about": {"attempt": "other.0"}},
+            "get_outputs answered about another attempt than the one the rerun ended in",
+        ),
+    ],
+)
+def test_a_rerun_whose_evidence_contradicts_itself_is_not_graded(tmp_path, conflict, words):
+    run = powered(tmp_path)
+    store = run.store()
+    try:
+        run.fake.update(**conflict)
+        said = failed_to_run(run, store, "the rerun's evidence contradicts itself")
+        assert words in said and "run the command again" in said
+        # Nothing was decided, so the same command grades once the tool agrees with itself.
+        run.fake.update(**{key: {} for key in conflict})
+        worker = run.new_worker()
+        done = grade(store, worker.artifact, "development", at=AT, level="L1", regrader=worker)
+        verdict = verdict_of(store, done)
+        assert verdict["level"] == "L1" and verdict["eligible"]
+    finally:
+        store.close()
+
+
+def test_a_rerun_whose_evidence_agrees_is_graded_from_the_graph_it_cites(tmp_path):
+    run = powered(tmp_path)
+    store = run.store()
+    try:
+        # The stored graph and the outputs say again what the server lists: no conflict.
+        run.fake.update(
+            stored={"status": {"signoff": "selected"}}, outputs_about={"status": "selected"}
+        )
+        worker = run.new_worker()
+        done = grade(store, worker.artifact, "development", at=AT, level="L1", regrader=worker)
+        verdict = verdict_of(store, done)
+        assert verdict["level"] == "L1" and verdict["eligible"]
+        assert {check["status"] for check in verdict["checks"]} == {"pass"}
+    finally:
+        store.close()
+
+
 def test_a_file_of_the_run_that_was_changed_is_named_and_nothing_is_recorded(run, store):
     attempt = of(store)[0]
     spef = job_directory(run, attempt) / "run" / "extract" / "0" / "d.spef"

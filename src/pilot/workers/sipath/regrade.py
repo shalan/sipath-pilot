@@ -364,6 +364,53 @@ def _outcome(
     )
 
 
+def _evidence_problem(
+    fork: str,
+    head: Mapping[str, Any] | None,
+    head_graph: Mapping[str, Any] | None,
+    ran: Sequence[tuple[str, str]],
+    again: Sequence[Mapping[str, Any]],
+    tail_graph: Mapping[str, Any],
+    outputs: Any,
+) -> str | None:
+    """Why what the server answered and what it wrote do not tell one story. None if they do.
+
+    A grade is decided from three statements of the rerun: the attempt each
+    step's job selected (``ran``), the attempts the server lists (``again``,
+    and ``head`` for the first step), and the graphs SiPath wrote into the
+    run directories, which are what a verdict cites. They must agree: one
+    selected attempt per step that was run again, each the one its job
+    named, each the child of the one before back to the attempt the fork was
+    taken at, and each in the stored graph with the same step, status,
+    parent, parameters and metrics. ``outputs`` is None when the rerun
+    stopped at a step; otherwise it must be about the last of those attempts.
+    """
+    if len(again) != len(ran):
+        return f"the server lists {len(again)} attempts for {len(ran)} steps that were run again"
+    previous = fork
+    for attempt, (step, selected) in zip(again, ran, strict=True):
+        if attempt.get("id") != selected or attempt.get("step") != step:
+            return f"step '{step}': the chain holds another attempt than the one its job selected"
+        if attempt.get("status") != "selected":
+            return f"step '{step}': its attempt is listed as '{attempt.get('status')}'"
+        if attempt.get("parent") != previous:
+            return f"step '{step}': its attempt does not follow the one before it from the fork"
+        previous = selected
+    problem = mapping.stored_problem(again, tail_graph)
+    if problem is None and head is not None and head_graph is not None:
+        if head.get("status") != "selected" or head.get("parent") is not None:
+            return f"step '{head.get('step')}': its attempt is not the selected start of a run"
+        problem = mapping.stored_problem([head], head_graph)
+    if problem is not None:
+        return problem
+    if outputs is not None:
+        if not (isinstance(outputs, Mapping) and outputs.get("attempt") == previous):
+            return "get_outputs answered about another attempt than the one the rerun ended in"
+        if outputs.get("status") != "selected":
+            return f"get_outputs says the attempt the rerun ended in is '{outputs.get('status')}'"
+    return None
+
+
 def _checkpoint(graph: Mapping[str, Any], attempt: str) -> tuple[str, str] | None:
     """The file an attempt left as its result and the digest SiPath recorded for it."""
     listed = graph.get("attempts")
@@ -518,6 +565,7 @@ def _regrade(
         raise WorkerError("fork_run returned no run", transient=False)
     parent: str | None = shape.fork
     stopped = None
+    ran: list[tuple[str, str]] = []
     for step in shape.tail:
         status = session.step(run, step, parent, asked.get(step))
         selected = _outcome(session, run, step, status, session.attempts(run))
@@ -525,6 +573,7 @@ def _regrade(
             stopped = step
             break
         parent = selected
+        ran.append((step, selected))
     attempts = session.attempts(run)
     outputs = session.call("get_outputs", run_id=run, attempt=parent) if stopped is None else {}
     for opened in (run, base, head_run):
@@ -542,6 +591,16 @@ def _regrade(
     completed = stopped is None and (shape.first is None or head is not None)
     chain = mapping.selected_chain(attempts, parent)
     again = [a for a in chain if a.get("step") in shape.tail]
+    # The tool's answers and the graphs it wrote must tell one story (E13). If they do
+    # not, nothing can be said of the candidate from this rerun, and another may differ.
+    contradiction = _evidence_problem(
+        shape.fork, head, head_graph, ran, again, tail_graph, outputs if stopped is None else None
+    )
+    if contradiction is not None:
+        raise WorkerError(
+            f"the rerun's evidence contradicts itself: {contradiction}; run the command again",
+            transient=True,
+        )
     rerun = ([head] if head is not None else []) + again
     problem = _workload_problem(again, tail_graph, tail_dir, task) if completed else None
     if problem is not None:
