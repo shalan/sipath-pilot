@@ -208,7 +208,7 @@ def test_artifacts_are_stored_under_their_digests(tmp_path, record, fake):
     w = worker(tmp_path, record, fake)
     done = finish(w, w.submit("lease-1", spec(record)).job)
     roles = [a["role"] for a in done.report["artifacts"]]
-    assert roles == ["gds", "def", "netlist", "spef", "graph"]
+    assert roles == ["gds", "def", "netlist", "signoff", "spef", "graph"]
     for artifact in done.report["artifacts"]:
         name = artifact["digest"].removeprefix("sha256:")
         stored = tmp_path / "worker" / "artifacts" / "sha256" / name[:2] / name
