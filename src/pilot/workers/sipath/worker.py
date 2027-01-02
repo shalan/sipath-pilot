@@ -23,9 +23,10 @@ Settings (``pilot run --worker sipath --worker-config FILE``)::
                default 1.0
     platform_files   the files the platform profile's set digests are of, by
                their paths below the PDK tree: {"libraries": {<library>:
-               [paths]}, "rules": [paths]}. The probe holds the manifest's
-               platform to what SiPath read (see ``binding``); a library or
-               the extraction rules with no files named here is refused.
+               [paths]}, "rules": [paths], "decks": {<check>: path}}. The
+               probe holds the manifest's platform to what SiPath read (see
+               ``binding``); a library, the extraction rules or a deck with no
+               file named here is refused.
     env        extra environment for the server: SIPATH_* settings, PDK_ROOT,
                PYTHONPATH. The server otherwise inherits only PATH, HOME and
                what Docker needs, so a setting in the operator's shell cannot
@@ -181,16 +182,21 @@ def _settings(config: Mapping[str, Any]) -> dict[str, Any]:
     named = config.get("platform_files", {})
     libraries = named.get("libraries", {}) if isinstance(named, Mapping) else None
     rules = named.get("rules", []) if isinstance(named, Mapping) else None
+    decks = named.get("decks", {}) if isinstance(named, Mapping) else None
     if (
         not isinstance(named, Mapping)
-        or set(named) - {"libraries", "rules"}
+        or set(named) - {"libraries", "rules", "decks"}
         or not isinstance(libraries, Mapping)
         or not all(isinstance(name, str) for name in libraries)
         or not all(_file_names(files) for files in [rules, *libraries.values()])
+        or not isinstance(decks, Mapping)
+        or not all(isinstance(name, str) for name in decks)
+        or not _file_names(list(decks.values()))
     ):
         raise SettingsError(
             "'platform_files' must be an object that may hold 'rules', a list of file paths "
-            "below the PDK tree, and 'libraries', which maps a library's name to such a list"
+            "below the PDK tree, 'libraries', which maps a library's name to such a list, and "
+            "'decks', which maps a check's name to the path of its deck"
         )
     timeouts = dict(TIMEOUTS)
     given = config.get("timeouts", {})
@@ -234,6 +240,7 @@ def _settings(config: Mapping[str, Any]) -> dict[str, Any]:
         "platform_files": {
             "libraries": {name: list(files) for name, files in libraries.items()},
             "rules": list(rules),
+            "decks": dict(decks),
         },
         "env": env,
         "poll_seconds": poll,

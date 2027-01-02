@@ -302,6 +302,9 @@ def main(
         "platform_files": {
             "libraries": {table["library"]: table["libraries"]},
             "rules": table["rules"],
+            # Which file is the deck of each check. A deck kept in SiPath's package
+            # is named by its path below the package.
+            "decks": {name: path for name, (_, path) in table["decks"].items()},
         },
         "env": {"PDK_ROOT": str(pdk_root)},
     }

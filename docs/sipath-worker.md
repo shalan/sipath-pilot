@@ -185,7 +185,7 @@ The design names its PDK, and nothing in a job says which platform the manifest 
 | --- | --- | --- |
 | `pdk.name` | the PDK SiPath resolved the design for | `/platform/pdk/name is not the PDK SiPath resolves the design for` |
 | `pdk.revision` | the release SiPath states of the installed tree: it is the revision or one of its words | `/platform/pdk/revision does not name the PDK release SiPath states` |
-| `decks.drc`, `decks.lvs`, `decks.antenna` | each is the SHA-256 of one file; one of the files the run read must have that content | `/platform/decks/lvs is not the content of any file the run read` |
+| `decks.drc`, `decks.lvs`, `decks.antenna` | each is the SHA-256 of one file, the deck of that check, which the `platform_files` setting names; the file of that name that the run read must have that content. Two checks may name one file | `/platform/decks/lvs is not the content of the file the run read as that deck` |
 | `extraction.rules`, `libraries[N].digest` | each is the digest of a set of files, which the `platform_files` setting names | `/platform/libraries/0/digest is not the digest of the installed files that 'platform_files' names for it` |
 
 A digest of a set does not say which files it is of. The `platform_files` setting names them by their paths below the PDK tree, and the digest is the canonical digest of the object that maps each name to the file's `sha256:` digest (`binding.files_digest`; `benchmarks/manifests.py` builds a profile with the same function and writes the names into `worker.json`). A named file the run read is hashed where SiPath read it and held to the 16 digits SiPath kept, so a file exchanged since is found. One the run did not read, such as the technology LEF of a corner the flow does not use, is hashed in the tree SiPath states it ran on. A set the settings name no files for, or none that the run read, cannot be held to anything and is refused as that.
@@ -281,7 +281,7 @@ The report cannot cite the manifest that cites it. It records the digests of the
 | `mode` | Mode stated on timing measurements | none |
 | `workload`, `power_corner` | Workload and corner stated on a power profile's measurements | none |
 | `min_activity_coverage` | Least fraction of pins a workload must annotate | `1.0` |
-| `platform_files` | The files the platform profile's set digests are of: `{"libraries": {<library>: [paths]}, "rules": [paths]}`, each a plain relative path below the PDK tree. A library or the extraction rules with no files named is refused by the probe. | none |
+| `platform_files` | The files the platform profile's set digests are of: `{"libraries": {<library>: [paths]}, "rules": [paths], "decks": {<check>: path}}`, each a plain relative path below the PDK tree (a deck of SiPath's own by its path below the package). A library, the extraction rules or a deck with no file named is refused by the probe: a digest that is merely found among the files a run read does not say what it is the digest of, so a profile with the digests of two decks exchanged is refused. | none |
 | `env` | Extra environment for the server. A name is not empty and holds no `=`; neither a name nor a value holds a NUL character. | none |
 | `poll_seconds` | How often the probe and the runner ask SiPath for a status: a positive number of at most 3600. This is the worker's own wait, not the controller's `--poll-interval`. | `0.5` |
 | `timeouts` | `start`, `call`, `cancel`, `probe`, `handover`, in seconds: each a positive number of at most 86400 | 60, 120, 60, 900, 30 |

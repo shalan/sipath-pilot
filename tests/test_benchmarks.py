@@ -208,6 +208,7 @@ def test_the_ihp_manifest_states_the_platform_as_installed(installed, add8):
         "platform_files": {
             "libraries": {"sg13g2_stdcell": ihp.PLATFORM["libraries"]},
             "rules": ihp.PLATFORM["rules"],
+            "decks": {name: path for name, (_, path) in ihp.PLATFORM["decks"].items()},
         },
         "env": {"PDK_ROOT": str(installed["pdk_root"])},
     }

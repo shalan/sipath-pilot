@@ -21,9 +21,13 @@ What can be compared, and how:
     is the revision, or one of its words.
 
 ``decks.*``
-    Each is the sha256 of one file. One of the files the run read must have
-    that content. SiPath keeps the leading digits of a file's sha256, and the
-    comparison is over the digits it kept, never fewer than sixteen.
+    Each is the sha256 of one file, the deck of one check. A digest that is
+    found among the files the run read does not say which check's deck it
+    is, so the worker's settings name the file of each (``platform_files``,
+    member ``decks``), and the digest must be the content of that file as
+    the run read it. Two checks may name one file. SiPath keeps the leading
+    digits of a file's sha256, and the comparison is over the digits it
+    kept, never fewer than sixteen.
 
 ``extraction.rules`` and ``libraries[].digest``
     Each is the digest of a set of files (``files_digest``). A digest does
@@ -125,6 +129,30 @@ def _set_problem(
     return None
 
 
+def _deck_problem(stated: Any, name: Any, recorded: Mapping[str, Any]) -> str | None:
+    """Why a deck digest of the profile is not the deck the run read for that check."""
+    if not relative_name(name):
+        return (
+            "cannot be held to the run: the worker's 'platform_files' names no file for it, "
+            "and a digest does not say which check's deck it is"
+        )
+    paths = [
+        path
+        for path in recorded
+        if isinstance(path, str) and (path == name or path.endswith("/" + name))
+    ]
+    if len(paths) > 1:
+        return (
+            "cannot be held to the run: the file 'platform_files' names for it is more than "
+            "one file the run read"
+        )
+    if not paths:
+        return "cannot be held to the run: the file 'platform_files' names for it was not read"
+    if not _same_content(stated, recorded[paths[0]]):
+        return "is not the content of the file the run read as that deck"
+    return None
+
+
 def platform_problems(
     profile: Mapping[str, Any],
     graph: Mapping[str, Any],
@@ -135,7 +163,8 @@ def platform_problems(
 
     ``graph`` is the run's record as SiPath wrote it. ``named`` is the
     worker's ``platform_files`` setting: the files of each library and of the
-    extraction rules, by their paths below the PDK tree. ``read`` gives the
+    extraction rules, by their paths below the PDK tree, and the file of each
+    deck. ``read`` gives the
     sha256 of a file by its path.
     """
     named = named if isinstance(named, Mapping) else {}
@@ -161,10 +190,12 @@ def platform_problems(
         )
         return problems
 
-    contents = list(recorded.values())
+    decks = named.get("decks")
+    decks = decks if isinstance(decks, Mapping) else {}
     for deck, stated in sorted(profile["decks"].items()):
-        if not any(_same_content(stated, kept) for kept in contents):
-            problems.append(f"/platform/decks/{deck} is not the content of any file the run read")
+        fault = _deck_problem(stated, decks.get(deck), recorded)
+        if fault:
+            problems.append(f"/platform/decks/{deck} {fault}")
     rules = profile["extraction"]["rules"]
     fault = _set_problem(rules, named.get("rules"), recorded, tree, read)
     if fault:

@@ -38,7 +38,7 @@ LIBRARY = "cells"
 LIBRARY_FILES = [f"libs.ref/{LIBRARY}/{LIBRARY}.lib", f"libs.ref/{LIBRARY}/{LIBRARY}.lef"]
 RULES_FILES = ["libs.tech/rcx/patterns.rules"]
 DECKS = {"drc": "libs.tech/drc/rules.drc", "lvs": "libs.tech/lvs/rules.lvs"}
-PLATFORM_FILES = {"libraries": {LIBRARY: LIBRARY_FILES}, "rules": RULES_FILES}
+PLATFORM_FILES = {"libraries": {LIBRARY: LIBRARY_FILES}, "rules": RULES_FILES, "decks": DECKS}
 
 
 def pdk_text(pdk: str, name: str) -> bytes:

@@ -109,7 +109,43 @@ def test_a_changed_deck_is_refused(tmp_path, fake, deck):
     (fake.pdk_root / PDK / DECKS[deck]).write_text("another deck\n")
     record = manifest()
     text = refusal(tmp_path, fake, record)
-    assert text == f"/platform/decks/{deck} is not the content of any file the run read"
+    assert (
+        text == f"/platform/decks/{deck} is not the content of the file the run read as that deck"
+    )
+    quiet(text, fake, record)
+
+
+# E14: a digest found among the files a run read does not say which check's deck it is.
+def test_deck_digests_exchanged_between_two_checks_are_refused(tmp_path, fake):
+    record = manifest()
+    decks = record["platform"]["decks"]
+    assert decks["drc"] != decks["lvs"]
+    decks["drc"], decks["lvs"] = decks["lvs"], decks["drc"]
+    text = refusal(tmp_path, fake, record)
+    assert text.split("; ") == [
+        "/platform/decks/drc is not the content of the file the run read as that deck",
+        "/platform/decks/lvs is not the content of the file the run read as that deck",
+    ]
+    quiet(text, fake, record)
+
+
+def test_one_file_may_be_the_deck_of_two_checks(tmp_path, fake):
+    shared = pdk_digest(PDK, DECKS["drc"])
+    record = manifest(**{"platform/decks": {"drc": shared, "lvs": shared}})
+    named = {**PLATFORM_FILES, "decks": {"drc": DECKS["drc"], "lvs": DECKS["drc"]}}
+    worker = SiPathWorker(tmp_path / "w", record, fake.settings(platform_files=named))
+    assert worker.environment()["runtimes"]["pdk"] == f"{PDK}@release-1"
+    # Named as two files, the same profile is the digest of the wrong one for LVS.
+    text = refusal(tmp_path / "other", fake, record)
+    assert text == "/platform/decks/lvs is not the content of the file the run read as that deck"
+
+
+@pytest.mark.parametrize("named", [{}, {"drc": DECKS["drc"]}, {"lvs": "libs.tech/lvs/none.lvs"}])
+def test_a_deck_with_no_file_to_hold_it_to_is_refused(tmp_path, fake, named):
+    record = manifest()
+    text = refusal(tmp_path, fake, record, platform_files={**PLATFORM_FILES, "decks": named})
+    assert "/platform/decks/lvs cannot be held to the run" in text
+    assert ("/platform/decks/drc" in text) == ("drc" not in named)
     quiet(text, fake, record)
 
 
@@ -141,8 +177,8 @@ def test_a_profile_that_states_another_digest_is_refused(tmp_path, fake):
     )
     text = refusal(tmp_path, fake, record)
     assert text.split("; ") == [
-        "/platform/decks/drc is not the content of any file the run read",
-        "/platform/decks/lvs is not the content of any file the run read",
+        "/platform/decks/drc is not the content of the file the run read as that deck",
+        "/platform/decks/lvs is not the content of the file the run read as that deck",
         "/platform/extraction/rules is not the digest of the installed files that "
         "'platform_files' names for it",
         "/platform/libraries/0/digest is not the digest of the installed files that "
@@ -191,6 +227,9 @@ def test_a_set_digest_with_no_files_to_hold_it_to_is_refused(tmp_path, fake, nam
         {"libraries": {LIBRARY: "file"}},
         {"libraries": [LIBRARY_FILES]},
         {"decks": ["x"]},
+        {"decks": {"drc": "/etc/passwd"}},
+        {"decks": {"drc": ["a.drc"]}},
+        {"other": {}},
     ],
 )
 def test_platform_files_are_names_below_the_tree(tmp_path, fake, named):
@@ -233,7 +272,7 @@ def test_a_file_exchanged_after_sipath_read_it_is_found():
 def test_a_named_file_the_run_did_not_read_is_hashed_in_the_tree_sipath_states():
     files = tree_files()
     extra = "libs.ref/cells/cells.min.lef"  # a view of a corner the flow does not use
-    named = {"libraries": {LIBRARY: [*LIBRARY_FILES, extra]}, "rules": RULES_FILES}
+    named = {**PLATFORM_FILES, "libraries": {LIBRARY: [*LIBRARY_FILES, extra]}}
     on_disk = {**files, f"/pdk/sky130A/{extra}": "sha256:" + "7" * 64}
     stated = files_digest(
         {**{name: pdk_digest(PDK, name) for name in LIBRARY_FILES}, extra: "sha256:" + "7" * 64}
@@ -254,7 +293,7 @@ def test_a_named_file_the_run_did_not_read_is_hashed_in_the_tree_sipath_states()
         "names for it is not a file the run read"
     ]
     # A set none of whose files the run read says nothing about the run.
-    only = {"libraries": {LIBRARY: [extra]}, "rules": RULES_FILES}
+    only = {**PLATFORM_FILES, "libraries": {LIBRARY: [extra]}}
     assert platform_problems(profile, graph, only, read) == [
         "/platform/libraries/0/digest cannot be held to the run: 'platform_files' names no "
         "file for it that the run read"
@@ -266,10 +305,14 @@ def test_a_name_that_is_two_files_of_the_run_is_refused():
     problems = platform_problems(
         manifest()["platform"], graph_of(files), PLATFORM_FILES, files.__getitem__
     )
-    assert problems[0] == (
+    assert problems[:3] == [
+        "/platform/decks/drc cannot be held to the run: the file 'platform_files' names for "
+        "it is more than one file the run read",
+        "/platform/decks/lvs cannot be held to the run: the file 'platform_files' names for "
+        "it is more than one file the run read",
         "/platform/extraction/rules cannot be held to the run: file 0 that 'platform_files' "
-        "names for it is more than one file the run read"
-    )
+        "names for it is more than one file the run read",
+    ]
 
 
 def test_a_run_that_records_no_inputs_binds_nothing():
@@ -350,6 +393,19 @@ def test_calibrate_refuses_before_its_directory_exists(tmp_path, fake, capsys, c
     err = capsys.readouterr().err
     assert "refused: the worker cannot run this manifest" in err and member in err
     assert not (tmp_path / "cal").exists() and fake.job_runs() == []
+
+
+def test_run_refuses_deck_digests_exchanged_in_the_manifest(tmp_path, fake, capsys):
+    record = files(tmp_path, fake)
+    decks = record["platform"]["decks"]
+    assert decks["drc"] != decks["lvs"]
+    decks["drc"], decks["lvs"] = decks["lvs"], decks["drc"]
+    (tmp_path / "campaign.json").write_text(json.dumps(record))
+    assert main(run_command(tmp_path)) == EXIT_PREFLIGHT
+    err = capsys.readouterr().err
+    assert REFUSED in err and "/platform/decks/drc" in err and "/platform/decks/lvs" in err
+    assert "Nothing was created" in err
+    assert not (tmp_path / "campaign").exists() and fake.job_runs() == []
 
 
 def test_run_refuses_a_toolchain_the_manifest_does_not_declare(tmp_path, fake, capsys):
