@@ -28,6 +28,7 @@ from pilot.controller.store import CampaignStore
 from pilot.evaluation.grader import GradeError, grade, scored
 from pilot.workers.base import Regrade, WorkerError
 from pilot.workers.sipath import SiPathWorker
+from pilot.workers.sipath.regrade import _evidence_problem
 from support.harness import GRID, Campaign, grid
 from support.harness import manifest as sim_manifest
 from support.sipath import WORKLOAD, Fake, declared
@@ -427,6 +428,151 @@ def test_a_rerun_whose_evidence_agrees_is_graded_from_the_graph_it_cites(tmp_pat
         assert {check["status"] for check in verdict["checks"]} == {"pass"}
     finally:
         store.close()
+
+
+# E15: `applied` reads the parameters of the whole chain, and the fork inherits most of it.
+# The inherited steps are held to the candidate's own graph and to the fork's.
+APPLIED_AT_L1 = {
+    "task/checks": [
+        *sipath_manifest()["task"]["checks"],
+        {"name": "applied", "min_level": "L1", "required": True},
+    ]
+}
+
+
+@pytest.mark.parametrize(
+    ("conflict", "words"),
+    [
+        (
+            {"stored": {"params": {"place": {"density": 0.45}}}},
+            "step 'place': the stored graph records another params",
+        ),
+        (
+            {"stored": {"status": {"extract": "failed"}}},
+            "step 'extract': the stored graph records another status",
+        ),
+        (
+            {"stored": {"unselected": ["cts"]}},
+            "step 'cts': the stored graph does not name this attempt as selected",
+        ),
+        ({"relabel": {"place": "failed"}}, "step 'place': the fork lists its attempt as 'failed'"),
+    ],
+)
+def test_a_fork_whose_inherited_chain_is_not_the_candidates_is_not_graded(
+    tmp_path, conflict, words
+):
+    run = powered(tmp_path, **APPLIED_AT_L1)
+    store = run.store()
+    try:
+        run.fake.update(**conflict)
+        said = failed_to_run(run, store, "the rerun's evidence contradicts itself")
+        assert words in said and "run the command again" in said
+        run.fake.update(**{key: {} for key in conflict})
+        worker = run.new_worker()
+        done = grade(store, worker.artifact, "development", at=AT, level="L1", regrader=worker)
+        verdict = verdict_of(store, done)
+        by_name = {check["name"]: check for check in verdict["checks"]}
+        assert (by_name["applied"]["status"], by_name["applied"]["achieved"]) == ("pass", "L1")
+        assert verdict["level"] == "L1" and verdict["eligible"] and verdict["score"]
+    finally:
+        store.close()
+
+
+# E16: a first step whose job selected an attempt the listing leaves out is not a failed step.
+def test_a_listing_that_omits_the_selected_first_attempt_is_not_a_failed_flow(tmp_path, capsys):
+    fake = Fake(tmp_path / "fake")
+    root = started(tmp_path, fake)
+    before = count_of(root)
+    command = ["grade", str(root), "--level", "L1"]
+    fake.update(hide_attempts=["synth"])
+    capsys.readouterr()
+    assert main(command) == EXIT_INVALID
+    said = capsys.readouterr().err
+    assert "the rerun's evidence contradicts itself" in said
+    assert "step 'synth': the server's listing omits the attempt its job selected" in said
+    assert count_of(root) == before, "no grade of any scope was recorded"
+    # With the listing as it should be, the same command grades, and passes.
+    fake.update(hide_attempts=[])
+    assert main(command) == EXIT_OK
+    assert "asked at L1, reached L1, eligible" in capsys.readouterr().out
+    assert count_of(root) > before
+
+
+def test_a_first_step_that_fails_when_run_again_is_still_a_failed_flow(run, store):
+    run.fake.update(fail={"synth": "the tool stopped"})
+    worker = run.new_worker()
+    done = grade(store, worker.artifact, "development", at=AT, level="L1", regrader=worker)
+    verdict = verdict_of(store, done)
+    by_name = {check["name"]: check for check in verdict["checks"]}
+    assert (by_name["flow"]["status"], by_name["flow"]["achieved"]) == ("fail", "L1")
+    assert verdict["eligible"] is False and done.payload["costs"] == []
+
+
+# A job that says it selected nothing, of a step the listing shows a selected attempt of.
+def test_a_step_said_to_have_selected_nothing_while_one_stands_is_not_a_failed_flow(run, store):
+    run.fake.update(status_about={"result": None})
+    said = failed_to_run(run, store, "the rerun's evidence contradicts itself")
+    assert "its job selected no attempt, and one is recorded as selected" in said
+    run.fake.update(status_about={})
+    worker = run.new_worker()
+    done = grade(store, worker.artifact, "development", at=AT, level="L1", regrader=worker)
+    assert verdict_of(store, done)["eligible"]
+
+
+def chain_of(*steps: str) -> list[dict]:
+    out, parent = [], None
+    for step in steps:
+        entry = {"id": f"{step}.0", "step": step, "status": "selected", "parent": parent}
+        out.append({**entry, "params": {}, "metrics": {}})
+        parent = entry["id"]
+    return out
+
+
+def graph_of(attempts: list[dict]) -> dict:
+    selected = {a["step"]: {"selected": a["id"]} for a in attempts if a["status"] == "selected"}
+    return {"attempts": attempts, "steps": selected}
+
+
+def test_the_evidence_of_a_rerun_is_held_field_by_field():
+    held = chain_of("synth", "place", "extract")
+    ran = [("signoff", "signoff.0")]
+    listed = chain_of("synth", "place", "extract", "signoff")
+    outputs = {"attempt": "signoff.0", "status": "selected"}
+
+    def problem(attempts, graph=None, stopped=None, ran=ran, outputs=outputs):
+        return _evidence_problem(
+            graph_of(held),
+            ["synth", "place", "extract"],
+            "extract.0",
+            ("signoff",),
+            ran,
+            stopped,
+            attempts,
+            graph_of(attempts) if graph is None else graph,
+            outputs,
+        )
+
+    assert problem(listed) is None
+    # An attempt of a rerun step that no job selected: its checks would count as the rerun's.
+    other = {**listed[-1], "id": "signoff.1", "status": "failed"}
+    assert "lists an attempt of it that no job selected" in problem([*listed, other])
+    # The step the rerun stopped at may have attempts, and none of them selected.
+    failed = [*listed[:-1], {**listed[-1], "status": "failed"}]
+    assert problem(failed, stopped="signoff", ran=[], outputs=None) is None
+    stands = graph_of(listed)
+    words = "its job selected no attempt, and one is recorded as selected"
+    assert words in problem(failed, graph=stands, stopped="signoff", ran=[], outputs=None)
+    # The inherited chain: another order, another start, another attempt at the fork.
+    assert "does not list the steps before the rerun" in problem(listed[1:])
+    moved = [{**listed[0], "parent": "elsewhere.0"}, *listed[1:]]
+    assert "step 'synth': the fork's attempt does not follow" in problem(moved)
+    renamed = [*listed[:2], {**listed[2], "id": "extract.1"}, {**listed[3], "parent": "extract.1"}]
+    assert "does not end in the attempt the fork was taken at" in problem(renamed)
+    # The candidate's own graph records another parameter for an inherited step.
+    asked = [listed[0], {**listed[1], "params": {"density": 0.45}}, *listed[2:]]
+    said = problem(asked)
+    assert "step 'place': the stored graph records another params" in said
+    assert "that of the attempt's own run" in said
 
 
 def test_a_file_of_the_run_that_was_changed_is_named_and_nothing_is_recorded(run, store):

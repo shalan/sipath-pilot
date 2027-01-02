@@ -364,30 +364,109 @@ def _outcome(
     )
 
 
+def _standing(listed: Sequence[Mapping[str, Any]], graph: Mapping[str, Any], step: str) -> bool:
+    """Whether the listing or the stored graph shows an attempt of ``step`` that stands."""
+    stored = graph.get("attempts")
+    stored = list(stored.values()) if isinstance(stored, Mapping) else stored
+    records = [*listed, *(stored if isinstance(stored, list) else [])]
+    return _selected(graph, step) is not None or any(
+        isinstance(a, Mapping) and a.get("step") == step and a.get("status") == "selected"
+        for a in records
+    )
+
+
+def _first_problem(
+    step: str,
+    selected: str | None,
+    listed: Sequence[Mapping[str, Any]],
+    graph: Mapping[str, Any],
+) -> str | None:
+    """Why the rerun of the first step does not tell one story. None if it does.
+
+    ``selected`` is the attempt the step's job named, or None if it named
+    none. An attempt the job named must be listed, as the selected start of
+    a run, and be the one the stored graph records (E16: a listing that
+    leaves it out is not a failed step). A job that named none must have
+    left no attempt of the step standing, in the listing or in the graph.
+    """
+    if selected is None:
+        if _standing(listed, graph, step):
+            return f"step '{step}': its job selected no attempt, and one is recorded as selected"
+        return None
+    head = next((a for a in listed if a.get("id") == selected), None)
+    if head is None:
+        return f"step '{step}': the server's listing omits the attempt its job selected"
+    if head.get("step") != step or head.get("status") != "selected":
+        return f"step '{step}': its attempt is listed as '{head.get('status')}'"
+    if head.get("parent") is not None:
+        return f"step '{step}': its attempt is not the start of a run"
+    return mapping.stored_problem([head], graph)
+
+
 def _evidence_problem(
+    held: Mapping[str, Any],
+    before: Sequence[str],
     fork: str,
-    head: Mapping[str, Any] | None,
-    head_graph: Mapping[str, Any] | None,
+    tail: Sequence[str],
     ran: Sequence[tuple[str, str]],
-    again: Sequence[Mapping[str, Any]],
+    stopped: str | None,
+    attempts: Sequence[Mapping[str, Any]],
     tail_graph: Mapping[str, Any],
     outputs: Any,
 ) -> str | None:
     """Why what the server answered and what it wrote do not tell one story. None if they do.
 
-    A grade is decided from three statements of the rerun: the attempt each
-    step's job selected (``ran``), the attempts the server lists (``again``,
-    and ``head`` for the first step), and the graphs SiPath wrote into the
-    run directories, which are what a verdict cites. They must agree: one
-    selected attempt per step that was run again, each the one its job
-    named, each the child of the one before back to the attempt the fork was
-    taken at, and each in the stored graph with the same step, status,
-    parent, parameters and metrics. ``outputs`` is None when the rerun
-    stopped at a step; otherwise it must be about the last of those attempts.
+    A grade is decided from several statements of one rerun: the attempt
+    each step's job selected (``ran``), the attempts the server lists for the
+    fork (``attempts``), the graph SiPath wrote into the fork's directory
+    (``tail_graph``), which is what a verdict cites, and the graph of the
+    attempt's own run (``held``), which is the candidate. They must agree.
+
+    The chain the fork inherited (E15). The ``applied`` check reads the
+    parameters of the whole chain, so the steps ``before`` the ones run
+    again are held as well: one selected attempt per step, in order, each
+    the child of the one before, the last of them the attempt the fork was
+    taken at, and each with the same step, status, parent, parameters and
+    metrics in the candidate's graph and in the fork's.
+
+    The steps run again (E13). One selected attempt per step, each the one
+    its job named, each the child of the one before back to the fork, and
+    each the same in the fork's graph.
+
+    A step that did not stand. ``stopped`` is the step whose job selected
+    nothing, if there is one. No attempt of it may be recorded as selected,
+    and the listing may hold no attempt of a rerun step other than the
+    selected ones and those of that step: the checks the graph attributes to
+    a listed attempt of a rerun step are counted as the rerun's.
+
+    ``outputs`` is None when the rerun stopped at a step; otherwise it must
+    be about the last selected attempt.
     """
+    last = ran[-1][1] if ran else fork
+    chain = mapping.selected_chain(attempts, last)
+    inherited = [a for a in chain if a.get("step") not in tail]
+    again = [a for a in chain if a.get("step") in tail]
+    if [a.get("step") for a in inherited] != list(before):
+        return "the fork does not list the steps before the rerun as the attempt's run took them"
+    previous: str | None = None
+    for attempt in inherited:
+        name = attempt.get("step")
+        if attempt.get("status") != "selected":
+            return f"step '{name}': the fork lists its attempt as '{attempt.get('status')}'"
+        if attempt.get("parent") != previous:
+            return f"step '{name}': the fork's attempt does not follow the step before it"
+        previous = attempt.get("id")
+    if previous != fork:
+        return "the chain the fork lists does not end in the attempt the fork was taken at"
+    problem = mapping.stored_problem(inherited, held)
+    if problem is not None:
+        return f"{problem}, where the stored graph is that of the attempt's own run"
+    problem = mapping.stored_problem(inherited, tail_graph)
+    if problem is not None:
+        return problem
+
     if len(again) != len(ran):
         return f"the server lists {len(again)} attempts for {len(ran)} steps that were run again"
-    previous = fork
     for attempt, (step, selected) in zip(again, ran, strict=True):
         if attempt.get("id") != selected or attempt.get("step") != step:
             return f"step '{step}': the chain holds another attempt than the one its job selected"
@@ -397,12 +476,17 @@ def _evidence_problem(
             return f"step '{step}': its attempt does not follow the one before it from the fork"
         previous = selected
     problem = mapping.stored_problem(again, tail_graph)
-    if problem is None and head is not None and head_graph is not None:
-        if head.get("status") != "selected" or head.get("parent") is not None:
-            return f"step '{head.get('step')}': its attempt is not the selected start of a run"
-        problem = mapping.stored_problem([head], head_graph)
     if problem is not None:
         return problem
+
+    if stopped is not None and _standing(attempts, tail_graph, stopped):
+        return f"step '{stopped}': its job selected no attempt, and one is recorded as selected"
+    known = {a.get("id") for a in again}
+    for attempt in attempts:
+        name = attempt.get("step")
+        if name in tail and name != stopped and attempt.get("id") not in known:
+            return f"step '{name}': the server lists an attempt of it that no job selected"
+
     if outputs is not None:
         if not (isinstance(outputs, Mapping) and outputs.get("attempt") == previous):
             return "get_outputs answered about another attempt than the one the rerun ended in"
@@ -550,12 +634,14 @@ def _regrade(
     # The first step, from the frozen inputs, where a check is attributed to it.
     head: dict[str, Any] | None = None
     head_run = None
+    first: str | None = None
+    listed: list[dict[str, Any]] = []
     if shape.first is not None:
         head_run = session.open(design, head_dir, plan["flow"])
         status = session.step(head_run, steps[0], None, asked.get(steps[0]))
         listed = session.attempts(head_run)
-        selected = _outcome(session, head_run, steps[0], status, listed)
-        head = next((a for a in listed if a.get("id") == selected), None)
+        first = _outcome(session, head_run, steps[0], status, listed)
+        head = next((a for a in listed if a.get("id") == first), None)
 
     # The end of the flow, in a fork of the attempt's own run.
     base = session.open(design, held.run, plan["flow"], resume=True)
@@ -591,11 +677,24 @@ def _regrade(
     completed = stopped is None and (shape.first is None or head is not None)
     chain = mapping.selected_chain(attempts, parent)
     again = [a for a in chain if a.get("step") in shape.tail]
-    # The tool's answers and the graphs it wrote must tell one story (E13). If they do
-    # not, nothing can be said of the candidate from this rerun, and another may differ.
-    contradiction = _evidence_problem(
-        shape.fork, head, head_graph, ran, again, tail_graph, outputs if stopped is None else None
-    )
+    # The tool's answers and the graphs it wrote must tell one story (E13, E15, E16). If
+    # they do not, nothing can be said of the candidate from this rerun, and another may
+    # differ.
+    contradiction = None
+    if head_graph is not None:
+        contradiction = _first_problem(steps[0], first, listed, head_graph)
+    if contradiction is None:
+        contradiction = _evidence_problem(
+            held.graph,
+            steps[: len(steps) - len(shape.tail)],
+            shape.fork,
+            shape.tail,
+            ran,
+            stopped,
+            attempts,
+            tail_graph,
+            outputs if stopped is None else None,
+        )
     if contradiction is not None:
         raise WorkerError(
             f"the rerun's evidence contradicts itself: {contradiction}; run the command again",
