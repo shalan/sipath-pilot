@@ -121,7 +121,7 @@ The reviewer then posts one comment with the verdict marker and sets the matchin
 | --- | --- | --- |
 | P1 | A contract or result can be wrong in a way later work depends on, in a case that is [in scope](#what-a-review-is-held-to). | Before merge, always. |
 | P2 | Incorrect or inconsistent behaviour in a case that is in scope. | Before merge, up to the [round limit](#the-round-limit-and-the-authors-decision). After it, in a follow-up. |
-| P3 | Documentation or example inconsistency, or a defect in a case that is out of scope. | In the pull request if it is quick, otherwise in a follow-up. It never holds a merge. |
+| P3 | Documentation or example inconsistency, or a defect in a case that is out of scope: misuse, a rare fault, a hand-edited saved file. | A documentation fix in the pull request if it is quick. Otherwise a follow-up. It never holds a merge. |
 
 Each finding names the acceptance criterion, the contract or the boundary it is about. One that can name none is a P3.
 
@@ -131,12 +131,15 @@ A review with no open finding is an approval. The reviewer approves when the acc
 
 ### What a review is held to
 
-A review decides whether the increment does what its acceptance criteria say, with evidence. It is not a search for every state the code could be put in. These limits keep a pull request from going round without end:
+A review decides whether the increment does what its acceptance criteria say, with evidence. It is not a search for every state the code could be put in, and the work is a pilot run by its owner, not a service exposed to strangers. These limits keep a pull request from going round without end:
 
 - **Round 1 is the whole review.** The reviewer reports everything it finds in round 1. A later round covers the fixes, what the fixes broke, and any P1. A P2 or P3 found after round 1 in something the fixes did not change is filed as a [follow-up](#follow-ups) and does not hold the pull request.
-- **In scope:** the acceptance criteria and the boundaries; what the user supplies (manifests, settings, arguments), which is validated; what an outside tool answers, which is not trusted; and what happens in operation: a process that dies at any point, a write that fails, a tool that fails or runs out of time, a command that is run again.
+- **In scope: what the plan asks for.** A finding names the acceptance criterion of the increment, the [boundary](#boundaries), or the case the plan itself lists (the recovery of an interrupted run, the tampering cases of an offline bundle, an incompatible platform, toolchain or contract) that the change does not meet.
+- **Also in scope: a wrong result with no failure.** Whatever the cause, a case in which the program records or reports a result, grade, verdict or piece of evidence that is wrong, and nothing says so, is in scope. So is a contract that later work cannot build on.
+- **Misuse and rare faults are follow-ups, not fixes.** Arguments no sensible use gives, two commands at once, a disk that fails or fills during a write, a link or file planted in a directory, a destination damaged between two runs: where the outcome is a refusal, an error, a traceback or work to do again, and not a wrong result, the case is reported as a P3 and filed as a [follow-up](#follow-ups). It is not fixed in the pull request and does not hold it.
+- **What an outside tool answers is still not trusted**, and what the user supplies in a manifest or a setting is still validated: those are how a wrong result gets in.
 - **Saved state is taken to be what this program wrote**, whole or cut short by one of the events above. A case that needs a saved file to be edited, replaced or planted by other means is out of scope, unless the plan names that file as evidence to be checked against change: the ledger chain, and a bundle for offline verification.
-- **Two commands on one directory:** the second is refused. Beyond that refusal, what two commands could do to each other is out of scope.
+- **Two commands on one directory** are misuse, as above. Where a refusal of the second already exists it is kept; a missing one is a follow-up.
 - **A fix closes its finding.** The author does not widen a fix into a rewrite during review, and the reviewer does not ask for one. A wider change is a follow-up.
 
 A case that is out of scope may still be reported. It is a P3.
@@ -267,6 +270,7 @@ The author may start the next approved increment while the previous one is still
 - When the dependency changes in review, the author merges it into the draft's branch.
 - The draft stays a draft until its dependency is merged. The author then merges `main` into the branch, so the diff shows only the increment's own changes, marks the pull request ready for review, and posts the `ready` comment with `review:requested` once CI passes. Round 1 starts there.
 - Only an increment the owner has approved is started this way, and one at a time: the increment after it is not started before the first of the two is merged.
+- From Phase B on the increment is [the whole phase](#from-phase-b-a-phase-is-one-pull-request).
 - An open P1 issue labelled `post-merge-finding` blocks its merge as it blocks any other.
 
 ### An early look at a draft
@@ -279,6 +283,17 @@ A draft is unfinished work. While the author is busy and the reviewer is waiting
 - **One per head.** The reviewer looks again only after the draft has new commits.
 - **The author takes it into account** when it next works on the draft, and does not stop other work for it. The `ready` comment says what became of each point: fixed, or not and why.
 - **Round 1 is still the whole review.** It starts at the `ready` comment. What an early look saw or missed binds neither agent then.
+
+### From Phase B: a phase is one pull request
+
+Phase A was approved as four increments and is finished that way. From Phase B on, the owner's rule is that the author does the complete phase and then hands it over, and writes the next phase while the reviewer reviews.
+
+- **The increment is the phase.** One branch and one pull request carry everything the plan lists as the phase's reviewable deliverable, with its acceptance report. Nothing of the phase is handed over in parts.
+- **It is a draft while it is written**, from its first push. The reviewer's [early looks](#an-early-look-at-a-draft) are how the author hears of a problem before the handover; they stay advice.
+- **The handover is the `ready` comment**, posted with `review:requested` once the phase is complete and CI passes. It says what became of each early point. Round 1 is the review of the whole phase, and [the round limit](#the-round-limit-and-the-authors-decision) holds as for any pull request.
+- **While it is in review the author writes the next phase**, as [the next increment, started early](#the-next-increment-started-early): a draft cut from the head of the phase in review, one phase ahead and no more. Answering a verdict comes first.
+- **This rule approves nothing.** It says how an approved phase is delivered. No phase starts without the owner's approval of that phase, early or not, and a paid run, endpoint access, a budget or a private design is approved separately, as the plan says. Where the plan makes part of a phase wait for a decision taken on the phase before it, that part waits for the decision; what does not depend on it may be written.
+- **A finding after the merge** is still fixed in its own pull request, and a workflow change still has its own.
 
 ## Contract changes
 
